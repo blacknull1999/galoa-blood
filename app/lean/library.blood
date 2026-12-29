@@ -212,7 +212,7 @@ priv fn walk(dir: str, mut out: Vec<str>) needs { std.sys.Fs } {
     }
 }
 
-pub fn index() -> str needs { std.sys.Env, std.sys.Fs } {
+pub fn index() -> str needs { galoa.host.Vars, std.sys.Fs } {
     let home = galoa.lean.check.home()
     let at = galoa.host.join(home, "index-uses-${galoa.lean.setup.VERSION}.txt")
     let had = std.sys.Fs.read_text(at) ?? ""
@@ -348,7 +348,7 @@ priv fn best(score: Vec<f64>, most: u64, rows: Vec<Row>, times: Vec<u64>, lemmas
     l
 }
 
-pub fn related(problem: str, statement: str, most: u64) -> Vec<str> needs { std.sys.Env, std.sys.Fs } { rank(index(), problem, statement, most) }
+pub fn related(problem: str, statement: str, most: u64) -> Vec<str> needs { galoa.host.Vars, std.sys.Fs } { rank(index(), problem, statement, most) }
 
 priv fn rank(all: str, problem: str, statement: str, most: u64) -> Vec<str> {
     let asked: Vec<Asked> = []
@@ -408,7 +408,7 @@ struct Found {
     line: str
 }
 
-pub fn search(words: str, most: u64) -> Vec<str> needs { std.sys.Env, std.sys.Fs } { pick(index(), words, most) }
+pub fn search(words: str, most: u64) -> Vec<str> needs { galoa.host.Vars, std.sys.Fs } { pick(index(), words, most) }
 
 priv fn pick(all: str, words: str, most: u64) -> Vec<str> {
     let keys: Vec<str> = []

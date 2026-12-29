@@ -203,13 +203,13 @@ pub fn Canvas.icon(mut c: Canvas, name: str, size: f32, r0: galoa.ui.geom.R, col
     mask(mut c.px, c.w, c.cut, c.fonts.icons[k], n.to_i32(), x, y, color)
 }
 
-priv fn Canvas.stamp(mut c: Canvas, face: u8, id: u16, size: f32, q: i32, y: i32, color: u32) needs { std.sys.Env, std.sys.Fs } {
+priv fn Canvas.stamp(mut c: Canvas, face: u8, id: u16, size: f32, q: i32, y: i32, color: u32) needs { galoa.host.Vars, std.sys.Fs } {
     let k = c.fonts.glyph(face, id, size, (q & 3).to_u8())
     let b: view galoa.ui.font.Bit = c.fonts.bits[k]
     mask(mut c.px, c.w, c.cut, b.m, b.w, (q >> 2) + b.x, y + b.y, color)
 }
 
-pub fn Canvas.bit(mut c: Canvas, face: u8, id: u16, size: f32, x: f32, y: f32, color: u32) needs { std.sys.Env, std.sys.Fs } {
+pub fn Canvas.bit(mut c: Canvas, face: u8, id: u16, size: f32, x: f32, y: f32, color: u32) needs { galoa.host.Vars, std.sys.Fs } {
     let q = ((x + c.at.0) * c.s * 4.0).round().to_i32()
     let v = ((y + c.at.1) * c.s).round().to_i32()
     let k = size * c.s
@@ -270,9 +270,9 @@ pub fn Canvas.stroke(mut c: Canvas, a0: (f32, f32), b0: (f32, f32), t0: f32, col
     }
 }
 
-pub fn Canvas.lay(mut c: Canvas, s: str, f: galoa.ui.geom.Font, w: f32, most: u64) -> galoa.ui.font.Lay needs { std.sys.Env, std.sys.Fs } { c.fonts.lay(s, f, w, most) }
+pub fn Canvas.lay(mut c: Canvas, s: str, f: galoa.ui.geom.Font, w: f32, most: u64) -> galoa.ui.font.Lay needs { galoa.host.Vars, std.sys.Fs } { c.fonts.lay(s, f, w, most) }
 
-pub fn Canvas.draw(mut c: Canvas, l: galoa.ui.font.Lay, x: f32, y: f32, color: u32) needs { std.sys.Env, std.sys.Fs } {
+pub fn Canvas.draw(mut c: Canvas, l: galoa.ui.font.Lay, x: f32, y: f32, color: u32) needs { galoa.host.Vars, std.sys.Fs } {
     let s = c.s
     let ox = (x + c.at.0) * s
     let oy = (y + c.at.1) * s
@@ -283,7 +283,7 @@ pub fn Canvas.draw(mut c: Canvas, l: galoa.ui.font.Lay, x: f32, y: f32, color: u
     }
 }
 
-pub fn Canvas.line(mut c: Canvas, s: str, f: galoa.ui.geom.Font, r: galoa.ui.geom.R, side: f32, color: u32) -> f32 needs { std.sys.Env, std.sys.Fs } {
+pub fn Canvas.line(mut c: Canvas, s: str, f: galoa.ui.geom.Font, r: galoa.ui.geom.R, side: f32, color: u32) -> f32 needs { galoa.host.Vars, std.sys.Fs } {
     let l = c.lay(s, f, r.w(), 1)
     c.draw(l, r.x + (r.w() - l.w) * side, r.y + (r.h() - l.h) * 0.5, color)
     l.w

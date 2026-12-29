@@ -1,0 +1,724 @@
+namespace galoa.engine.ai
+
+pub const BASE: str = "https://1gw.gwai.cloud"
+pub const MODEL: str = "gpt-6.3-astra"
+pub const MOST: u64 = 4
+const LINES: u64 = 8
+const DRAFT: u64 = 40000
+pub const CLAUDE: u64 = 0
+pub const CODEX: u64 = 1
+pub const HERMES: u64 = 2
+pub const WEB: str = "web"
+const SECOND: u64 = 1000000000
+
+pub fn waits() -> Vec<u64> { [2, 5, 15, 30, 60, 120, 240] }
+pub fn tools() -> Vec<str> { ["claude", "codex", "hermes"] }
+pub fn passing(e: str) -> bool {
+    let l = galoa.engine.util.lowercase(e)
+    for w in ["overloaded", "rate limit", "rate_limit", "too many requests", " 429", " 500", " 502", " 503", " 504", " 529", "internal server error", "connection", "network", "socket", "econnreset", "fetch failed", "stream disconnected", "no answer"] { if l.contains(w) { return true } }
+    false
+}
+pub fn pause(e: str, n: u64, stop: u64) -> bool needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let w = waits()
+    if n >= w.len() || !passing(e) { return false }
+    galoa.engine.log.add("AI", "$e · again in ${w[n]} s")
+    let end = std.sys.Clock.now() + (if galoa.host.variable("GALOA_TEST") == "1" { 0 } else { w[n] * SECOND })
+    while std.sys.Clock.now() < end {
+        if galoa.engine.rig.Rig.on(stop) { return false }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+    !galoa.engine.rig.Rig.on(stop)
+}
+@derive(Eq)
+pub struct Turn { pub user: bool, pub text: str }
+pub fn user(s: str) -> Turn { Turn { user: true, text: s.clone() } }
+
+pub struct Meter { all: galoa.engine.bill.Used = galoa.engine.bill.Used {}, now: galoa.engine.bill.Used = galoa.engine.bill.Used {} }
+pub fn Meter.hear(mut m: Meter, v: galoa.engine.json.V) {
+    let kind = v.at("event.type").str()
+    if kind == "message_start" {
+        m.all = m.all.plus(m.now)
+        m.now = galoa.engine.bill.usage(v.at("event.message.usage"))
+    } else if kind == "message_delta" {
+        let u = v.at("event.usage")
+        m.all = m.all.plus(if u.has("input_tokens") { galoa.engine.bill.usage(u) } else { m.now.plus(galoa.engine.bill.usage(u)) })
+        m.now = galoa.engine.bill.Used {}
+    }
+}
+pub struct Parts { kept: str = "", now: str = "" }
+pub fn Parts.hear(mut p: Parts, v: galoa.engine.json.V) {
+    let why = v.at("event.delta.stop_reason").str()
+    match v.at("event.type").str() {
+        "message_start" => { p.now = "" }
+        "content_block_delta" => { if v.at("event.delta.type").str() == "text_delta" { p.now.push(v.at("event.delta.text").str()) } }
+        "message_delta" => {
+            if why == "max_tokens" {
+                let n = std.mem.replace(mut p.now, "")
+                p.kept.push(n)
+            } else if why == "tool_use" { p.kept = "" }
+        }
+        _ => {}
+    }
+}
+pub fn Parts.whole(p: Parts, last: str) -> str { if p.kept.is_empty() { galoa.engine.util.trim(last) } else { galoa.engine.util.trim("${p.kept}${if p.now.is_empty() { last.clone() } else { p.now.clone() }}") } }
+fn jot(mut n: str, v: galoa.engine.json.V) {
+    let d = v.at("event.delta")
+    match d.s("type") {
+        "text_delta" => n.push(d.s("text"))
+        "thinking_delta" => n.push(d.s("thinking"))
+        _ => {}
+    }
+}
+fn newest(s: str) -> str {
+    let c = galoa.engine.util.chars(s)
+    galoa.engine.util.trim(galoa.engine.util.text(c, c.len().saturating_sub(DRAFT), c.len()))
+}
+pub fn patience(effort: str, door: bool) -> u64 { if door { 2400 } else if effort == "high" { 2700 } else if effort == "medium" { 1800 } else { 900 } }
+pub fn claude_tools(door: str) -> Vec<str> {
+    if door.is_empty() { return ["--tools", "", "--safe-mode"] }
+    if door == WEB { return ["--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch", "--safe-mode"] }
+    let conf = galoa.engine.json.obj().with("mcpServers", galoa.engine.json.obj().with("lean", galoa.engine.json.obj().str_("type", "http").str_("url", door)))
+    ["--tools", "", "--mcp-config", conf.dump(), "--allowedTools", "mcp__lean"]
+}
+@derive(Eq)
+pub struct Reply { pub text: str = "", pub model: str = "", pub used: galoa.engine.bill.Used = galoa.engine.bill.Used {}, pub cost: Option<f64> = .None }
+pub linear struct Line { pub ai: u64, pub who: str, pub seen: Vec<str>, talk: galoa.engine.proc.Talk, paid: f64 }
+pub fn Line.end(move l: Line) needs { std.sys.Process } {
+    let Line { talk, .. } = move l
+    talk.end()
+}
+pub struct Ai { pub base: str, key: str, mine: bool, pub model: str, pub tool: u64, pub id: u64 }
+struct Row { p: galoa.engine.events.Pick, key: str }
+
+fn at(s: str) -> Option<u64> {
+    let l = tools()
+    for i in 0..l.len() { if l[i] == s { return .Some(i) } }
+    .None
+}
+fn row(cli: u64, model: str, base: str, key: str) -> Row { Row { p: galoa.engine.events.Pick { cli, model: model.clone(), base: galoa.engine.util.trim(base), key: !key.is_empty() }, key: key.clone() } }
+fn old(cfg: galoa.engine.json.V, cli: u64, model: str) -> Row needs { galoa.host.Vars, std.sys.Fs } {
+    if cli == CODEX && !model.is_empty() && !plan().contains(model) {
+        let b = galoa.engine.util.trim(cfg.s("base"))
+        return row(cli, model, if b.is_empty() { BASE } else { b }, cfg.s("key"))
+    }
+    row(cli, model, "", "")
+}
+fn given(cfg: galoa.engine.json.V, k: str, d: str) -> str {
+    let s = galoa.engine.util.trim(cfg.s(k))
+    if s.is_empty() { d.clone() } else { s }
+}
+fn seat(cfg: galoa.engine.json.V, s: str) -> (u64, str) {
+    match at(s) {
+        .Some(t) => if t == CODEX { (CODEX, given(cfg, "codex", "")) } else { (t, given(cfg, "own", "opus")) }
+        .None => (CODEX, given(cfg, "model", MODEL))
+    }
+}
+fn rows(cfg: galoa.engine.json.V) -> Vec<Row> needs { galoa.host.Vars, std.sys.Fs } {
+    let l: Vec<Row> = []
+    let v = cfg.get("agents")
+    for i in 0..v.len() {
+        let a = v.item(i)
+        let .Some(t) = at(a.s("cli")) else { continue }
+        let m = galoa.engine.util.trim(a.s("model"))
+        l.push(if a.has("key") { row(t, m, a.s("base"), a.s("key")) } else { old(cfg, t, m) })
+        if l.len() == MOST { break }
+    }
+    if !l.is_empty() { return l }
+    if !(cfg.has("key") || cfg.has("base") || cfg.has("tool") || cfg.has("seats")) { return [row(CLAUDE, "opus", "", "")] }
+    let two = [seat(cfg, cfg.s("tool")), seat(cfg, cfg.s(if cfg.has("tool2") { "tool2" } else { "tool" }))]
+    let k = cfg.i("seats")
+    let n: u64 = if k >= 1 && k <= 4 { k.to_u64() } else { 2 }
+    for i in 0..n { l.push(old(cfg, two[i % 2].0, two[i % 2].1)) }
+    l
+}
+pub fn picks(cfg: galoa.engine.json.V) -> Vec<galoa.engine.events.Pick> needs { galoa.host.Vars, std.sys.Fs } {
+    let o: Vec<galoa.engine.events.Pick> = []
+    for r in rows(cfg) { o.push(r.p.clone()) }
+    o
+}
+fn usual(cli: u64, key: bool) -> str needs { galoa.host.Vars, std.sys.Fs } {
+    if cli != CODEX { return "opus" }
+    if key { return MODEL }
+    let l = plan()
+    if l.is_empty() { "" } else { l[0].clone() }
+}
+pub fn change(mut cfg: galoa.engine.json.V, i: u64, e: galoa.engine.events.Tweak) needs { galoa.host.Vars, std.sys.Fs } {
+    let l = rows(cfg)
+    let n = l.len()
+    match e {
+        .More => {
+            if n < MOST {
+                let has = false
+                for a in l { if a.p.cli == CLAUDE { has = true } }
+                let two = false
+                for a in l { if a.p.cli == CODEX { two = true } }
+                let t = if has && !two { CODEX } else { CLAUDE }
+                l.push(row(t, usual(t, false), "", ""))
+            }
+        }
+        .Less => { if n > 1 && i < n { let _ = try l.remove(i) } }
+        .Cli(t) => {
+            if i < n && t != l[i].p.cli && t < 3 {
+                l[i].p.cli = t
+                l[i].p.model = usual(t, l[i].p.key)
+            }
+        }
+        .Model(m) => { if i < n { l[i].p.model = m.clone() } }
+        .Base(b) => { if i < n { l[i].p.base = galoa.engine.util.trim(b) } }
+        .Key(k) => {
+            if i < n {
+                let had = l[i].p.key
+                l[i].p.key = !k.is_empty()
+                l[i].key = k.clone()
+                if had != l[i].p.key && l[i].p.cli == CODEX { l[i].p.model = usual(CODEX, l[i].p.key) }
+            }
+        }
+    }
+    let o: Vec<galoa.engine.json.V> = []
+    for r in l { o.push(galoa.engine.json.obj().str_("cli", tools()[r.p.cli]).str_("model", r.p.model).str_("base", r.p.base).str_("key", r.key)) }
+    if cfg.is_ != .Obj { cfg = galoa.engine.json.obj() }
+    cfg.set("agents", galoa.engine.json.arr(o))
+    if cfg.has("key") { cfg.set("key", galoa.engine.json.str_("")) }
+}
+struct Asked { base: str, key: str, list: Vec<str> }
+fn listed(a: Ai, own: bool) -> Vec<str> needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } {
+    let h: Vec<(str, str)> = []
+    if own || !a.base.contains("anthropic") { h.push(("Authorization", "Bearer ${a.key}")) }
+    h.push(("x-api-key", a.key.clone()))
+    h.push(("anthropic-version", "2023-06-01"))
+    let o: Vec<str> = []
+    let got: Option<galoa.engine.net.Resp> = try galoa.engine.net.send("GET", "${a.base}/v1/models", h, std.bytes.of_str(""), 20000)
+    match move got {
+        .Some(r) => {
+            let v = if r.status == 200 { galoa.engine.json.parse(r.text(1048576)) ?? galoa.engine.json.null() } else { galoa.engine.json.null() }
+            r.close()
+            let l = v.get("data")
+            for i in 0..l.len() {
+                let m = l.item(i).s("id")
+                if !m.is_empty() && m.len() < 80 { o.push(m) }
+            }
+        }
+        .None => {}
+    }
+    o
+}
+pub fn models(cfg: galoa.engine.json.V) -> Vec<Vec<str>> needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } {
+    let asked: Vec<Asked> = []
+    let all: Vec<Vec<str>> = []
+    for r in rows(cfg) {
+        let a = make(r, 0)
+        let o: Vec<str> = if r.p.cli == CODEX { [] } else { ["haiku", "sonnet", "opus", "fable"] }
+        if a.key.is_empty() || !galoa.engine.net.safe(a.base) {
+            all.push(if r.p.cli == CODEX { plan() } else { o })
+            continue
+        }
+        let hit: Option<u64> = .None
+        for i in 0..asked.len() { if asked[i].base == a.base && asked[i].key == r.key { hit = .Some(i) } }
+        if hit is .None {
+            asked.push(Asked { base: a.base.clone(), key: r.key.clone(), list: listed(a, !r.p.base.is_empty()) })
+            hit = .Some(asked.len() - 1)
+        }
+        if r.p.cli == CODEX && a.base == BASE { o.push(MODEL.clone()) }
+        let n: u64 = 0
+        for m in asked[hit ?? 0].list {
+            if n == 60 { break }
+            if r.p.cli != HERMES && m.contains("claude") != (r.p.cli == CLAUDE) { continue }
+            let odd = false
+            for w in ["embed", "image", "whisper", "tts", "audio", "realtime", "moderation", "dall-e", "sora", "video", "rerank"] { if m.contains(w) { odd = true } }
+            if odd { continue }
+            n += 1
+            if !o.contains(m) { o.push(m.clone()) }
+        }
+        all.push(o)
+    }
+    all
+}
+fn plan() -> Vec<str> needs { galoa.host.Vars, std.sys.Fs } {
+    let home = galoa.host.variable("CODEX_HOME")
+    if home.is_empty() {
+        let u = galoa.host.variable("USERPROFILE")
+        if u.is_empty() { u = galoa.host.variable("HOME") }
+        if u.is_empty() { return [] }
+        home = galoa.host.join(u, ".codex")
+    }
+    let l = (galoa.engine.json.parse(galoa.engine.store.text(galoa.host.join(home, "models_cache.json"))) ?? galoa.engine.json.null()).get("models")
+    let o: Vec<str> = []
+    for i in 0..l.len() { if l.item(i).s("visibility") == "list" && o.len() < 12 { o.push(l.item(i).s("slug")) } }
+    o
+}
+pub fn exact(m: str) -> str { galoa.claude.exact(m) }
+fn claude(m: str) -> bool { m.contains("claude") || galoa.engine.util.among(m, "haiku sonnet opus fable") }
+pub fn polish() -> bool needs { galoa.host.Vars, std.sys.Fs } { galoa.engine.store.load("ai.json").b("polish") }
+pub fn online() -> bool needs { galoa.host.Vars, std.sys.Fs } { galoa.engine.store.load("ai.json").b("online") }
+pub fn lead(l: Vec<Ai>) -> u64 {
+    for i in 0..l.len() { if l[i].tool == CLAUDE && !l[i].small() { return i } }
+    for i in 0..l.len() { if !l[i].small() { return i } }
+    0
+}
+pub fn Ai.small(a: Ai) -> bool { a.model.contains("haiku") }
+fn make(r: Row, id: u64) -> Ai {
+    let p = r.p.clone()
+    let b = p.base.clone()
+    if b.is_empty() { b = if p.cli == CODEX || (p.cli == HERMES && !claude(p.model)) { "https://api.openai.com" } else { "https://api.anthropic.com" } }
+    let t = galoa.engine.util.trim_end_of(b, "/")
+    while t.ends_with("/v1") { t = galoa.engine.util.cut_at(t, 0, t.len() - 3) }
+    Ai { mine: !p.base.is_empty() || !r.key.is_empty(), tool: p.cli, model: p.model, base: t, key: if r.key.is_empty() { "" } else { galoa.engine.store.unlock(r.key) ?? "" }, id }
+}
+pub fn new(p: galoa.engine.events.Pick, key: str) -> Ai needs { galoa.engine.rig.Rig } { make(Row { p: p.clone(), key: key.clone() }, galoa.engine.rig.Rig.purse()) }
+pub fn all(cfg: galoa.engine.json.V) -> Vec<Ai> needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Fs } {
+    let o: Vec<Ai> = []
+    for r in rows(cfg) { o.push(make(r, galoa.engine.rig.Rig.purse())) }
+    o
+}
+pub fn clerks(l: Vec<Ai>) -> Vec<Ai> needs { galoa.engine.rig.Rig } {
+    let o = l.clone()
+    for a in l { if a.small() { return o } }
+    for a in l {
+        if a.tool == CLAUDE && a.base.contains("anthropic.com") {
+            let n: Vec<Ai> = [Ai { model: "haiku", id: galoa.engine.rig.Rig.purse(), ..a.clone() }]
+            n.append_move(o)
+            return n
+        }
+    }
+    o
+}
+pub fn close(l: Vec<Ai>) needs { galoa.engine.rig.Rig } { for a in l { galoa.engine.rig.Rig.drop_lines(a.id) } }
+fn Ai.own(a: Ai) -> bool fails { galoa.host.Bad } {
+    if !a.mine { return false }
+    if a.key.is_empty() || !galoa.engine.net.safe(a.base) { fail galoa.host.bad("NO_KEY") }
+    true
+}
+pub fn Ai.title(a: Ai) -> str needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Process } { if a.model.is_empty() || (a.tool == HERMES && !a.mine && brain() == CODEX) { galoa.engine.events.tool_names()[a.tool].clone() } else { a.model.clone() } }
+pub fn Ai.looks(a: Ai) -> bool { a.tool != HERMES }
+pub fn Ai.hands(a: Ai) -> bool { a.tool != HERMES }
+pub fn Ai.look(a: Ai, system: str, q: str, stop: u64) -> Reply needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    if !a.looks() { fail galoa.host.bad("NO_WEB") }
+    a.send(system, [user(q)], [], "medium", WEB, stop)?
+}
+pub fn settle(l: Vec<Ai>) -> galoa.engine.bill.Bill needs { galoa.engine.rig.Rig } {
+    let b = galoa.engine.bill.Bill {}
+    for a in l { b.add(galoa.engine.rig.Rig.settled(a.id)) }
+    b
+}
+pub fn Ai.ask(a: Ai, system: str, turns: Vec<Turn>, effort: str, stop: u64) -> Reply needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } { a.send(system, turns, [], effort, "", stop)? }
+pub fn Ai.read(a: Ai, files: Vec<str>, stop: u64) -> Reply needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let m: Vec<galoa.engine.files.Media> = []
+    for f in files { m.push(galoa.engine.files.open(f)?) }
+    a.send(galoa.engine.prompts.READER, [user("Transcribe the attached files.")], m, "low", "", stop)?
+}
+fn Ai.send(a: Ai, system: str, turns: Vec<Turn>, files: Vec<galoa.engine.files.Media>, effort: str, door: str, stop: u64) -> Reply needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let from = std.sys.Clock.now()
+    let n: u64 = 0
+    while true {
+        let r = try a.once(system, turns, files, effort, door, stop)
+        match r {
+            .Ok(x) => {
+                a.logged(from, effort, system, r)
+                return x.clone()
+            }
+            .Err(e) => {
+                if n < waits().len() && door.is_empty() && pause(e.why, n, stop) {
+                    n += 1
+                    continue
+                }
+                a.logged(from, effort, system, r)
+                fail e.clone()
+            }
+        }
+    }
+    fail galoa.host.bad("NET")
+}
+fn Ai.once(a: Ai, system: str, turns: Vec<Turn>, files: Vec<galoa.engine.files.Media>, effort: str, door: str, stop: u64) -> Reply needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let g = a.begin(system, turns, files, effort, door)?
+    while true {
+        if g.step(25000000, stop) { break }
+    }
+    a.finish((move g), turns)?
+}
+pub fn Ai.logged(a: Ai, from: u64, effort: str, system: str, r: Result<Reply, galoa.host.Bad>) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let what = galoa.engine.util.first(system, 60)
+    galoa.engine.log.time(galoa.engine.events.tool_names()[a.tool], from, match r {
+        .Ok(x) => "${a.title()} · ${a.level(effort)} · ${x.used.say()}${if x.cost is .Some(c) { " · $$${galoa.engine.util.fixed(c, 4)}" } else { "" }} · $what"
+        .Err(e) => "${a.title()} · ${e.why} · $what"
+    })
+}
+fn Ai.level(a: Ai, effort: str) -> str { if a.tool == CLAUDE && exact(a.model).contains("opus") { "low" } else { effort.clone() } }
+
+pub linear struct Going { line: Line, start: u64, limit: u64, files: u64, door: str, soft: bool, tell: str, text: str, why: str, notes: str, meter: Meter, parts: Parts, ok: bool, used: galoa.engine.bill.Used, total: Option<f64> }
+fn joined_up(turns: Vec<Turn>) -> str {
+    if turns.len() == 1 { return turns[0].text.clone() }
+    let o = std.text.Builder.new()
+    for t in turns {
+        let k = if t.user { "user" } else { "you" }
+        o.push_str("<$k>\n${t.text}\n</$k>\n\n")
+    }
+    o.push_str("The conversation so far is above. Write your next message only, without the tags.")
+    o.to_str()
+}
+pub fn clean(name: str) -> bool { (name.starts_with("CLAUDE") && name != "CLAUDE_CONFIG_DIR") || name.starts_with("ANTHROPIC") || name.starts_with("OPENAI") || (name.starts_with("CODEX_") && name != "CODEX_HOME") }
+pub fn command(exe: str, more: Vec<(str, str)>) -> std.sys.Command needs { galoa.host.Vars } {
+    let c = std.sys.command(exe)
+    let env: Vec<str> = []
+    for e in galoa.host.Vars.all() {
+        if clean(e.0) { continue }
+        let mine = false
+        for m in more { if m.0 == e.0 { mine = true } }
+        if !mine { env.push("${e.0}=${e.1}") }
+    }
+    for m in more { env.push("${m.0}=${m.1}") }
+    c.env = .Some(env)
+    c.cwd = galoa.engine.store.temp()
+    c
+}
+pub fn exe(tool: u64) -> Option<str> needs { galoa.host.Vars, std.sys.Fs } { if tool == CLAUDE { galoa.claude.find() } else { galoa.host.which(tools()[tool]) } }
+fn known(tool: u64) -> str needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    if exe(tool) is .Some(p) { return p.clone() }
+    if tool == CLAUDE {
+        galoa.engine.rig.hold("claude")
+        defer galoa.engine.rig.Rig.let_go("claude")
+        if exe(tool) is .Some(p) { return p.clone() }
+        if (try galoa.claude.install({ _ => () })) is .Ok(p) { return p.clone() }
+    }
+    fail galoa.host.bad("NO_TOOL|${galoa.engine.events.tool_names()[tool]}")
+}
+pub fn codex(a: Ai, effort: str, door: str) -> (Vec<str>, Vec<(str, str)>) fails { galoa.host.Bad } {
+    let c: Vec<str> = ["exec", "--json", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "--sandbox", "read-only", "-c", "approval_policy=\"never\"", "-c", if door == WEB { "web_search=\"live\"" } else { "web_search=\"disabled\"" }, "-c", "model_reasoning_effort=\"$effort\""]
+    for k in ["shell_tool", "apps", "multi_agent"] {
+        c.push("--disable")
+        c.push(k.clone())
+    }
+    if !a.model.is_empty() {
+        c.push("-m")
+        c.push(a.model.clone())
+    }
+    let env: Vec<(str, str)> = []
+    if a.own()? {
+        for x in ["-c", "model_provider=\"galoa\"", "-c", "model_providers.galoa={name=\"Galoa\",base_url=${galoa.engine.json.quote("${a.base}/v1")},env_key=\"GALOA_KEY\",wire_api=\"responses\"}"] { c.push(x.clone()) }
+        env.push(("GALOA_KEY", a.key.clone()))
+    }
+    if !door.is_empty() && door != WEB {
+        c.push("-c")
+        c.push("mcp_servers.lean={url=${galoa.engine.json.quote(door)},tool_timeout_sec=900,default_tools_approval_mode=\"approve\"}")
+    }
+    (c, env)
+}
+fn hermes(a: Ai, exe: str, system: str, effort: str) -> std.sys.Command needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let own = a.own()?
+    let conf = galoa.engine.json.obj().num_("nudge_turns", 0).num_("nudge_tools", 0)
+    let home = galoa.host.join(galoa.engine.store.at("work"), "hermes")
+    if own {
+        let .Some(hex) = galoa.engine.store.lock(a.key) else { fail galoa.host.bad("NO_LOCK") }
+        let kind = if claude(a.model) { "claude" } else { "openai" }
+        conf.set("api", galoa.engine.json.obj().str_("kind", kind).str_("url", "${a.base}/v1").str_("key", std.enc.base64_str(galoa.engine.store.raw(hex) ?? [], .Standard)).str_("model", a.model))
+        let name = ""
+        for c in galoa.engine.util.chars(a.base) { if galoa.engine.util.letter(c) || galoa.engine.util.digit(c) { name.push(galoa.engine.util.char(c)) } }
+        home = galoa.host.join(home, "$name-${if claude(a.model) { "1" } else { "0" }}")
+    }
+    galoa.engine.store.put_text(galoa.host.join(home, "config.json"), conf.dump())?
+    galoa.engine.store.put_text(galoa.host.join(home, "SOUL.md"), "Do exactly what the section \"Task\" at the end says. It overrides the section \"Here\".")?
+    let two = !own && brain() == CODEX
+    let env: Vec<(str, str)> = [("HERMES_HOME", home), ("HERMES_ONLY", "none"), ("HERMES_LEVEL", "manual"), ("HERMES_PROVIDER", if own { "api" } else if two { "codex" } else { "claude" }), ("HERMES_REASONING", effort.clone()), ("HERMES_EXTRA", "# Task\n$system")]
+    if !two && !a.model.is_empty() { env.push(("HERMES_MODEL", exact(a.model))) }
+    let c = command(exe, env)
+    c.args = ["--stream"]
+    c
+}
+fn content(text: str, files: Vec<galoa.engine.files.Media>) -> galoa.engine.json.V {
+    if files.is_empty() { return galoa.engine.json.str_(text) }
+    let l: Vec<galoa.engine.json.V> = []
+    for f in files { l.push(f.block()) }
+    l.push(galoa.engine.json.obj().str_("type", "text").str_("text", text))
+    galoa.engine.json.arr(l)
+}
+fn message(soft: bool, text: str, files: Vec<galoa.engine.files.Media>) -> str {
+    let v = galoa.engine.json.obj().str_("type", "user")
+    if soft {
+        let l: Vec<str> = []
+        for f in files { l.push(f.path.clone()) }
+        return v.with("files", galoa.engine.json.strs(l)).with("message", galoa.engine.json.obj().str_("role", "user").str_("content", if std.text.trim_start(text).starts_with("/") { "Message:\n$text" } else { text.clone() })).dump()
+    }
+    v.with("message", galoa.engine.json.obj().str_("role", "user").with("content", content(text, files))).dump()
+}
+pub fn Ai.begin(a: Ai, system: str, turns: Vec<Turn>, files: Vec<galoa.engine.files.Media>, effort0: str, door: str) -> Going needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let title = galoa.engine.events.tool_names()[a.tool].clone()
+    let path = known(a.tool)?
+    let effort = a.level(effort0)
+    let limit = patience(effort0, !door.is_empty()) * SECOND
+    let tell = ""
+    let who = "$effort\u{0}$door\u{0}$system"
+    if a.tool == CODEX {
+        for f in files { if f.pdf() { fail galoa.host.bad("NO_PDF") } }
+        let x = codex(a, effort, door)?
+        let c = command(path, x.1)
+        c.args = x.0.clone()
+        for f in files { c.args.push("--image=${f.path}") }
+        c.args.push("-")
+        let talk = galoa.engine.proc.open(c) catch { e => fail galoa.host.bad("$title: ${e.why}") }
+        let how = if door.is_empty() { "Answer with text only; do not run commands or edit files." } else if door == WEB { "Use only web search; do not run commands or edit files." } else { "Use only the tools of the server `lean`; do not run commands or edit files." }
+        let _ = try talk.say("$system\n\n$how\n\n---\n\n${joined_up(turns)}")
+        talk.shut()
+        return going(Line { ai: a.id, who, seen: [], talk: move talk, paid: 0.0 }, limit, files.len(), door, true, "")
+    }
+    let soft = a.tool == HERMES
+    let n = turns.len()
+    if n > 1 {
+        let seen: Vec<str> = []
+        for i in 0..n - 1 { seen.push(galoa.engine.util.trim(turns[i].text)) }
+        match galoa.engine.rig.Rig.take_line(a.id, who, seen) {
+            .Some(l) => {
+                let g = going(move l, limit, files.len(), door, soft, "")
+                let _ = try g.line.talk.say(message(soft, turns[n - 1].text, files))
+                return move g
+            }
+            .None => {}
+        }
+    }
+    let c = std.sys.command(path)
+    if soft { c = hermes(a, path, system, effort)? } else {
+        tell = galoa.host.join(galoa.engine.store.at("work"), "ai-${std.sys.Process.pid()}-${galoa.engine.rig.Rig.next()}.md")
+        galoa.engine.store.put_text(tell, system)?
+        let env: Vec<(str, str)> = [("MCP_TOOL_TIMEOUT", "900000"), ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "128000")]
+        for k in ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY"] { env.push((k.clone(), "1")) }
+        if a.own()? {
+            env.push(("ANTHROPIC_API_KEY", a.key.clone()))
+            env.push(("ANTHROPIC_BASE_URL", a.base.clone()))
+        }
+        c = command(path, env)
+        c.args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands", "--effort", effort, "--system-prompt-file", tell.clone()]
+        c.args.append_move(claude_tools(door))
+        c.args.push("--setting-sources")
+        c.args.push("project")
+        if !a.model.is_empty() {
+            c.args.push("--model")
+            c.args.push(exact(a.model))
+        }
+    }
+    let talk = galoa.engine.proc.open(c)?
+    let g = going(Line { ai: a.id, who, seen: [], talk: move talk, paid: 0.0 }, limit, files.len(), door, soft, tell)
+    let _ = try g.line.talk.say(message(soft, joined_up(turns), files))
+    g
+}
+fn going(move line: Line, limit: u64, files: u64, door: str, soft: bool, tell: str) -> Going needs { std.sys.Clock } {
+    Going { line: move line, start: std.sys.Clock.now(), limit, files, door: door.clone(), soft, tell: tell.clone(), text: "", why: "", notes: "", meter: Meter {}, parts: Parts {}, ok: false, used: galoa.engine.bill.Used {}, total: .None }
+}
+fn last(e: str) -> str {
+    let l = galoa.engine.util.lines(e)
+    for i in 0..l.len() {
+        let x = galoa.engine.util.trim(l[l.len() - 1 - i])
+        if !x.is_empty() { return galoa.engine.util.first(x, 300) }
+    }
+    "no answer"
+}
+pub fn Going.step(mut g: Going, wait: u64, stop: u64) -> bool needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    if galoa.engine.rig.Rig.on(stop) {
+        g.why = "STOPPED"
+        return true
+    }
+    if std.sys.Clock.now() - g.start > g.limit {
+        g.why = "TIMEOUT"
+        return true
+    }
+    match g.line.talk.hear(wait) {
+        .Nothing => false
+        .Closed => {
+            if g.why.is_empty() { g.why = last(g.line.talk.why) }
+            true
+        }
+        .Line(l) => {
+            let .Some(v) = galoa.engine.json.parse(l) else { return false }
+            g.take(v)
+        }
+    }
+}
+fn Going.take(mut g: Going, v: galoa.engine.json.V) -> bool {
+    match v.s("type") {
+        "result" => {
+            let t = g.parts.whole(v.s("result"))
+            if v.b("is_error") || t.is_empty() {
+                g.why = galoa.engine.util.first(if !t.is_empty() { t } else if v.s("subtype") == "success" { "no answer" } else { v.s("subtype") }, 300)
+                return true
+            }
+            g.text = t
+            g.ok = true
+            g.used = galoa.engine.bill.usage(v.get("usage"))
+            g.total = v.f("total_cost_usd")
+            true
+        }
+        "stream_event" => {
+            jot(mut g.notes, v)
+            g.meter.hear(v)
+            g.parts.hear(v)
+            false
+        }
+        "item.completed" => {
+            let kind = v.at("item.type").str()
+            if kind == "reasoning" { g.notes.push("${v.at("item.text").str()}\n") } else if kind == "agent_message" { g.text = galoa.engine.util.trim(v.at("item.text").str()) }
+            false
+        }
+        "error" => {
+            g.why = galoa.engine.util.first(v.s("message"), 300)
+            false
+        }
+        "turn.failed" => {
+            let m = v.at("error.message").str()
+            if !m.is_empty() { g.why = galoa.engine.util.first(m, 300) }
+            true
+        }
+        "turn.completed" => {
+            if g.text.is_empty() { g.why = "no answer" } else {
+                g.ok = true
+                g.used = galoa.engine.bill.usage(v.get("usage"))
+            }
+            true
+        }
+        _ => false
+    }
+}
+pub fn Ai.finish(a: Ai, move g: Going, turns: Vec<Turn>) -> Reply needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let Going { line, files, door, tell, text, why, notes, meter, ok, used, total, .. } = move g
+    if !tell.is_empty() { galoa.engine.store.drop_file(tell) }
+    if !ok {
+        line.end()
+        galoa.engine.rig.Rig.pay(a.id, galoa.engine.bill.of(meter.all.plus(meter.now), .None))
+        fail galoa.host.Bad { why: if why == "STOPPED" || why == "TIMEOUT" { why } else { "${galoa.engine.events.tool_names()[a.tool]}: $why" }, draft: newest(notes) }
+    }
+    let cost: Option<f64> = .None
+    if total is .Some(t) {
+        cost = .Some(std.num.max(t - line.paid, 0.0))
+        line.paid = t
+    }
+    galoa.engine.rig.Rig.pay(a.id, galoa.engine.bill.of(used, cost))
+    if a.tool != CODEX && files == 0 && door.is_empty() {
+        let seen: Vec<str> = []
+        for t in turns { seen.push(galoa.engine.util.trim(t.text)) }
+        seen.push(text.clone())
+        line.seen = seen
+        galoa.engine.rig.Rig.keep_line(move line, LINES)
+    } else { line.end() }
+    Reply { text, model: a.title(), used, cost }
+}
+pub fn link(tool: u64) -> galoa.engine.events.Link needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let .Some(p) = exe(tool) else { return .Missing }
+    if tool == HERMES { return if link(brain()) == .Ready { .Ready } else { .Out } }
+    let c = command(p, [])
+    c.args = if tool == CLAUDE { ["--setting-sources", "project", "auth", "status"] } else { ["login", "status"] }
+    match try galoa.engine.proc.ask(c, "", 20 * SECOND, 0) {
+        .Ok(r) => if signed_out("${r.out}${r.err}") { .Out } else { .Ready }
+        .Err(_) => .Ready
+    }
+}
+fn brain() -> u64 needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let n = galoa.engine.rig.Rig.brain()
+    if n < 9 { return n }
+    n = if link(CLAUDE) != .Ready && link(CODEX) == .Ready { CODEX } else { CLAUDE }
+    galoa.engine.rig.Rig.set_brain(n)
+    n
+}
+pub fn signed_out(o: str) -> bool { galoa.engine.util.lowercase(o).contains("not logged in") || o.replace(" ", "").contains("\"loggedIn\":false") }
+pub fn json(s: str) -> Option<galoa.engine.json.V> {
+    let tries: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) != '{' { continue }
+        tries += 1
+        if tries > 40 { break }
+        let deep: u64 = 0
+        let (text, esc) = (false, false)
+        for k in i..s.len() {
+            let c = s.byte(k)
+            if esc { esc = false } else if c == '\\' && text { esc = true } else if c == '"' { text = !text } else if c == '{' && !text { deep += 1 } else if c == '}' && !text {
+                deep -= 1
+                if deep == 0 {
+                    if galoa.engine.json.parse(galoa.engine.util.cut_at(s, i, k + 1)) is .Some(v) { return .Some(v.clone()) }
+                    break
+                }
+            }
+        }
+    }
+    .None
+}
+
+test "waits only for faults that pass" {
+    assert passing("Claude Code: API Error: 529 Overloaded") && passing("no answer") && passing("Connection reset by peer")
+    assert !passing("NO_KEY") && !passing("STOPPED") && !passing("TIMEOUT") && !passing("Invalid API key")
+    assert patience("high", false) > patience("medium", false) && patience("medium", false) > patience("low", false)
+}
+fn value(s: str) -> galoa.engine.json.V { galoa.engine.json.parse(s) ?? galoa.engine.json.null() }
+test "keeps a draft" {
+    let n = ""
+    for s in ["{\"type\":\"stream_event\",\"event\":{\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"idea \"}}}", "{\"type\":\"stream_event\",\"event\":{\"delta\":{\"type\":\"text_delta\",\"text\":\"<lean>\"}}}", "{\"type\":\"stream_event\",\"event\":{\"type\":\"message_stop\"}}"] { jot(mut n, value(s)) }
+    assert newest(n) == "idea <lean>"
+    assert galoa.engine.util.count(newest("é".repeat(DRAFT + 9))) == DRAFT
+}
+test "counts the tokens of a call that was stopped" {
+    let m = Meter {}
+    m.hear(value("{\"event\":{\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":2,\"cache_read_input_tokens\":100,\"output_tokens\":1}}}}"))
+    assert m.now == galoa.engine.bill.Used { fresh: 2, cached: 100, out: 1 }
+    m.hear(value("{\"event\":{\"type\":\"message_delta\",\"usage\":{\"input_tokens\":2,\"cache_read_input_tokens\":100,\"output_tokens\":40}}}"))
+    assert m.all == galoa.engine.bill.Used { fresh: 2, cached: 100, out: 40 } && m.now == galoa.engine.bill.Used {}
+    m.hear(value("{\"event\":{\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5}}}}"))
+    m.hear(value("{\"event\":{\"type\":\"message_delta\",\"usage\":{\"output_tokens\":7}}}"))
+    assert m.all == galoa.engine.bill.Used { fresh: 7, cached: 100, out: 47 } && m.now == galoa.engine.bill.Used {}
+    assert galoa.engine.bill.usage(value("{\"input_tokens\":90,\"cached_input_tokens\":60,\"output_tokens\":5}")) == galoa.engine.bill.Used { fresh: 30, cached: 60, out: 5 }
+}
+fn joined(l: Vec<str>, last: str) -> str {
+    let p = Parts {}
+    for x in l { p.hear(value(x)) }
+    p.whole(last)
+}
+fn words(s: str) -> str { "{\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"$s\"}}}" }
+fn ends(s: str) -> str { "{\"event\":{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"$s\"}}}" }
+test "joins an answer sent in parts" {
+    let start = "{\"event\":{\"type\":\"message_start\"}}"
+    assert joined([start.clone(), words("<lean> a "), ends("max_tokens"), start.clone(), words("b </lean>"), ends("end_turn")], "b </lean>") == "<lean> a b </lean>"
+    assert joined([start.clone(), words("let me look"), ends("tool_use"), start.clone(), words("done"), ends("end_turn")], "done") == "done"
+    assert joined([start.clone(), words("cut"), ends("max_tokens"), start.clone(), words("off"), ends("tool_use"), start.clone(), words("done"), ends("end_turn")], "done") == "done"
+    assert joined([], " plain ") == "plain"
+}
+fn said(a: Ai, door: str) -> str { std.text.join((codex(a, "low", door) ?? ([], [])).0, " ") }
+test "searches the internet only when asked" {
+    let a = make(row(CODEX, "", "", ""), 0)
+    assert said(a, "").contains("web_search=\"disabled\"") && said(a, "http://h").contains("web_search=\"disabled\"")
+    assert said(a, WEB).contains("web_search=\"live\"") && !said(a, WEB).contains("mcp_servers")
+    for door in ["", "http://h"] {
+        let l = claude_tools(door)
+        assert l[0] == "--tools" && l[1] == "" && !std.text.join(l, " ").contains("Web")
+    }
+    assert claude_tools(WEB).contains("WebSearch,WebFetch")
+}
+test "keys stay out of the command" {
+    let k = galoa.engine.store.lock("secret-key") ?? ""
+    let c = codex(make(row(CODEX, "m", "", k), 0), "low", "") ?? ([], [])
+    let s = std.text.join(c.0, " ")
+    assert s.contains("https://api.openai.com/v1") && !s.contains("secret-key") && c.1.len() == 1 && c.1[0] == ("GALOA_KEY", "secret-key")
+    assert (try make(row(CODEX, "", "http://a.b", k), 0).own()) is .Err(_)
+    assert (try make(row(CLAUDE, "", "", ""), 0).own()) is .Ok(x) && !x
+}
+test "knows who is signed out" {
+    assert signed_out("Not logged in") && signed_out("{\n  \"loggedIn\": false,") && !signed_out("Logged in using ChatGPT") && !signed_out("{\"loggedIn\": true}") && !signed_out("error: unknown command")
+}
+test "finds json" {
+    assert (json("Here: ```json\n{\"a\":\"}{\",\"b\":[1]}\n``` {x") ?? galoa.engine.json.null()).dump() == "{\"a\":\"}{\",\"b\":[1]}" && json("{no}") is .None
+}
+test "old seats become agents" {
+    provide { std.sys.Host } { provide { galoa.host.Vars.Kept([("CODEX_HOME", "/nowhere")]) } {
+        let c = galoa.engine.json.obj().str_("tool", "").str_("tool2", "claude").num_("seats", 2).str_("key", "KHOA")
+        let one = galoa.engine.events.Pick { cli: CODEX, model: MODEL, base: BASE, key: true }
+        assert picks(c) == [one.clone(), galoa.engine.events.Pick { cli: CLAUDE, model: "opus" }]
+        assert picks(galoa.engine.json.null()) == [galoa.engine.events.Pick { cli: CLAUDE, model: "opus" }]
+        change(mut c, 1, .Key("KHAC"))
+        change(mut c, 1, .Base(" https://a.b/v1 "))
+        change(mut c, 0, .More)
+        let r = rows(c)
+        assert r.len() == 3 && r[0].key == "KHOA" && r[1].key == "KHAC" && r[2].key == ""
+        assert c.s("key").is_empty() && picks(c)[0] == one && picks(c)[1].base == "https://a.b/v1"
+        change(mut c, 0, .Less)
+        change(mut c, 0, .Cli(CODEX))
+        assert picks(c).len() == 2 && rows(c)[0].key == "KHAC" && picks(c)[0].model == MODEL
+        change(mut c, 0, .Key(""))
+        assert !picks(c)[0].key
+        for _ in 0..9 { change(mut c, 0, .More) }
+        assert picks(c).len() == MOST
+        for _ in 0..9 { change(mut c, 0, .Less) }
+        assert picks(c).len() == 1
+    } }
+}

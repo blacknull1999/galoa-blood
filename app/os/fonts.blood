@@ -28,7 +28,7 @@ timesbd.ttf|cambriab.ttf|msyhbd.ttc|seguisym.ttf
 timesi.ttf|cambriai.ttf|msyh.ttc|seguisym.ttf
 cambria.ttc|times.ttf|seguisym.ttf|msyh.ttc"
 
-pub fn all() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+pub fn all() -> Vec<str> needs { galoa.host.Vars, std.sys.Fs } {
     let o: Vec<str> = []
     if !(std.os.target() is .Linux) { return o }
     for d in [galoa.host.join(galoa.host.home(), ".local/share/fonts"), "/usr/local/share/fonts", "/usr/share/fonts"] { walk(d, 0, mut o) }
@@ -44,7 +44,7 @@ priv fn walk(d: str, depth: u32, mut o: Vec<str>) needs { std.sys.Fs } {
     }
 }
 
-pub fn files(all: Vec<str>, face: u64, i: u64) -> Vec<str> needs { std.sys.Env } {
+pub fn files(all: Vec<str>, face: u64, i: u64) -> Vec<str> needs { galoa.host.Vars } {
     let table = match std.os.target() {
         .Windows => WINDOWS
         .MacOs => MACOS

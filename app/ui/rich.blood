@@ -55,7 +55,7 @@ priv fn Rich.link(mut o: Rich, name: str) -> u64 {
     o.links.push(name.clone())
     o.links.len()
 }
-priv fn cell(mut f: galoa.ui.font.Fonts, c: u32, face: u64, size: f32, up: f32, link: u64) -> Cell needs { std.sys.Env, std.sys.Fs } {
+priv fn cell(mut f: galoa.ui.font.Fonts, c: u32, face: u64, size: f32, up: f32, link: u64) -> Cell needs { galoa.host.Vars, std.sys.Fs } {
     let g = f.pick(c, face)
     Cell { c, id: g.id, face: g.face, size, up, wide: g.wide * size, link }
 }
@@ -70,7 +70,7 @@ priv fn has(c: Vec<u32>, from: u64, x: u32) -> bool {
     false
 }
 
-pub fn text(mut f: galoa.ui.font.Fonts, s: str, face: u64, size: f32, w: f32, from: u64) -> Rich needs { std.sys.Env, std.sys.Fs } {
+pub fn text(mut f: galoa.ui.font.Fonts, s: str, face: u64, size: f32, w: f32, from: u64) -> Rich needs { galoa.host.Vars, std.sys.Fs } {
     let o = Rich {}
     let step = (size * 1.55).round()
     let y: f32 = 0.0
@@ -194,7 +194,7 @@ pub struct Code {
 }
 priv fn word(c: u32) -> bool { galoa.engine.util.alnum(c) || c == '_' || c == '\'' || c == '.' || c == '!' || c == '?' || c == 0xab || c == 0xbb }
 
-pub fn code(mut f: galoa.ui.font.Fonts, s: str, size: f32, w: f32, known: Vec<str>) -> Code needs { std.sys.Env, std.sys.Fs } {
+pub fn code(mut f: galoa.ui.font.Fonts, s: str, size: f32, w: f32, known: Vec<str>) -> Code needs { galoa.host.Vars, std.sys.Fs } {
     let o = Rich {}
     let step = (size * 1.5).round()
     let y: f32 = 0.0
@@ -267,7 +267,7 @@ pub fn code(mut f: galoa.ui.font.Fonts, s: str, size: f32, w: f32, known: Vec<st
 }
 
 test "lays prose and code" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host } { provide { galoa.host.Vars.Kept(galoa.host.vars()) } {
         let f = galoa.ui.font.Fonts.new()
         let r = text(mut f, "The sum of [[Even'|two even numbers]] *x*^{2} + y_{n} and [[h:ha|the hypothesis]] is an even number, in a sentence long enough to wrap.\n:: x^{2} ≤ 1", 2, 16.0, 200.0, 0)
         assert r.links.len() == 2 && r.links[0] == "Even'" && r.links[1] == "h:ha"
@@ -276,5 +276,5 @@ test "lays prose and code" {
         assert text(mut f, "中文没有空格也要换行才可以", 2, 16.0, 60.0, 0).h > 60.0
         let c = code(mut f, "/-- x\nEven' -/\ntheorem goal : Even' 2 := by -- Even'\n  exact h", 12.0, 150.0, ["Even'", "goal"])
         assert c.tops.len() == 5 && c.rich.links.len() == 2 && c.rich.spots.len() == 2 && c.rich.w <= 151.0
-    }
+    } }
 }

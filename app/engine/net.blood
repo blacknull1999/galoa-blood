@@ -1,0 +1,187 @@
+namespace galoa.engine.net
+
+pub linear struct Resp { pub status: u64, heads: Vec<(str, str)>, kid: std.sys.IoChild, buf: std.bytes.Bytes, eof: bool }
+@derive(Eq)
+pub struct Url { pub https: bool, pub host: str, pub port: u64, pub path: str }
+
+pub fn url(u: str) -> Option<Url> {
+    let https = u.starts_with("https://")
+    if !https && !u.starts_with("http://") { return .None }
+    for c in galoa.engine.util.chars(u) { if galoa.engine.util.control(c) { return .None } }
+    let rest = galoa.engine.util.from(u, if https { 8 } else { 7 })
+    let cut = rest.len()
+    for i in 0..rest.len() {
+        let c = rest.byte(i)
+        if c == '/' || c == '?' || c == '#' {
+            cut = i
+            break
+        }
+    }
+    let auth = galoa.engine.util.cut_at(rest, 0, cut)
+    let path = galoa.engine.util.split(galoa.engine.util.from(rest, cut), "#")[0].clone()
+    let host = auth.clone()
+    let port: u64 = if https { 443 } else { 80 }
+    if galoa.engine.util.rsplit_once(auth, ":") is .Some(x) {
+        if !x.1.ends_with("]") {
+            let .Some(n) = galoa.engine.util.num(x.1) else { return .None }
+            if n > 65535 { return .None }
+            host = x.0.clone()
+            port = n
+        }
+    }
+    if host.is_empty() || host.contains("@") { return .None }
+    .Some(Url { https, host, port, path: if path.starts_with("/") { path } else { "/$path" } })
+}
+fn ip(h: str) -> Vec<u64> {
+    let o: Vec<u64> = []
+    for p in galoa.engine.util.split(h, ".") {
+        let n = std.num.parse_u64(p) ?? 999
+        if n > 255 || p.len() > 3 || (p.len() > 1 && p.starts_with("0")) { return [] }
+        o.push(n)
+    }
+    if o.len() == 4 { o } else { [] }
+}
+pub fn loopback(host: str) -> bool {
+    let h = galoa.engine.util.trim_of(host, "[]")
+    let p = ip(host)
+    h == "localhost" || h == "::1" || (p.len() == 4 && p[0] == 127)
+}
+pub fn near(h: str) -> bool {
+    if loopback(h) || h.ends_with(".local") { return true }
+    let p = ip(h)
+    p.len() == 4 && (p[0] == 10 || (p[0] == 172 && p[1] >= 16 && p[1] < 32) || (p[0] == 192 && p[1] == 168) || (p[0] == 169 && p[1] == 254))
+}
+pub fn safe(u: str) -> bool { if url(u) is .Some(p) { p.https || near(p.host) } else { false } }
+
+fn curl() -> str needs { galoa.host.Vars, std.sys.Fs } {
+    if galoa.host.windows() {
+        let root = galoa.host.variable("SystemRoot")
+        return galoa.host.join(if root.is_empty() { "C:\\Windows" } else { root }, "System32\\curl.exe")
+    }
+    "curl"
+}
+fn set(mut o: std.bytes.Bytes, k: str, v: [u8]) {
+    o.push_bytes(std.bytes.of_str("$k = \""))
+    for c in v {
+        match c {
+            '"' | '\\' => {
+                o.push_byte('\\')
+                o.push_byte(c)
+            }
+            '\n' => o.push_bytes(std.bytes.of_str("\\n"))
+            '\r' => o.push_bytes(std.bytes.of_str("\\r"))
+            '\t' => o.push_bytes(std.bytes.of_str("\\t"))
+            11 => o.push_bytes(std.bytes.of_str("\\v"))
+            _ => o.push_byte(c)
+        }
+    }
+    o.push_bytes(std.bytes.of_str("\"\n"))
+}
+fn says(h: Vec<(str, str)>, k: str) -> bool {
+    for x in h { if std.text.lower(x.0) == std.text.lower(k) { return true } }
+    false
+}
+pub fn send(method: str, u: str, headers: Vec<(str, str)>, body: [u8], timeout_ms: u64) -> Resp needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let .Some(p) = url(u) else { fail galoa.host.bad("BAD_URL") }
+    if !p.https && !near(p.host) { fail galoa.host.bad("NO_HTTPS") }
+    let o = std.bytes.Bytes.new()
+    o.push_bytes(std.bytes.of_str("silent\ninclude\nno-buffer\ngloboff\ncompressed\ntlsv1.2\nsuppress-connect-headers\n"))
+    let scheme = if p.https { "https" } else { "http" }
+    set(mut o, "url", std.bytes.of_str("$scheme://${p.host}:${p.port}${p.path}"))
+    set(mut o, "proto", std.bytes.of_str("=$scheme"))
+    if method == "HEAD" { o.push_bytes(std.bytes.of_str("head\n")) } else { set(mut o, "request", std.bytes.of_str(method)) }
+    o.push_bytes(std.bytes.of_str("connect-timeout = ${if loopback(p.host) { "2" } else { "15" }}\nspeed-limit = 1\nspeed-time = ${std.num.max(timeout_ms / 1000, 1)}\n"))
+    for h in headers { set(mut o, "header", std.bytes.of_str("${h.0}: ${h.1.replace("\r", "").replace("\n", "")}")) }
+    for k in ["Expect", "Content-Type"] { if !says(headers, k) { set(mut o, "header", std.bytes.of_str("$k:")) } }
+    if !says(headers, "User-Agent") { set(mut o, "user-agent", std.bytes.of_str("galoa-app")) }
+    for c in body { if c == 0 { fail galoa.host.bad("NET") } }
+    if body.len() > 0 { set(mut o, "data-raw", body) }
+    let cmd = std.sys.command(curl())
+    cmd.args = ["-q", "-K", "-"]
+    let how = std.sys.SpawnOptions.piped()
+    how.stderr = .Null
+    let kid = std.sys.spawn_io(cmd, how) catch { _ => fail galoa.host.bad("NO_CURL") }
+    let r = Resp { status: 0, heads: [], kid: move kid, buf: std.bytes.Bytes.new(), eof: false }
+    r.kid.write_all(o.view_of()) ?? ()
+    r.kid.close_stdin()
+    let from: u64 = 0
+    while true {
+        let i = from
+        while i < r.buf.len() && r.buf.byte(i) != '\n' { i += 1 }
+        if i == r.buf.len() {
+            if r.eof || !r.fill() { break }
+            continue
+        }
+        let l = std.text.trim_end(std.text.from_utf8_lossy(r.buf.view_of()[from..i]))
+        from = i + 1
+        if l.starts_with("HTTP/") {
+            let w = galoa.engine.util.split(l, " ")
+            r.status = if w.len() > 1 { std.num.parse_u64(w[1]) ?? 0 } else { 0 }
+            r.heads = []
+        } else if l.is_empty() {
+            if r.status >= 200 {
+                r.drop(from)
+                return move r
+            }
+        } else if galoa.engine.util.split_once(l, ":") is .Some(x) { r.heads.push((galoa.engine.util.trim(x.0), galoa.engine.util.trim(x.1))) }
+    }
+    let code = r.code()
+    r.close()
+    fail galoa.host.bad(match code {
+        6 => "Server ${p.host} not found"
+        7 => "Could not connect to ${p.host}"
+        28 => "The server did not answer in time"
+        35 | 51 | 58 | 60 | 77 => "Invalid TLS certificate"
+        _ => "NET|$code"
+    })
+}
+fn Resp.drop(mut r: Resp, n: u64) {
+    let left = std.bytes.Bytes.new()
+    left.push_bytes(r.buf.view_of()[n..r.buf.len()])
+    r.buf = left
+}
+fn Resp.code(mut r: Resp) -> i64 {
+    let s: Option<std.sys.Exit> = r.kid.wait_within(10000000000) ?? .None
+    if s is .Some(x) { galoa.host.code(x) } else { -1 }
+}
+pub fn Resp.close(move r: Resp) needs { std.sys.Process } {
+    let Resp { kid, .. } = move r
+    kid.abort()
+}
+pub fn Resp.header(r: Resp, k: str) -> str {
+    for h in r.heads { if std.text.lower(h.0) == std.text.lower(k) { return h.1.clone() } }
+    ""
+}
+fn Resp.fill(mut r: Resp) -> bool {
+    if r.eof { return false }
+    let n = r.kid.read_stdout_some(mut r.buf) ?? 0
+    if n == 0 { r.eof = true }
+    n > 0
+}
+pub fn Resp.chunk(mut r: Resp) -> Option<std.bytes.Bytes> fails { galoa.host.Bad } {
+    if r.buf.is_empty() && !r.fill() {
+        if r.code() == 0 { return .None }
+        fail galoa.host.bad("NET")
+    }
+    .Some(std.mem.replace(mut r.buf, std.bytes.Bytes.new()))
+}
+pub fn Resp.bytes(mut r: Resp, most: u64) -> std.bytes.Bytes {
+    while r.buf.len() < most && r.fill() {}
+    let b = std.mem.replace(mut r.buf, std.bytes.Bytes.new())
+    if b.len() <= most { return b }
+    let o = std.bytes.Bytes.new()
+    o.push_bytes(b.view_of()[0..most])
+    o
+}
+pub fn Resp.text(mut r: Resp, most: u64) -> str { std.text.from_utf8_lossy(r.bytes(most).view_of()) }
+
+test "https only" {
+    assert loopback("127.0.0.1") && !loopback("127.0.0.1.evil.vn")
+    for x in [("192.168.1.9", true), ("10.0.0.2", true), ("nas.local", true), ("8.8.8.8", false), ("192.168.1.9.evil.vn", false)] { assert near(x.0) == x.1 }
+    assert !safe("http://example.com/") && safe("https://example.com") && safe("http://localhost:1/")
+}
+test "urls" {
+    assert url("https://a.b:8443/v1?x=1#y") == .Some(Url { https: true, host: "a.b", port: 8443, path: "/v1?x=1" })
+    assert url("http://x?q") == .Some(Url { https: false, host: "x", port: 80, path: "/?q" })
+    for b in ["ftp://x", "https://", "http://u@h/", "http://h:abc/", "http://a\r\nb/"] { assert url(b) is .None }
+}

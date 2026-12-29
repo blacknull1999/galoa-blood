@@ -1,0 +1,63 @@
+namespace galoa.engine.log
+
+const FULL: u64 = 600000
+
+pub fn add(who: str, text: str) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    if galoa.host.variable("GALOA_QUIET") == "1" { return }
+    let now = std.sys.Clock.wall().ns / 1000000000 + galoa.engine.rig.Rig.machine().zone
+    let r = galoa.engine.events.Row { at: std.num.max(now, 0).to_u64(), who: line(who, 80), text: line(hide(text), 600) }
+    galoa.engine.rig.hold("log")
+    let p = galoa.engine.store.at("log.txt")
+    if galoa.host.file_size(p) > FULL {
+        let l = galoa.engine.util.lines(galoa.engine.store.text(p))
+        galoa.engine.store.put_text(p, "${std.text.join(l.slice(l.len() / 2, l.len()), "\n")}\n") ?? ()
+    }
+    galoa.engine.store.append(p, "${r.at}\t${r.who}\t${r.text}\n")
+    galoa.engine.rig.Rig.let_go("log")
+    galoa.engine.rig.Rig.tell(.Log([r]))
+}
+pub fn time(who: str, from: u64, text: str) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    add(who, "${galoa.engine.util.fixed((std.sys.Clock.now() - from).to_f64() / 1000000000.0, 1)} s · $text")
+}
+pub fn past() -> Vec<galoa.engine.events.Row> needs { galoa.host.Vars, std.sys.Fs } {
+    let l = galoa.engine.util.lines(galoa.engine.store.text(galoa.engine.store.at("log.txt")))
+    let o: Vec<galoa.engine.events.Row> = []
+    for i in l.len().saturating_sub(galoa.engine.events.KEEP)..l.len() { if row(l[i]) is .Some(r) { o.push(r.clone()) } }
+    o
+}
+fn row(l: str) -> Option<galoa.engine.events.Row> {
+    let .Some(a) = galoa.engine.util.split_once(l, "\t") else { return .None }
+    let .Some(b) = galoa.engine.util.split_once(a.1, "\t") else { return .None }
+    let .Some(at) = galoa.engine.util.num(a.0) else { return .None }
+    .Some(galoa.engine.events.Row { at, who: b.0.clone(), text: b.1.clone() })
+}
+fn line(s: str, most: u64) -> str {
+    let o: Vec<str> = []
+    for l in galoa.engine.util.lines(s) {
+        let t = galoa.engine.util.trim(l)
+        if !t.is_empty() { o.push(t) }
+    }
+    galoa.engine.util.cut(std.text.join(o, " / ").replace("\t", " "), most)
+}
+fn ends(c: u32) -> bool { galoa.engine.util.space(c) || c == '"' || c == '\'' || c == ',' || c == ':' || c == '=' || c == '(' || c == ')' }
+fn hide(s: str) -> str {
+    let c = galoa.engine.util.chars(s)
+    let o = std.text.Builder.new()
+    let from: u64 = 0
+    while from < c.len() {
+        let to = from
+        while to < c.len() && !ends(c[to]) { to += 1 }
+        let w = galoa.engine.util.text(c, from, to)
+        let more = if to < c.len() { galoa.engine.util.char(c[to]) } else { "" }
+        o.push_str(if w.starts_with("sk-") && w.len() + more.len() > 12 { "sk-…$more" } else { "$w$more" })
+        from = to + 1
+    }
+    o.to_str()
+}
+
+test "one line and no keys" {
+    assert line("one\n\n two\tthree", 99) == "one / two three"
+    assert hide("key: \"sk-abcdefghijkl123\", bad") == "key: \"sk-…\", bad"
+    assert row("12\tai\t3.0 s · done") == .Some(galoa.engine.events.Row { at: 12, who: "ai", text: "3.0 s · done" })
+    assert row("broken") is .None
+}

@@ -33,12 +33,12 @@ fn Edit.shown(e: Edit) -> Vec<u32> {
     }
     move o
 }
-fn Edit.width(mut e: Edit, s: Vec<u32>, a: u64, b: u64) -> f32 needs { std.sys.Env, std.sys.Fs } {
+fn Edit.width(mut e: Edit, s: Vec<u32>, a: u64, b: u64) -> f32 needs { galoa.host.Vars, std.sys.Fs } {
     let x: f32 = 0.0
     for i in a..std.num.max(a, b) { x += e.fonts.wide(s[i], SIZE.to_f32()) }
     x
 }
-fn Edit.rows(mut e: Edit, s: Vec<u32>) -> Vec<(u64, u64)> needs { std.sys.Env, std.sys.Fs } {
+fn Edit.rows(mut e: Edit, s: Vec<u32>) -> Vec<(u64, u64)> needs { galoa.host.Vars, std.sys.Fs } {
     let o: Vec<(u64, u64)> = []
     let a: u64 = 0
     let x: f32 = 0.0
@@ -119,7 +119,7 @@ fn Edit.word(e: Edit, i0: u64, ahead: bool) -> u64 {
         i = if ahead { i + 1 } else { i - 1 }
     }
 }
-fn Edit.find(mut e: Edit, x: f32, y: f32) -> u64 needs { std.sys.Env, std.sys.Fs } {
+fn Edit.find(mut e: Edit, x: f32, y: f32) -> u64 needs { galoa.host.Vars, std.sys.Fs } {
     let s = e.s.clone()
     let rows = e.rows(s)
     let k = std.num.min(std.num.max((y + e.top) / STEP, 0.0).to_u64(), rows.len() - 1)
@@ -133,14 +133,14 @@ fn Edit.find(mut e: Edit, x: f32, y: f32) -> u64 needs { std.sys.Env, std.sys.Fs
     }
     best
 }
-fn Edit.follow(mut e: Edit) needs { std.sys.Env, std.sys.Fs } {
+fn Edit.follow(mut e: Edit) needs { galoa.host.Vars, std.sys.Fs } {
     let s = e.shown()
     let rows = e.rows(s)
     let y = row_of(rows, e.at + e.mark.len()).to_f32() * STEP
     let n = rows.len().to_f32() * STEP
     e.top = std.num.max(std.num.min(e.top, y), y + STEP - e.h).clamp(0.0, std.num.max(n - e.h, 0.0))
 }
-fn Edit.target(mut e: Edit, m: Move, i: u64) -> u64 needs { std.sys.Env, std.sys.Fs } {
+fn Edit.target(mut e: Edit, m: Move, i: u64) -> u64 needs { galoa.host.Vars, std.sys.Fs } {
     match m {
         .Left => e.beside(i, false)
         .Right => e.beside(i, true)
@@ -163,7 +163,7 @@ fn Edit.target(mut e: Edit, m: Move, i: u64) -> u64 needs { std.sys.Env, std.sys
         .Down => e.over(false, i)
     }
 }
-fn Edit.over(mut e: Edit, up: bool, i: u64) -> u64 needs { std.sys.Env, std.sys.Fs } {
+fn Edit.over(mut e: Edit, up: bool, i: u64) -> u64 needs { galoa.host.Vars, std.sys.Fs } {
     let s = e.s.clone()
     let rows = e.rows(s)
     let k = row_of(rows, i)
@@ -175,7 +175,7 @@ fn Edit.over(mut e: Edit, up: bool, i: u64) -> u64 needs { std.sys.Env, std.sys.
 }
 
 pub fn Edit.font(mut e: Edit, s: f32) { e.scale = s }
-pub fn Edit.height(mut e: Edit, least: u64, most: u64) -> f32 needs { std.sys.Env, std.sys.Fs } {
+pub fn Edit.height(mut e: Edit, least: u64, most: u64) -> f32 needs { galoa.host.Vars, std.sys.Fs } {
     let s = e.shown()
     let n = e.rows(s).len()
     (std.num.min(std.num.max(n, least), most).to_f32() * STEP * e.scale).ceil()
@@ -202,7 +202,7 @@ pub fn Edit.tone(mut e: Edit, bg: u32, fg: u32) {
     e.bg = bg
     e.fg = fg
 }
-pub fn Edit.insert(mut e: Edit, s: str) needs { std.sys.Env, std.sys.Fs } {
+pub fn Edit.insert(mut e: Edit, s: str) needs { galoa.host.Vars, std.sys.Fs } {
     let t: Vec<u32> = []
     for c in galoa.engine.util.chars(s.replace("\r\n", "\n")) { if c == '\n' || c == '\t' || !galoa.engine.util.control(c) { t.push(c) } }
     e.mark = []
@@ -211,7 +211,7 @@ pub fn Edit.insert(mut e: Edit, s: str) needs { std.sys.Env, std.sys.Fs } {
     e.put(t)
     e.follow()
 }
-pub fn Edit.compose(mut e: Edit, s: str) needs { std.sys.Env, std.sys.Fs } {
+pub fn Edit.compose(mut e: Edit, s: str) needs { galoa.host.Vars, std.sys.Fs } {
     if !s.is_empty() && e.at != e.from {
         e.save(false)
         e.put([])
@@ -220,7 +220,7 @@ pub fn Edit.compose(mut e: Edit, s: str) needs { std.sys.Env, std.sys.Fs } {
     e.follow()
 }
 pub fn Edit.marked(e: Edit) -> str { all_of(e.mark) }
-pub fn Edit.erase(mut e: Edit, m: Move) needs { std.sys.Env, std.sys.Fs } {
+pub fn Edit.erase(mut e: Edit, m: Move) needs { galoa.host.Vars, std.sys.Fs } {
     if e.at == e.from {
         e.from = e.target(m, e.at)
         if e.from == e.at { return }
@@ -229,7 +229,7 @@ pub fn Edit.erase(mut e: Edit, m: Move) needs { std.sys.Env, std.sys.Fs } {
     e.put([])
     e.follow()
 }
-pub fn Edit.go(mut e: Edit, m: Move, keep: bool) needs { std.sys.Env, std.sys.Fs } {
+pub fn Edit.go(mut e: Edit, m: Move, keep: bool) needs { galoa.host.Vars, std.sys.Fs } {
     let a = e.low()
     let b = e.high()
     let to = if m == .Left && !keep && a < b { a } else if m == .Right && !keep && a < b { b } else { e.target(m, e.at) }
@@ -243,7 +243,7 @@ pub fn Edit.all(mut e: Edit) {
     e.from = 0
     e.at = e.s.len()
 }
-pub fn Edit.copied(mut e: Edit, take: bool) -> str needs { std.sys.Env, std.sys.Fs } {
+pub fn Edit.copied(mut e: Edit, take: bool) -> str needs { galoa.host.Vars, std.sys.Fs } {
     let a = e.low()
     let b = e.high()
     let t = galoa.engine.util.text(e.s, a, b)
@@ -254,7 +254,7 @@ pub fn Edit.copied(mut e: Edit, take: bool) -> str needs { std.sys.Env, std.sys.
     }
     t
 }
-pub fn Edit.undo(mut e: Edit) needs { std.sys.Env, std.sys.Fs } {
+pub fn Edit.undo(mut e: Edit) needs { galoa.host.Vars, std.sys.Fs } {
     let got: Option<Was> = try e.back.pop()
     let .Some(w) = move got else { return }
     e.at = w.at
@@ -263,7 +263,7 @@ pub fn Edit.undo(mut e: Edit) needs { std.sys.Env, std.sys.Fs } {
     e.typing = false
     e.follow()
 }
-pub fn Edit.press(mut e: Edit, x: f32, y: f32, keep: bool, clicks: u32) needs { std.sys.Env, std.sys.Fs } {
+pub fn Edit.press(mut e: Edit, x: f32, y: f32, keep: bool, clicks: u32) needs { galoa.host.Vars, std.sys.Fs } {
     let i = e.find(x, y)
     e.focus = true
     e.typing = false
@@ -277,7 +277,7 @@ pub fn Edit.press(mut e: Edit, x: f32, y: f32, keep: bool, clicks: u32) needs { 
     } else { e.all() }
     e.follow()
 }
-pub fn Edit.wheel(mut e: Edit, d: f32) -> bool needs { std.sys.Env, std.sys.Fs } {
+pub fn Edit.wheel(mut e: Edit, d: f32) -> bool needs { galoa.host.Vars, std.sys.Fs } {
     let s = e.shown()
     let most = e.rows(s).len().to_f32() * STEP - e.h
     if most < 1.0 { return false }
@@ -303,7 +303,7 @@ pub fn Edit.select16(mut e: Edit, at: u64, n: u64) {
     e.from = e.unit(at)
     e.at = e.unit(at + n)
 }
-pub fn Edit.draw(mut e: Edit, mut c: galoa.ui.canvas.Canvas, r: galoa.ui.geom.R, blink: bool, hint: str) -> galoa.ui.geom.R needs { std.sys.Env, std.sys.Fs } {
+pub fn Edit.draw(mut e: Edit, mut c: galoa.ui.canvas.Canvas, r: galoa.ui.geom.R, blink: bool, hint: str) -> galoa.ui.geom.R needs { galoa.host.Vars, std.sys.Fs } {
     if e.w != r.w() || e.h != r.h() {
         e.w = r.w()
         e.h = r.h()
@@ -352,7 +352,7 @@ pub fn Edit.draw(mut e: Edit, mut c: galoa.ui.canvas.Canvas, r: galoa.ui.geom.R,
 }
 
 test "edits text" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host } { provide { galoa.host.Vars.Kept(galoa.host.vars()) } {
         let e = new()
         for c in ["X", "i", "n", " ", "c", "h", "à", "o"] { e.insert(c) }
         e.erase(.Left)
@@ -373,10 +373,10 @@ test "edits text" {
         assert e.text() == "b"
         e.insert("a\r\nb\u{7}")
         assert e.text() == "a\nbb"
-    }
+    } }
 }
 test "composes and counts" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host } { provide { galoa.host.Vars.Kept(galoa.host.vars()) } {
         let e = new()
         e.set("👋 a")
         e.compose("vie")
@@ -386,10 +386,10 @@ test "composes and counts" {
         assert e.range16() == (7, 0)
         e.select16(3, 1)
         assert e.copied(false) == "a"
-    }
+    } }
 }
 test "moves by rows" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host } { provide { galoa.host.Vars.Kept(galoa.host.vars()) } {
         let e = new()
         e.font(1.0)
         e.set("một\nhai\nba")
@@ -400,5 +400,5 @@ test "moves by rows" {
         assert e.text() == "một\n*hai\nba"
         e.go(.Top, true)
         assert e.copied(false) == "một\n*"
-    }
+    } }
 }

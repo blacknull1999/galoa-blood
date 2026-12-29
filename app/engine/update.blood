@@ -1,0 +1,92 @@
+namespace galoa.engine.update
+
+pub const HERE: str = "0.1.0"
+const REPO: str = ""
+const MOST: u64 = 209715200
+pub struct New { pub version: str, url: str, sha: str }
+
+fn numbers(v0: str) -> Vec<u64> {
+    let v = v0.clone()
+    while v.starts_with("v") { v = galoa.engine.util.from(v, 1) }
+    let o: Vec<u64> = []
+    for x in galoa.engine.util.split(v, ".") {
+        let .Some(n) = galoa.engine.util.num(x) else { return [] }
+        o.push(n)
+    }
+    if o.len() > 3 { return [] }
+    while o.len() < 3 { o.push(0) }
+    o
+}
+pub fn newer(a: str, b: str) -> bool {
+    let (x, y) = (numbers(a), numbers(b))
+    if x.is_empty() || y.is_empty() { return false }
+    for i in 0..3 { if x[i] != y[i] { return x[i] > y[i] } }
+    false
+}
+pub fn trusted(u: str) -> bool {
+    let .Some(p) = galoa.engine.net.url(u) else { return false }
+    p.https && p.port == 443 && (p.host == "github.com" || p.host == "api.github.com" || p.host.ends_with(".githubusercontent.com"))
+}
+fn get(at: str, most: u64) -> std.bytes.Bytes needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let u = at.clone()
+    for _ in 0..5 {
+        if !trusted(u) { fail galoa.host.bad("BAD_URL") }
+        let r = galoa.engine.net.send("GET", u, [], std.bytes.of_str(""), 60000)?
+        let s = r.status
+        if s == 200 {
+            let b = r.bytes(most)
+            r.close()
+            return b
+        }
+        u = r.header("Location")
+        r.close()
+        if !(s == 301 || s == 302 || s == 303 || s == 307 || s == 308) { fail galoa.host.bad("NET|GitHub $s") }
+    }
+    fail galoa.host.bad("NET")
+}
+fn latest(repo: str, end: str) -> Option<New> needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let .Some(v) = galoa.engine.json.parse(std.text.from_utf8_lossy(get("https://api.github.com/repos/$repo/releases/latest", 4194304)?.view_of())) else { fail galoa.host.bad("NET") }
+    let l = v.get("assets")
+    for i in 0..l.len() {
+        let a = l.item(i)
+        if !a.s("name").ends_with(end) { continue }
+        let .Some(sha) = galoa.engine.util.strip(a.s("digest"), "sha256:") else { return .None }
+        return .Some(New { version: galoa.engine.util.trim_start_of(v.s("tag_name"), "v"), url: a.s("browser_download_url"), sha: std.text.lower(sha) })
+    }
+    .None
+}
+fn load(n: New) -> std.bytes.Bytes needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let b = get(n.url, MOST)?
+    if n.sha.len() != 64 || galoa.engine.hash.sha(b.view_of()) != n.sha { fail galoa.host.bad("BAD_FILE") }
+    b
+}
+fn dir() -> str needs { galoa.host.Vars } { galoa.engine.store.at("update") }
+fn matches(p: str, sha: str) -> bool needs { std.sys.Fs } {
+    let h: Option<str> = try galoa.claude.sha256(p)
+    h is .Some(x) && x == sha
+}
+pub fn pack(arm: bool) -> str { if galoa.host.windows() { "-Setup.exe" } else if std.os.target_os() == 1 { "-macos.zip" } else if arm { "-linux-arm64.tar.gz" } else { "-linux.tar.gz" } }
+fn setup() -> str needs { galoa.host.Vars } { galoa.host.join(dir(), if galoa.host.windows() { "Setup.exe" } else { "new-package" }) }
+pub fn fetch() -> Option<str> needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    if REPO.is_empty() { return .None }
+    let .Some(n) = latest(REPO, pack(galoa.claude.platform().contains("arm64")))? else { return .None }
+    if !newer(n.version, HERE) { return .None }
+    let info = galoa.engine.store.load("update/info.json")
+    if !(info.s("sha") == n.sha && matches(setup(), n.sha)) {
+        galoa.engine.store.put(setup(), load(n)?.into_vec())?
+        galoa.engine.store.save("update/info.json", galoa.engine.json.obj().str_("version", n.version).str_("sha", n.sha))?
+    }
+    .Some(n.version)
+}
+pub fn ready() -> Option<str> needs { galoa.host.Vars, std.sys.Fs } {
+    let info = galoa.engine.store.load("update/info.json")
+    galoa.engine.store.drop_file(galoa.host.join(dir(), "info.json"))
+    if newer(info.s("version"), HERE) && matches(setup(), info.s("sha")) { return .Some(setup()) }
+    galoa.engine.store.drop_tree(dir())
+    .None
+}
+
+test "knows newer" { assert newer("v0.10.0", "0.9.9") && newer("1.0", "0.9") && !newer("0.9.9", "0.9.9") && !newer("0.1.0", "0.2.0") && !newer("abc", "0.1.0") && !newer("1.2.3.4", "0.1.0") }
+test "only github" {
+    for x in [("https://github.com/a/b", true), ("https://objects.githubusercontent.com/x", true), ("http://github.com/a", false), ("https://github.com.evil.vn/", false), ("https://evilgithubusercontent.com/", false)] { assert trusted(x.0) == x.1 }
+}

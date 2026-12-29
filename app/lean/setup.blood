@@ -21,7 +21,7 @@ priv fn pack(platform: str) -> Option<Pack> {
 
 priv fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 
-priv fn shown(program: str, args: Vec<str>, cwd: str, extra: Vec<str>) needs { std.sys.Env, std.sys.Process } fails { galoa.host.Bad } {
+priv fn shown(program: str, args: Vec<str>, cwd: str, extra: Vec<str>) needs { galoa.host.Vars, std.sys.Process } fails { galoa.host.Bad } {
     let cmd = std.sys.command(program)
     for a in args { cmd.args.push(a.clone()) }
     cmd.cwd = cwd.clone()
@@ -30,9 +30,9 @@ priv fn shown(program: str, args: Vec<str>, cwd: str, extra: Vec<str>) needs { s
     cmd.stderr = .Inherit
     if !extra.is_empty() {
         let env: Vec<str> = []
-        for e in std.sys.Env.vars_bytes() {
-            let name = std.text.from_utf8_lossy(e.key)
-            if !name.is_empty() && !name.starts_with("LEAN") && name != "MATHLIB_CACHE_DIR" && std.text.upper(name) != "PATH" { env.push("$name=${std.text.from_utf8_lossy(e.value)}") }
+        for e in galoa.host.Vars.all() {
+            let name = e.0.clone()
+            if !name.is_empty() && !name.starts_with("LEAN") && name != "MATHLIB_CACHE_DIR" && std.text.upper(name) != "PATH" { env.push("$name=${e.1}") }
         }
         for x in extra { env.push(x.clone()) }
         cmd.env = .Some(env)
@@ -43,7 +43,7 @@ priv fn shown(program: str, args: Vec<str>, cwd: str, extra: Vec<str>) needs { s
     }
 }
 
-priv fn lean(home: str, tell: |u64| -> ()) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+priv fn lean(home: str, tell: |u64| -> ()) needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
     let .Some(p) = pack(galoa.claude.platform()) else { fail galoa.host.Bad { why: "Lean has no build for this computer" } }
     let name = "lean-$VERSION-${p.name}"
     let zip = galoa.host.join(home, "lean.zip")
@@ -65,7 +65,7 @@ priv fn lean(home: str, tell: |u64| -> ()) needs { std.sys.Clock, std.sys.Env, s
     std.sys.Fs.remove(zip) ?? ()
 }
 
-pub fn install(tell: |u64| -> ()) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+pub fn install(tell: |u64| -> ()) needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
     let home = galoa.lean.check.home()
     std.sys.Fs.make_dir_all(home) catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
     if !there(galoa.host.join(home, "lean")) { lean(home, tell)? }

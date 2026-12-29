@@ -488,18 +488,18 @@ priv fn scaled(s: f32, l: u8) -> f32 { s * (if l == SMALL { 0.72f32 } else if l 
 priv fn chinese(c: u32) -> bool { (c >= 0x2e80 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff00 && c <= 0xffef) || (c >= 0x20000 && c <= 0x3ffff) }
 priv fn sign_like(c: u32) -> bool { !galoa.engine.util.alnum(c) || among(c, "ℕℤℚℝℂℙ𝔽ℓ") || (c >= 0x391 && c <= 0x3a9) }
 
-priv fn Set.glyph(mut s: Set, g: galoa.ui.font.Glyph, c: u32, size: f32) -> Tile needs { std.sys.Env, std.sys.Fs } {
+priv fn Set.glyph(mut s: Set, g: galoa.ui.font.Glyph, c: u32, size: f32) -> Tile needs { galoa.host.Vars, std.sys.Fs } {
     let key = g.face.to_u32() << 16 | g.id.to_u32()
     if !s.chars.contains(key) { s.chars.insert(key, c) }
     let b = s.f.ink(g.face, g.id)
     let w = g.wide * size
     Tile { w, h: std.num.max(b.b, 0.0) * size, d: std.num.max(-b.y, 0.0) * size, lean: std.num.max(b.r * size - w, 0.0), marks: [galoa.engine.pdf.Mark { face: g.face, id: g.id, size, x: 0.0, y: 0.0 }] }
 }
-priv fn Set.char(mut s: Set, c: u32, style: u64, size: f32) -> Tile needs { std.sys.Env, std.sys.Fs } {
+priv fn Set.char(mut s: Set, c: u32, style: u64, size: f32) -> Tile needs { galoa.host.Vars, std.sys.Fs } {
     let g = s.f.pick(c, style)
     s.glyph(g, c, size)
 }
-priv fn Set.string(mut s: Set, w: str, style: u64, size: f32) -> Tile needs { std.sys.Env, std.sys.Fs } {
+priv fn Set.string(mut s: Set, w: str, style: u64, size: f32) -> Tile needs { galoa.host.Vars, std.sys.Fs } {
     let t = Tile {}
     for c in galoa.engine.util.chars(w) {
         let g = s.char(c, style, size)
@@ -519,7 +519,7 @@ priv fn Box.see(mut s: Box, x: f32, y: f32, r: f32) {
     s.c = std.num.max(s.c, x + r)
     s.d = std.num.max(s.d, y + r)
 }
-priv fn Set.figure(mut s: Set, g: Figure) -> Tile needs { std.sys.Env, std.sys.Fs } {
+priv fn Set.figure(mut s: Set, g: Figure) -> Tile needs { galoa.host.Vars, std.sys.Fs } {
     let b = Box {}
     for m in g.lines { if m.at.len() == 3 { b.see(m.at[0], m.at[1], m.at[2]) } else { for i in 0..m.at.len() / 2 { b.see(m.at[2 * i], m.at[2 * i + 1], 0.0) } } }
     for n in g.names { b.see(n.x, n.y, 6.0) }
@@ -545,7 +545,7 @@ priv fn Set.figure(mut s: Set, g: Figure) -> Tile needs { std.sys.Env, std.sys.F
     o.w = w
     move o
 }
-priv fn Set.sign(mut s: Set, c0: u32, size: f32) -> Tile needs { std.sys.Env, std.sys.Fs } {
+priv fn Set.sign(mut s: Set, c0: u32, size: f32) -> Tile needs { galoa.host.Vars, std.sys.Fs } {
     let style = if galoa.engine.util.letter(c0) || (c0 >= 0x3b1 && c0 <= 0x3c9) || c0 == 0x3d5 || c0 == 0x3f5 { LEAN } else if galoa.engine.util.digit(c0) || among(c0, "()[],;.:/%&#!") || !sign_like(c0) { UP } else { MATH }
     let c: u32 = if c0 == 0x2223 { '|' } else if c0 == 0x22c5 { 0xb7 } else { c0 }
     let t = s.char(c, style, size)
@@ -556,7 +556,7 @@ priv fn Set.sign(mut s: Set, c0: u32, size: f32) -> Tile needs { std.sys.Env, st
     }
     move t
 }
-priv fn Set.tall(mut s: Set, c: u32, size: f32, tall: f32) -> Tile needs { std.sys.Env, std.sys.Fs } {
+priv fn Set.tall(mut s: Set, c: u32, size: f32, tall: f32) -> Tile needs { galoa.host.Vars, std.sys.Fs } {
     let g = s.f.pick(c, MATH)
     let best = s.glyph(g, c, size)
     for id in s.f.bigger(g.face, g.id) {
@@ -572,7 +572,7 @@ priv fn Set.tall(mut s: Set, c: u32, size: f32, tall: f32) -> Tile needs { std.s
     }
     move best
 }
-priv fn Set.node(mut z: Set, n: Node, size: f32, l: u8) -> Cell needs { std.sys.Env, std.sys.Fs } {
+priv fn Set.node(mut z: Set, n: Node, size: f32, l: u8) -> Cell needs { galoa.host.Vars, std.sys.Fs } {
     let s = scaled(size, l)
     let single = false
     let c: Class = .Ord
@@ -690,7 +690,7 @@ priv fn space(a: Class, b: Class, small: bool, stop: bool) -> f32 {
     if ((a == .Inner && (b == .Ord || b == .Open || b == .Inner)) || ((a == .Ord || a == .Close) && b == .Inner)) && !small { return 3.0 }
     0.0
 }
-priv fn Set.list(mut s: Set, v: Vec<Node>, size: f32, l: u8) -> Vec<Cell> needs { std.sys.Env, std.sys.Fs } {
+priv fn Set.list(mut s: Set, v: Vec<Node>, size: f32, l: u8) -> Vec<Cell> needs { galoa.host.Vars, std.sys.Fs } {
     let o: Vec<Cell> = []
     for n in v {
         let c = s.node(n, size, l)
@@ -710,7 +710,7 @@ priv fn Set.list(mut s: Set, v: Vec<Node>, size: f32, l: u8) -> Vec<Cell> needs 
     }
     move o
 }
-priv fn Set.row(mut s: Set, v: Vec<Node>, size: f32, l: u8) -> Tile needs { std.sys.Env, std.sys.Fs } {
+priv fn Set.row(mut s: Set, v: Vec<Node>, size: f32, l: u8) -> Tile needs { galoa.host.Vars, std.sys.Fs } {
     let t = Tile {}
     for x in s.list(v, size, l) {
         t.add(x.t, x.gap)
@@ -724,7 +724,7 @@ priv fn flush(mut w: Tile, mut o: Vec<Item>) {
     w = Tile {}
 }
 priv fn char_at(l: Vec<Bit>, i: u64) -> u32 { if i < l.len() && !l[i].maths { l[i].c } else { 0 } }
-priv fn Set.items(mut s: Set, l: Vec<Bit>, style: u64, size: f32, mut o: Vec<Item>) needs { std.sys.Env, std.sys.Fs } {
+priv fn Set.items(mut s: Set, l: Vec<Bit>, style: u64, size: f32, mut o: Vec<Item>) needs { galoa.host.Vars, std.sys.Fs } {
     let word = Tile {}
     for i in 0..l.len() {
         if l[i].maths {
@@ -885,7 +885,7 @@ pub struct Pages {
 }
 priv fn hold(mut rows: Vec<Row>) { if !rows.is_empty() { rows[rows.len() - 1].hold = true } }
 
-pub fn pages(mut fonts: galoa.ui.font.Fonts, tex: str) -> Option<Pages> needs { std.sys.Env, std.sys.Fs } {
+pub fn pages(mut fonts: galoa.ui.font.Fonts, tex: str) -> Option<Pages> needs { galoa.host.Vars, std.sys.Fs } {
     let book = Book { signs: galoa.engine.signs.all() }
     let got = book.body(tex)
     let .Some(parts) = move got else { return .None }
@@ -896,7 +896,7 @@ pub fn pages(mut fonts: galoa.ui.font.Fonts, tex: str) -> Option<Pages> needs { 
     fonts = move f
     .Some(Pages { list: move o, chars: move chars })
 }
-priv fn Set.pages(mut s: Set, parts: Vec<Part>) -> Vec<galoa.engine.pdf.Page> needs { std.sys.Env, std.sys.Fs } {
+priv fn Set.pages(mut s: Set, parts: Vec<Part>) -> Vec<galoa.engine.pdf.Page> needs { galoa.host.Vars, std.sys.Fs } {
     let rows: Vec<Row> = []
     let head: u64 = 0
     let eq: u64 = 0
@@ -1062,7 +1062,7 @@ priv fn Set.pages(mut s: Set, parts: Vec<Part>) -> Vec<galoa.engine.pdf.Page> ne
     move o
 }
 
-pub fn printed(mut f: galoa.ui.font.Fonts, title: str, p: Pages) -> Option<Vec<u8>> needs { std.sys.Env, std.sys.Fs } {
+pub fn printed(mut f: galoa.ui.font.Fonts, title: str, p: Pages) -> Option<Vec<u8>> needs { galoa.host.Vars, std.sys.Fs } {
     let fonts: Vec<galoa.engine.pdf.Source> = []
     for (k, c) in p.chars.entries() {
         let face = (k >> 16).to_u8()

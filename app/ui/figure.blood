@@ -36,7 +36,7 @@ pub fn trace(mut u: galoa.ui.kit.Ui, m: galoa.engine.project.Mark, at: (f32, f32
         u.c.stroke(p[2], p[0], w, c)
     }
 }
-pub fn galoa.ui.app.App.geometry(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { std.sys.Env, std.sys.Fs } {
+pub fn galoa.ui.app.App.geometry(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     let from = starts(p)
     let side = (r.w() * 0.42).clamp(260.0, 480.0)
@@ -91,7 +91,7 @@ pub fn galoa.ui.app.App.geometry(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui
     a.bar(mut u, v, "read", false)
     a.figure_side(mut u, galoa.ui.geom.rc(v.r, r.y, side, r.h()), p, from, hot, side)
 }
-fn galoa.ui.app.App.figure_side(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, q: galoa.ui.geom.R, p: galoa.engine.project.Project, from: Vec<u64>, hot: Option<u64>, side: f32) needs { std.sys.Env, std.sys.Fs } {
+fn galoa.ui.app.App.figure_side(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, q: galoa.ui.geom.R, p: galoa.engine.project.Project, from: Vec<u64>, hot: Option<u64>, side: f32) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
 
     u.c.fill(galoa.ui.geom.rc(q.x, q.y, 1.0, q.h()), 0.0, th.line)
@@ -136,7 +136,7 @@ fn galoa.ui.app.App.figure_side(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui,
     if a.scroll(v, "info", c.y - top + 24.0) != up { u.m.busy = true }
     a.bar(mut u, v, "info", false)
 }
-fn galoa.ui.view.Col.listed(mut c: galoa.ui.view.Col, mut u: galoa.ui.kit.Ui, name: str, l: Vec<str>, ink: u32) needs { std.sys.Env, std.sys.Fs } {
+fn galoa.ui.view.Col.listed(mut c: galoa.ui.view.Col, mut u: galoa.ui.kit.Ui, name: str, l: Vec<str>, ink: u32) needs { galoa.host.Vars, std.sys.Fs } {
     if l.is_empty() { return }
     c.tag(mut u, name)
     for s in l {
@@ -145,7 +145,7 @@ fn galoa.ui.view.Col.listed(mut c: galoa.ui.view.Col, mut u: galoa.ui.kit.Ui, na
     }
     c.y += 12.0
 }
-fn shape(mut u: galoa.ui.kit.Ui, g: galoa.engine.project.Part, at: (f32, f32), k: f32, lit: Vec<galoa.engine.project.Mark>, view_: galoa.ui.geom.R) needs { std.sys.Env, std.sys.Fs } {
+fn shape(mut u: galoa.ui.kit.Ui, g: galoa.engine.project.Part, at: (f32, f32), k: f32, lit: Vec<galoa.engine.project.Mark>, view_: galoa.ui.geom.R) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     let old = u.c.clip(view_)
     for m in g.marks {

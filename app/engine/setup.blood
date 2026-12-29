@@ -1,0 +1,168 @@
+namespace galoa.engine.setup
+
+pub const VERSION: str = "4.35.0"
+pub const SIZE: str = "10 GB"
+struct Pack { name: str, size: u64, sha: str }
+
+fn pack(platform: str) -> Option<Pack> {
+    let p = match platform {
+        "win32-x64" => Pack { name: "windows", size: 902262322, sha: "5fc033e93e1a7bc59c5ebf311103d2c9cd18d4b3eddda4ffa3414e8adb0ef79e" }
+        "darwin-x64" => Pack { name: "darwin", size: 897507697, sha: "67002270b63c6cb12d6024fd00a38aa1e5fc9dc9b6c91cd3bd6f5aa34ed333ef" }
+        "darwin-arm64" => Pack { name: "darwin_aarch64", size: 884857559, sha: "55132a570e3dfc6203626944b262793c0f0f6a8230c0d09344a06ac992fac4a9" }
+        "linux-x64" => Pack { name: "linux", size: 925899528, sha: "c8531faaa4a93d5a4dae0c742cbc1bd42a2993594d02f93a9d629ebf299fb2c8" }
+        "linux-arm64" => Pack { name: "linux_aarch64", size: 928084075, sha: "ffdfdbe00c975e3f31880fcb636135f6bec806d569583dcb280f5a68b6873e05" }
+        _ => return .None
+    }
+    .Some(Pack { name: "lean-$VERSION-${p.name}", ..p })
+}
+pub fn unzip(zip: str, to: str) -> std.sys.Command needs { galoa.host.Vars } {
+    if std.os.target_os() == 0 {
+        let c = std.sys.command("unzip")
+        c.args = ["-q", zip.clone(), "-d", to.clone()]
+        return c
+    }
+    let root = galoa.host.variable("SystemRoot")
+    let c = std.sys.command(if galoa.host.windows() { galoa.host.join(if root.is_empty() { "C:\\Windows" } else { root }, "System32\\tar.exe") } else { "/usr/bin/tar" })
+    c.args = ["-xf", zip.clone(), "-C", to.clone()]
+    c
+}
+fn made(d: str) needs { std.sys.Fs } fails { galoa.host.Bad } { std.sys.Fs.make_dir_all(d) catch { e => fail galoa.host.bad("$e") } }
+fn moved(a: str, b: str) needs { std.sys.Fs } fails { galoa.host.Bad } { std.sys.Fs.rename(a, b) catch { e => fail galoa.host.bad("$e") } }
+pub fn install(stop: u64, tell: |u64| -> ()) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let home = galoa.engine.lean.home()
+    made(home)?
+    if !(std.sys.Fs.exists(galoa.engine.lean.inside("lean")) ?? false) {
+        let .Some(p) = pack(galoa.claude.platform().replace("-musl", "")) else { fail galoa.host.bad("NO_PACK") }
+        let zip = galoa.engine.lean.inside("lean.zip")
+        fetch("https://github.com/leanprover/lean4/releases/download/v$VERSION/${p.name}.zip", zip, p.size, p.sha, stop, { n => tell(n * 35 / p.size) })?
+        let out = galoa.engine.lean.inside("open")
+        galoa.engine.store.drop_tree(out)
+        made(out)?
+        run(unzip(zip, out), stop, { _ => () })?
+        moved(galoa.host.join(out, p.name), galoa.engine.lean.inside("lean"))?
+        galoa.engine.store.drop_tree(out)
+        galoa.engine.store.drop_file(zip)
+    }
+    tell(40)
+    if galoa.engine.lean.has_mathlib() { return }
+    let m = galoa.engine.lean.inside("mathlib")
+    let .Some(git) = galoa.host.which("git") else { fail galoa.host.bad("NO_GIT") }
+    if !galoa.host.is_file(galoa.host.join(m, "lakefile.lean")) && !galoa.host.is_file(galoa.host.join(m, "lakefile.toml")) {
+        galoa.engine.store.drop_tree(m)
+        let c = std.sys.command(git)
+        c.args = ["clone", "-q", "--depth", "1", "-b", "v$VERSION", "https://github.com/leanprover-community/mathlib4", m.clone()]
+        run(c, stop, { _ => () })?
+    }
+    tell(45)
+    let .Some(lake) = galoa.engine.lean.exe("lake") else { fail galoa.host.bad("PART") }
+    let c = std.sys.command(lake)
+    c.args = ["exe", "cache", "get"]
+    c.cwd = m.clone()
+    let env: Vec<str> = []
+    for v in galoa.host.Vars.all() { if v.0 != "MATHLIB_CACHE_DIR" { env.push("${v.0}=${v.1}") } }
+    env.push("MATHLIB_CACHE_DIR=${galoa.engine.lean.inside("cache")}")
+    c.env = .Some(env)
+    run(c, stop, { s => { if percent(s) is .Some(n) { tell(45 + std.num.min(n, 100) * 54 / 100) } } })?
+    galoa.engine.store.drop_tree(galoa.engine.lean.inside("cache"))
+    if !galoa.engine.lean.has_mathlib() { fail galoa.host.bad("PART") }
+    galoa.engine.lean.warm(stop)?
+}
+fn percent(s: str) -> Option<u64> {
+    let l = galoa.engine.util.split(s, "= ")
+    galoa.engine.util.num(galoa.engine.util.trim(galoa.engine.util.split(l[l.len() - 1], "%")[0]))
+}
+fn run(c: std.sys.Command, stop: u64, say: |str| -> ()) needs { galoa.engine.rig.Rig, std.sys.Clock, std.sys.Process } fails { galoa.host.Bad } {
+    let kid = std.sys.spawn_io(c, std.sys.SpawnOptions.piped()) catch { e => fail galoa.host.bad("$e") }
+    kid.close_stdin()
+    let tail = ""
+    let (a, b) = (true, true)
+    while a || b {
+        let got = std.bytes.Bytes.new()
+        if a { match try kid.read_stdout_within(mut got, if b { 100000000 } else { 200000000 }) { .Ok(n) => { a = n > 0 }, .Err(e) => { a = e.kind == .TimedOut } } }
+        if b { match try kid.read_stderr_within(mut got, if a { 100000000 } else { 200000000 }) { .Ok(n) => { b = n > 0 }, .Err(e) => { b = e.kind == .TimedOut } } }
+        if !got.is_empty() {
+            let s = std.text.from_utf8_lossy(got.view_of())
+            say(s)
+            tail.push(s)
+            if tail.len() > 4000 {
+                let n = tail.len() - 1500
+                while n < tail.len() && tail.byte(n) >= 128 && tail.byte(n) < 192 { n += 1 }
+                tail = galoa.engine.util.from(tail, n)
+            }
+        }
+        if galoa.engine.rig.Rig.on(stop) {
+            kid.abort()
+            fail galoa.host.bad("STOPPED")
+        }
+    }
+    let state: Option<std.sys.Exit> = kid.wait_within(30000000000) ?? .None
+    kid.abort()
+    if state is .Some(x) { if galoa.host.success(x) { return } }
+    let l = galoa.engine.util.lines(galoa.engine.util.trim(tail))
+    l.reverse()
+    l.truncate(3)
+    fail galoa.host.bad(std.text.join(l, " "))
+}
+pub fn part_of(to: str) -> str {
+    let i = galoa.engine.util.rfind(to, ".") ?? to.len()
+    "${galoa.engine.util.cut_at(to, 0, i)}.part"
+}
+pub fn fetch(url: str, to: str, size: u64, sha: str, stop: u64, tell: |u64| -> ()) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let part = part_of(to)
+    let left: u64 = 20
+    while galoa.host.file_size(part) < size {
+        let r = try piece(url, part, stop, tell)
+        if galoa.engine.rig.Rig.on(stop) { fail galoa.host.bad("STOPPED") }
+        if r is .Err(e) {
+            left -= 1
+            if left == 0 { fail e.clone() }
+            galoa.engine.rig.nap(stop, 3000)
+        }
+    }
+    if (galoa.claude.sha256(part) ?? "") != sha {
+        galoa.engine.store.drop_file(part)
+        fail galoa.host.bad("BAD_FILE")
+    }
+    moved(part, to)?
+}
+fn hub(u: str) -> bool {
+    let .Some(p) = galoa.engine.net.url(u) else { return false }
+    p.https && p.port == 443 && (p.host == "huggingface.co" || p.host.ends_with(".huggingface.co") || p.host.ends_with(".hf.co"))
+}
+fn piece(url: str, part: str, stop: u64, tell: |u64| -> ()) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let at = galoa.host.file_size(part)
+    let u = url.clone()
+    for _ in 0..5 {
+        if !hub(u) && !galoa.engine.update.trusted(u) { fail galoa.host.bad("BAD_URL") }
+        let r = galoa.engine.net.send("GET", u, [("Range", "bytes=$at-")], std.bytes.of_str(""), 60000)?
+        let s = r.status
+        if s == 200 || s == 206 {
+            if s == 200 {
+                at = 0
+                galoa.engine.store.drop_file(part)
+            }
+            let w = try written(mut r, part, mut at, stop, tell)
+            r.close()
+            return w?
+        }
+        u = r.header("Location")
+        r.close()
+        if !(s == 301 || s == 302 || s == 303 || s == 307 || s == 308) { fail galoa.host.bad("NET|$s") }
+    }
+    fail galoa.host.bad("NET")
+}
+fn written(mut r: galoa.engine.net.Resp, part: str, mut at: u64, stop: u64, tell: |u64| -> ()) needs { galoa.engine.rig.Rig, std.sys.Fs } fails { galoa.host.Bad } {
+    let f = std.sys.Fs.open(part, .Append) catch { e => fail galoa.host.bad("$e") }
+    defer { std.sys.Fs.close_quiet(f) }
+    while r.chunk()? is .Some(b) {
+        std.sys.Fs.write_all(f, b.view_of()) catch { e => fail galoa.host.bad("$e") }
+        at += b.len()
+        tell(at)
+        if galoa.engine.rig.Rig.on(stop) { break }
+    }
+}
+
+test "has a pack for this machine" {
+    for p in ["win32-x64", "darwin-x64", "darwin-arm64", "linux-x64", "linux-arm64"] { assert pack(p) is .Some(x) && x.sha.len() == 64 && x.size > 536870912 }
+    assert percent("Downloaded: 10 file(s) [attempted 20/40 = 50%, 1 KB/s]") == .Some(50) && part_of("/a/lean.zip") == "/a/lean.part"
+}

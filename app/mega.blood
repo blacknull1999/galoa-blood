@@ -29,7 +29,7 @@ pub struct Offer {
     pub size: u64
 }
 
-pub fn offer(link: Link) -> Offer needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+pub fn offer(link: Link) -> Offer needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
     let said = galoa.net.text("https://g.api.mega.co.nz/cs?id=1", ["Content-Type: application/json"], "[{\"a\":\"g\",\"g\":1,\"ssl\":2,\"p\":\"${link.id}\"}]")?
     let read: Option<porism.json.Json> = try porism.json.parse(said)
     let .Some(j) = move read else { fail galoa.host.Bad { why: "mega.nz gave an unreadable answer" } }

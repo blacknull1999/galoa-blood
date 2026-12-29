@@ -43,7 +43,7 @@ pub fn request(text: str) -> Option<Request> {
 
 priv fn reply(status: str, kind: str, body: str) -> str { "HTTP/1.1 $status\r\nContent-Type: $kind; charset=utf-8\r\nContent-Length: ${body.len()}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n\r\n$body" }
 
-pub fn respond(r: Request, code: str, port: u16) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn respond(r: Request, code: str, port: u16) -> str needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process } {
     let here = r.host == "127.0.0.1:$port" || r.host == "localhost:$port"
     if !here || (!r.origin.is_empty() && r.origin != "http://${r.host}") || !r.path.starts_with("/$code/") { return reply("404 Not Found", "text/plain", "not found") }
     let path = porism.text.cut(r.path, code.len() + 2, r.path.len())
@@ -80,7 +80,7 @@ priv fn hear(mut g: Guest) -> bool needs { std.sys.Clock, std.sys.Net } {
     }
 }
 
-pub fn command(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Stdio } {
+pub fn command(args: Vec<str>) -> u8 needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Stdio } {
     match try serve(!args.contains("--no-browser")) {
         .Ok(_) => 0
         .Err(e) => {
@@ -100,7 +100,7 @@ priv fn listen() -> std.os.Fd needs { std.sys.Net } fails { galoa.host.Bad } {
     fail galoa.host.Bad { why: "cannot open a local port" }
 }
 
-priv fn serve(show: bool) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Stdio } fails { galoa.host.Bad } {
+priv fn serve(show: bool) needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Stdio } fails { galoa.host.Bad } {
     let code = secret()?
     let door = listen()?
     defer std.sys.Net.close_quiet(move door)

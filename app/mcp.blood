@@ -18,7 +18,7 @@ priv fn number(j: Option<view porism.json.Json>, name: str) -> u64 {
     }
 }
 
-pub fn call(name: str, a: Option<view porism.json.Json>) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+pub fn call(name: str, a: Option<view porism.json.Json>) -> str needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
     match name {
         "solve" => "{\"id\":\"${galoa.store.add(field(a, "problem"), number(a, "minutes"))?}\"}"
         "list" => galoa.store.list()
@@ -51,7 +51,7 @@ priv fn raw(j: view porism.json.Json) -> str {
     "null"
 }
 
-pub fn answer(line: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn answer(line: str) -> str needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process } {
     let read: Option<porism.json.Json> = try porism.json.parse(line)
     let .Some(j) = move read else { return "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"not JSON\"}}" }
     let id = match j.get("id") { .Some(x) => raw(x), .None => return "" }
@@ -79,7 +79,7 @@ pub fn answer(line: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, 
     "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$good}"
 }
 
-pub fn command() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+pub fn command() -> u8 needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let r = std.io.StdinLineReader.new(.{})
     while true {
         let l: Option<Option<str>> = try r.next_line()
@@ -93,12 +93,12 @@ pub fn command() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.P
 }
 
 test "speaks the protocol" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host } { provide { galoa.host.Vars.Kept(galoa.host.vars()) } {
         assert answer("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}") == "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}"
         assert answer("{\"method\":\"notifications/initialized\"}") == ""
         let l = answer("{\"id\":\"a\",\"method\":\"tools/list\"}")
         assert l.starts_with("{\"jsonrpc\":\"2.0\",\"id\":\"a\"") && (try porism.json.parse(l)) is .Ok(_)
         assert answer("{\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"nope\"}}").contains("isError")
         assert answer("x").contains("-32700")
-    }
+    } }
 }

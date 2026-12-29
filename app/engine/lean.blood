@@ -1,0 +1,420 @@
+namespace galoa.engine.lean
+
+const LIMIT: u64 = 300000000000
+const REST: u64 = 1800000000000
+
+pub fn home() -> str needs { galoa.host.Vars } { galoa.host.join(galoa.host.home(), ".galoa-app") }
+pub fn inside(p: str) -> str needs { galoa.host.Vars } { galoa.host.join(home(), p) }
+pub fn wipe() needs { galoa.host.Vars, std.sys.Fs } { galoa.engine.store.drop_tree(home()) }
+pub fn exe(name: str) -> Option<str> needs { galoa.host.Vars, std.sys.Fs } {
+    if galoa.host.which(galoa.host.join(inside("lean/bin"), name)) is .Some(p) { return .Some(p.clone()) }
+    if name == "lean" { galoa.host.which("lean") } else { .None }
+}
+pub fn libs() -> Vec<str> needs { galoa.host.Vars, std.sys.Fs } {
+    let m = inside("mathlib")
+    let own = galoa.host.join(m, ".lake/build/lib/lean")
+    if !galoa.host.is_file(galoa.host.join(own, "Mathlib.olean")) { return [] }
+    let v: Vec<str> = []
+    let p = galoa.host.join(m, ".lake/packages")
+    for e in galoa.engine.store.names(p) {
+        let d = galoa.host.join(galoa.host.join(p, e.name), ".lake/build/lib/lean")
+        if std.sys.Fs.exists(d) ?? false { v.push(d) }
+    }
+    v.push(own)
+    v
+}
+pub fn has_mathlib() -> bool needs { galoa.host.Vars, std.sys.Fs } { galoa.host.is_file(galoa.host.join(inside("mathlib"), ".lake/build/lib/lean/Mathlib.olean")) }
+pub fn header() -> str needs { galoa.host.Vars, std.sys.Fs } { if has_mathlib() { "import Mathlib\nset_option autoImplicit false\n" } else { "set_option autoImplicit false\n" } }
+
+@derive(Eq)
+pub struct Msg { pub line: u64, pub level: str, pub text: str }
+pub struct Check { pub ok: bool = false, pub msgs: Vec<Msg> = [], pub raw: Option<galoa.engine.graph.Raw> = .None }
+pub fn Check.say(c: Check, most: u64) -> str {
+    let o = ""
+    for bad in [true, false] {
+        for m in c.msgs {
+            if (m.level == "error") != bad { continue }
+            o.push("line ${m.line}: ${m.level}: ${galoa.engine.util.trim(m.text)}\n")
+            if o.len() > most {
+                let n = most
+                while n > 0 && o.byte(n) >= 128 && o.byte(n) < 192 { n -= 1 }
+                return "${galoa.engine.util.cut_at(o, 0, n)}\n[cut]"
+            }
+        }
+    }
+    if o.is_empty() { "No messages: it compiles." } else { o }
+}
+
+fn room() -> str needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let d = galoa.host.join(galoa.engine.store.at("work"), "${std.sys.Process.pid()}-${galoa.engine.rig.Rig.next()}")
+    std.sys.Fs.make_dir_all(d) catch { e => fail galoa.host.bad("$e") }
+    d
+}
+fn write(d: str, name: str, s: str) needs { std.sys.Fs } fails { galoa.host.Bad } { std.sys.write_text(galoa.host.join(d, name), s) catch { e => fail galoa.host.bad("$e") } }
+pub fn sweep() needs { galoa.host.Vars, std.sys.Fs } { galoa.engine.store.drop_tree(galoa.engine.store.at("work")) }
+
+fn command(dir: str, args: Vec<str>) -> std.sys.Command needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Fs } fails { galoa.host.Bad } {
+    let .Some(e) = exe("lean") else { fail galoa.host.bad("NO_LEAN") }
+    let c = std.sys.command(e)
+    c.args = ["-M", "${std.num.max(galoa.engine.rig.Rig.machine().memory, 16384) + 8192}", "-j", "2"]
+    for a in args { c.args.push(a.clone()) }
+    c.cwd = dir.clone()
+    let path: Vec<str> = [dir.clone(), tool()]
+    path.append_move(libs())
+    let env: Vec<str> = []
+    for v in galoa.host.Vars.all() { if !galoa.engine.util.among(v.0, "LEAN_SRC_PATH LEAN_SYSROOT LEAN_CC LEAN_PATH") { env.push("${v.0}=${v.1}") } }
+    env.push("LEAN_PATH=${std.text.join(path, if galoa.host.windows() { ";" } else { ":" })}")
+    c.env = .Some(env)
+    c
+}
+fn run(dir: str, args: Vec<str>, limit: u64, stop: u64) -> galoa.engine.proc.Said needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let c = command(dir, args)?
+    if galoa.engine.rig.Rig.on(stop) { fail galoa.host.bad("STOPPED") }
+    galoa.engine.proc.ask(c, "", limit, stop)?
+}
+fn tool() -> str needs { galoa.host.Vars } { inside("tool") }
+fn in_tool(n: str) -> str needs { galoa.host.Vars } { galoa.host.join(tool(), n) }
+fn ready() needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    galoa.engine.rig.hold("lean ready")
+    defer galoa.engine.rig.Rig.let_go("lean ready")
+    let mark = "${galoa.engine.util.first(galoa.engine.hash.sha_text(galoa.engine.export.CODE), 16)}${exe("lean") ?? ""}"
+    if galoa.engine.store.text(in_tool("mark")) == mark && galoa.host.is_file(in_tool("GaloaExport.olean")) { return }
+    galoa.engine.store.put_text(in_tool("GaloaExport.lean"), galoa.engine.export.CODE)?
+    let r = run(tool(), ["-o", "GaloaExport.olean", "GaloaExport.lean"], LIMIT, 0)?
+    if r.code != 0 { fail galoa.host.bad("${r.out}${r.err}") }
+    galoa.engine.store.drop_file(snap())
+    galoa.engine.store.put_text(in_tool("mark"), mark)?
+}
+pub fn warm(stop: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    ready()?
+    let d = room()?
+    defer galoa.engine.store.drop_tree(d)
+    write(d, "Warm.lean", header())?
+    let _ = run(d, ["Warm.lean"], LIMIT * 6, stop)?
+    let _ = galoa.engine.mathlib.index()?
+    save_snap()?
+}
+fn snap() -> str needs { galoa.host.Vars } { in_tool("serve.snap") }
+fn serve() -> str needs { galoa.host.Vars, std.sys.Fs } { "${if has_mathlib() { "import Mathlib\n" } else { "" }}import GaloaExport\nrun_cmd Lean.Elab.Command.liftCoreM GaloaExport.serve\n" }
+pub fn save_snap() needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    galoa.engine.rig.hold("lean snap")
+    defer galoa.engine.rig.Rig.let_go("lean snap")
+    ready()?
+    if galoa.host.is_file(snap()) || !has_mathlib() { return }
+    let d = room()?
+    defer galoa.engine.store.drop_tree(d)
+    let from = std.sys.Clock.now()
+    write(d, "Serve.lean", serve())?
+    let r = run(d, ["--incr-header-save=serve.snap", "Serve.lean"], LIMIT, 0)?
+    if r.code != 0 { fail galoa.host.bad("${r.out}${r.err}") }
+    for n in ["serve.snap.deps", "serve.snap"] { std.sys.Fs.rename(galoa.host.join(d, n), in_tool(n)) catch { e => fail galoa.host.bad("$e") } }
+    galoa.engine.log.time("lean save", from, "")
+}
+
+pub linear struct Server { quick: bool, talk: galoa.engine.proc.Talk, room: str, id: u64 }
+pub fn Server.end(move s: Server) needs { std.sys.Fs, std.sys.Process } {
+    let Server { talk, room, .. } = move s
+    talk.end()
+    galoa.engine.store.drop_tree(room)
+}
+pub fn hands() -> u64 needs { galoa.engine.rig.Rig } {
+    let m = galoa.engine.rig.Rig.machine()
+    std.num.clamp(std.num.min(m.cpus, m.memory / 3000), 2, galoa.engine.rig.SEATS)
+}
+fn start() -> Server needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    ready()?
+    let d = room()?
+    write(d, "Serve.lean", serve())?
+    let quick = galoa.host.is_file(snap())
+    if !quick { galoa.engine.rig.Rig.later(.Snap) }
+    let args: Vec<str> = if quick { ["--incr-load=${snap()}", "Serve.lean"] } else { ["Serve.lean"] }
+    Server { quick, talk: galoa.engine.proc.open(command(d, args)?)?, room: d, id: 0 }
+}
+pub fn tidy() needs { galoa.engine.rig.Rig, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    for i in 0..galoa.engine.rig.SEATS {
+        let t = galoa.engine.rig.Rig.idle_seat(i)
+        if t > 0 && std.sys.Clock.now() - t > REST && galoa.engine.rig.Rig.seat(i, true) { empty(i) }
+    }
+}
+fn empty(i: u64) needs { galoa.engine.rig.Rig, std.sys.Fs, std.sys.Process } {
+    if galoa.engine.rig.Rig.take_kid(i) is .Some(k) { (move k).end() }
+    galoa.engine.rig.Rig.free_seat(i, .None)
+}
+pub fn rest() needs { galoa.engine.rig.Rig, std.sys.Fs, std.sys.Process } { for i in 1..galoa.engine.rig.SEATS { if galoa.engine.rig.Rig.seat(i, true) { empty(i) } } }
+fn Server.ask(mut s: Server, code: str, out: str, stop: u64) -> galoa.engine.json.V needs { galoa.engine.rig.Rig, std.sys.Clock, std.sys.Process } fails { galoa.host.Bad } {
+    s.id += 1
+    s.talk.say(galoa.engine.json.obj().num_("id", s.id).str_("code", code).str_("out", out).dump())?
+    let from = std.sys.Clock.now()
+    while true {
+        match s.talk.hear(40000000) {
+            .Line(l) => { if galoa.engine.json.parse(l) is .Some(v) { if v.f("id") == .Some(s.id.to_f64()) { return v.clone() } } }
+            .Nothing => {}
+            .Closed => fail galoa.host.bad("CRASH")
+        }
+        if galoa.engine.rig.Rig.on(stop) { fail galoa.host.bad("STOPPED") }
+        if std.sys.Clock.now() - from > LIMIT { fail galoa.host.bad("TIMEOUT") }
+    }
+    galoa.engine.json.null()
+}
+fn seat(side: bool, stop: u64) -> u64 needs { galoa.engine.rig.Rig, std.sys.Clock } fails { galoa.host.Bad } {
+    while true {
+        if galoa.engine.rig.Rig.on(stop) { fail galoa.host.bad("STOPPED") }
+        for i in 0..galoa.engine.rig.SEATS { if !(side && i == 0) && galoa.engine.rig.Rig.seat(i, side) { return i } }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    0
+}
+pub fn open(side: bool, stop: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let i = seat(side, stop)?
+    if galoa.engine.rig.Rig.take_kid(i) is .Some(k) {
+        galoa.engine.rig.Rig.free_seat(i, .Some(move k))
+        return
+    }
+    let got = try start()
+    match move got {
+        .Ok(n) => {
+            let from = std.sys.Clock.now()
+            match try n.ask("", "", 0) {
+                .Ok(_) => {
+                    galoa.engine.log.time("lean open", from, if n.quick { "from the snapshot" } else { "full" })
+                    galoa.engine.rig.Rig.free_seat(i, .Some(move n))
+                }
+                .Err(e) => {
+                    n.end()
+                    galoa.engine.rig.Rig.free_seat(i, .None)
+                    fail e.clone()
+                }
+            }
+        }
+        .Err(e) => {
+            galoa.engine.rig.Rig.free_seat(i, .None)
+            fail e.clone()
+        }
+    }
+}
+pub fn check(code: str, full: bool, stop: u64) -> Check needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } { check_on(false, code, full, stop)? }
+pub fn check_aside(code: str, full: bool, stop: u64) -> Check needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } { check_on(true, code, full, stop)? }
+fn asked(i: u64, code: str, out: str, stop: u64) -> galoa.engine.json.V needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    for turn in 0..3 {
+        let had = galoa.engine.rig.Rig.take_kid(i)
+        let s = match move had { .Some(k) => move k, .None => start()? }
+        let r = try s.ask(code, out, stop)
+        match r {
+            .Ok(v) => {
+                galoa.engine.rig.Rig.free_seat_kid(i, move s)
+                return v.clone()
+            }
+            .Err(e) => {
+                if e.why == "CRASH" && s.quick && s.id == 1 && turn < 2 {
+                    s.end()
+                    if turn == 1 { galoa.engine.store.drop_file(snap()) }
+                    continue
+                }
+                if e.why == "STOPPED" { galoa.engine.rig.Rig.free_seat_kid(i, move s) } else { s.end() }
+                fail e.clone()
+            }
+        }
+    }
+    fail galoa.host.bad("CRASH")
+}
+fn check_on(side: bool, code: str, full: bool, stop: u64) -> Check needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    guard(code)?
+    if galoa.engine.rig.Rig.recall(code, full) is .Some(c) { return c.clone() }
+    let d = room()?
+    defer galoa.engine.store.drop_tree(d)
+    let out = if full { galoa.host.join(d, "out.txt") } else { "" }
+    let from = std.sys.Clock.now()
+    let i = seat(side, stop)?
+    let wait = std.sys.Clock.now() - from
+    let r = try asked(i, code, out, stop)
+    galoa.engine.rig.Rig.free_seat(i, .None)
+    galoa.engine.log.time(if side { "lean side" } else { "lean" }, from, "waited ${galoa.engine.util.fixed(wait.to_f64() / 1000000000.0, 1)}")
+    let v = r?
+    if !v.s("error").is_empty() { fail galoa.host.bad(galoa.engine.util.first(v.s("error"), 600)) }
+    let c = Check { ok: true }
+    let l = v.get("msgs")
+    for k in 0..l.len() {
+        let m = l.item(k)
+        if m.s("level") == "error" { c.ok = false }
+        c.msgs.push(Msg { line: m.u("line"), level: m.s("level"), text: m.s("text") })
+    }
+    if c.ok && full {
+        let .Some(raw) = galoa.engine.graph.read(galoa.engine.store.text(out)) else { fail galoa.host.bad("CRASH") }
+        c.raw = .Some(raw)
+    }
+    galoa.engine.rig.Rig.remember(code, c)
+    c
+}
+fn short(r: Result<Check, galoa.host.Bad>) -> bool {
+    match r {
+        .Ok(c) => {
+            if !c.ok { for m in c.msgs { if starved(m.text) { return true } } }
+            false
+        }
+        .Err(e) => starved(e.why)
+    }
+}
+pub fn check_fresh(code: str, stop: u64) -> Check needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let r = try compile(code, stop)
+    if !short(r) || galoa.engine.rig.Rig.on(stop) { return r? }
+    for i in 0..galoa.engine.rig.SEATS {
+        while !galoa.engine.rig.Rig.seat(i, true) { std.sys.Clock.sleep(std.time.millis(10)) }
+        empty(i)
+    }
+    compile(code, stop)?
+}
+fn starved(s: str) -> bool { s.contains("failed to read file") || s.contains("out of memory") || s.contains("failed to create thread") }
+fn compile(code: str, stop: u64) -> Check needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    guard(code)?
+    ready()?
+    let d = room()?
+    defer galoa.engine.store.drop_tree(d)
+    let head = header()
+    let skip = galoa.engine.util.lines(head).len()
+    write(d, "Sol.lean", "$head$code\n")?
+    let from = std.sys.Clock.now()
+    let r = run(d, ["--json", "-o", "Sol.olean", "Sol.lean"], LIMIT, stop)?
+    galoa.engine.log.time("lean final check", from, "compile")
+    let c = Check { ok: r.code == 0 }
+    for l in galoa.engine.util.lines(r.out) {
+        let .Some(v) = galoa.engine.json.parse(l) else { continue }
+        if !v.has("severity") { continue }
+        let s = v.s("severity")
+        if s == "error" { c.ok = false }
+        c.msgs.push(Msg { line: v.get("pos").u("line").saturating_sub(skip), level: if s == "information" { "info" } else { s }, text: v.s("data") })
+    }
+    if !c.ok && c.msgs.is_empty() { fail galoa.host.bad(if galoa.engine.util.trim(r.err).is_empty() { "Lean: ${r.code}" } else { galoa.engine.util.first(galoa.engine.util.trim(r.err), 600) }) }
+    if c.ok {
+        let from = std.sys.Clock.now()
+        write(d, "Serve.lean", "${if has_mathlib() { "import Mathlib\n" } else { "" }}import GaloaExport\nrun_meta GaloaExport.recheck \"Sol.olean\" \"out.txt\"\n")?
+        let r = run(d, if galoa.host.is_file(snap()) { ["--incr-load=${snap()}", "Serve.lean"] } else { ["Serve.lean"] }, LIMIT, stop)?
+        galoa.engine.log.time("lean final check", from, "kernel recheck")
+        let .Some(raw) = galoa.engine.graph.read(galoa.engine.store.text(galoa.host.join(d, "out.txt"))) else { fail galoa.host.bad("export: ${galoa.engine.util.first("${r.out}${r.err}", 600)}") }
+        for i in 0..raw.decls.len() {
+            raw.decls[i].from = raw.decls[i].from.saturating_sub(skip)
+            raw.decls[i].to = raw.decls[i].to.saturating_sub(skip)
+        }
+        c.raw = .Some(raw)
+    }
+    c
+}
+
+priv fn wordy(c: std.text.Char) -> bool { std.text.is_alphanumeric(c) || c == '_' || c == '\'' || c == '.' || c == '!' || c == '?' || c == '«' || c == '»' }
+
+pub fn plain(code: str) -> str {
+    let b = std.bytes.of_str(code)
+    let n = b.len()
+    let o = b.clone()
+    let i: u64 = 0
+    let deep: u64 = 0
+    while i < n {
+        let two = i + 1 < n
+        if two && b[i] == '/' && b[i + 1] == '-' {
+            deep += 1
+            o[i] = ' '
+            o[i + 1] = ' '
+            i += 2
+        } else if deep > 0 {
+            if two && b[i] == '-' && b[i + 1] == '/' {
+                deep -= 1
+                o[i] = ' '
+                i += 1
+            }
+            if b[i] != '\n' { o[i] = ' ' }
+            i += 1
+        } else if two && b[i] == '-' && b[i + 1] == '-' {
+            while i < n && b[i] != '\n' {
+                o[i] = ' '
+                i += 1
+            }
+        } else if b[i] == '"' {
+            i += 1
+            while i < n && b[i] != '"' {
+                let pair = b[i] == '\\' && i + 1 < n
+                if b[i] != '\n' { o[i] = ' ' }
+                i += 1
+                if pair {
+                    if b[i] != '\n' { o[i] = ' ' }
+                    i += 1
+                }
+            }
+            i += 1
+        } else { i += 1 }
+    }
+    o.into_str_lossy()
+}
+
+priv fn words(code: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let w = ""
+    for c in plain(code).chars() {
+        if wordy(c) { w.push_char(c) } else if !w.is_empty() {
+            out.push(w.clone())
+            w = ""
+        }
+    }
+    if !w.is_empty() { out.push(w) }
+    out
+}
+
+priv fn forbidden() -> Vec<str> { ["run_cmd", "run_elab", "run_meta", "run_tac", "by_elab", "elab", "elab_rules", "macro", "macro_rules", "syntax", "declare_syntax_cat", "initialize", "builtin_initialize", "unsafe", "extern", "export", "implemented_by", "csimp", "native_decide", "axiom", "constant", "opaque", "reduceBool", "ofReduceBool", "simproc", "simproc_decl", "dsimproc", "dsimproc_decl", "register_simp_attr", "register_option", "register_builtin_option", "import", "module", "public", "meta", "compile_inductive", "partial", "eval", "Elab", "MetaM", "TacticM", "CoreM", "CommandElabM", "TermElabM", "Syntax", "IO", "sorryAx", "lcProof", "add_decl_doc", "init_quot", "unseal", "include_str", "bv_decide", "polyrith", "tacticElab", "commandElab", "termElab", "unif_hint"] }
+
+pub fn guard(code: str) fails { galoa.host.Bad } {
+    if code.len() > 400000 { fail galoa.host.Bad { why: "The file is too long" } }
+    let bad = forbidden()
+    for w in words(code) {
+        if w == "Lean" || w.starts_with("Lean.") { fail galoa.host.Bad { why: "`$w` is not allowed here" } }
+        for p in w.split(".") {
+            if bad.contains(p) && !(p == "constant" && w.contains(".")) { fail galoa.host.Bad { why: "`$w` is not allowed here" } }
+        }
+    }
+    let p = plain(code)
+    for k in ["set_option debug", "set_option warn", "set_option maxRecDepth 1000000", "open private", "decide +native", "+native", "#exit", "#eval", "#reduce", "#synth_out"] {
+        if p.contains(k) { fail galoa.host.Bad { why: "`$k` is not allowed here" } }
+    }
+}
+
+priv fn trim_lines(s: str) -> str {
+    let from: u64 = 0
+    let to = s.len()
+    while from < to && s.byte(from) == '\n' { from += 1 }
+    while to > from && s.byte(to - 1) == '\n' { to -= 1 }
+    porism.text.cut(s, from, to)
+}
+
+pub fn body(code: str) -> str {
+    let kept: Vec<str> = []
+    for l in code.replace("\r\n", "\n").split("\n") {
+        let t = l.trim()
+        if !t.starts_with("```") && !l.starts_with("import ") && t != "set_option autoImplicit false" { kept.push(l.clone()) }
+    }
+    trim_lines(std.text.join(kept, "\n"))
+}
+
+pub fn tokens(code: str) -> u64 {
+    let n: u64 = 0
+    let was: u64 = 0
+    for c in plain(body(code)).chars() {
+        let k: u64 = if std.text.is_whitespace(c) { 0 } else if wordy(c) { 1 } else if "()[]{}⟨⟩,;".contains(std.text.from_scalar(c)) { 3 } else { 2 }
+        if k == 3 || (k != 0 && k != was) { n += 1 }
+        was = k
+    }
+    n
+}
+
+test "blocks dangerous code" {
+    for c in ["#eval IO.println 1", "run_cmd x", "open Lean Elab in\ntheorem a : 1 = 1 := rfl", "axiom x : False", "theorem a : False := by native_decide", "@[implemented_by f] def g := 1", "elab \"x\" : tactic => pure ()", "import Foo", "set_option debug.skipKernelTC true in\ntheorem a : False := sorry", "theorem a : 1=1 := by run_tac foo", "macro \"x\" : term => `(1)", "theorem a : p := by decide +native", "initialize foo : Nat ← pure 1", "theorem a : False := sorryAx _", "def a := Lean.Json.null", "unsafe def x := 1", "@[extern \"system\"] opaque f : Nat", "syntax \"a\" : term"] {
+        assert (try guard(c)) is .Err(_)
+    }
+    for c in ["-- axiom #eval\ntheorem a : \"IO unsafe\" = \"IO unsafe\" := rfl", "theorem evaluate (h : Function.const Nat 1 0 = 1) : True := by simp", "/- nested /- axiom -/ elab -/ example : 1 = 1 := rfl", "open Polynomial in\ntheorem t (p : ℝ[X]) : p.eval₂ x = p := by ring_nf"] {
+        assert (try guard(c)) is .Ok(_)
+    }
+    for c in ["/-", "-/", "\"", "\"\\", "/- -", "--", "", "/-/"] { assert plain(c).len() == c.len() }
+}
+
+test "counts tokens" {
+    assert tokens("theorem a : 1 = 1 := rfl") == 8
+    assert tokens("import Mathlib\n-- x\ntheorem averylongname :  1 = 1 :=\n  rfl /- y -/") == 8
+    assert tokens("f (x, y)") == 6
+    assert body("```lean\nimport Mathlib\n\ntheorem x : a := b\n```") == "theorem x : a := b"
+}

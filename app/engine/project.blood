@@ -77,8 +77,8 @@ pub struct Project {
 
 const LOG: u64 = 400
 
-pub fn root() -> str needs { std.sys.Env } { galoa.engine.store.at("projects") }
-pub fn file(id: str, name: str) -> str needs { std.sys.Env } { galoa.host.join(galoa.host.join(root(), id), name) }
+pub fn root() -> str needs { galoa.host.Vars } { galoa.engine.store.at("projects") }
+pub fn file(id: str, name: str) -> str needs { galoa.host.Vars } { galoa.host.join(galoa.host.join(root(), id), name) }
 pub fn hexes(id: str) -> bool {
     for i in 0..id.len() {
         let c = id.byte(i)
@@ -162,7 +162,7 @@ priv fn english(move p: Project) -> Project {
     }
     move p
 }
-pub fn open(id: str) -> Option<Project> needs { std.sys.Env, std.sys.Fs } {
+pub fn open(id: str) -> Option<Project> needs { galoa.host.Vars, std.sys.Fs } {
     if !hexes(id) { return .None }
     let .Some(v) = galoa.engine.json.parse(galoa.engine.store.text(file(id, "project.json"))) else { return .None }
     let p = load(v)
@@ -170,7 +170,7 @@ pub fn open(id: str) -> Option<Project> needs { std.sys.Env, std.sys.Fs } {
     .Some(move p)
 }
 pub fn Project.same_problem(a: Project, b: Project) -> bool { a.pasted == b.pasted && !galoa.engine.util.trim(a.input).is_empty() && a.files.is_empty() && b.files.is_empty() && galoa.engine.util.squash(a.input) == galoa.engine.util.squash(b.input) }
-pub fn Project.twin(p: Project) -> Option<Project> needs { std.sys.Env, std.sys.Fs } {
+pub fn Project.twin(p: Project) -> Option<Project> needs { galoa.host.Vars, std.sys.Fs } {
     for o in all() { if o.id != p.id && o.stage >= STAGES && o.error.is_empty() && o.note.is_empty() && o.solved() && p.same_problem(o) { return .Some(o.clone()) } }
     .None
 }
@@ -199,7 +199,7 @@ pub fn Project.solved(p: Project) -> bool {
     true
 }
 pub fn Project.path(p: Project) -> Vec<u64> { if p.geo.is_empty() && p.geometry != .Some(true) { [0u64, 1, 2, 3, 4, 5] } else { [0u64, 1, 5] } }
-pub fn Project.dir(p: Project) -> str needs { std.sys.Env } { galoa.host.join(root(), p.id) }
+pub fn Project.dir(p: Project) -> str needs { galoa.host.Vars } { galoa.host.join(root(), p.id) }
 pub fn Project.say(mut p: Project, who: str, kind: str, text: str) {
     p.log.push(Line { who: who.clone(), kind: kind.clone(), text: galoa.engine.util.cut(text, 6000) })
     if p.log.len() > LOG {
@@ -208,9 +208,9 @@ pub fn Project.say(mut p: Project, who: str, kind: str, text: str) {
         p.log = move l
     }
 }
-pub fn Project.save(p: Project) needs { std.sys.Env, std.sys.Fs } fails { galoa.host.Bad } { galoa.engine.store.put_text(file(p.id, "project.json"), p.dump().dump())? }
-pub fn Project.delete(p: Project) needs { std.sys.Env, std.sys.Fs } { if !p.id.is_empty() && hexes(p.id) { galoa.engine.store.drop_tree(p.dir()) } }
-pub fn all() -> Vec<Project> needs { std.sys.Env, std.sys.Fs } {
+pub fn Project.save(p: Project) needs { galoa.host.Vars, std.sys.Fs } fails { galoa.host.Bad } { galoa.engine.store.put_text(file(p.id, "project.json"), p.dump().dump())? }
+pub fn Project.delete(p: Project) needs { galoa.host.Vars, std.sys.Fs } { if !p.id.is_empty() && hexes(p.id) { galoa.engine.store.drop_tree(p.dir()) } }
+pub fn all() -> Vec<Project> needs { galoa.host.Vars, std.sys.Fs } {
     let ids: Vec<str> = []
     for e in galoa.engine.store.names(root()) { ids.push(e.name.clone()) }
     ids.sort_by({ a, b => if a.len() == b.len() { b.cmp(a) } else { b.len().cmp(a.len()) } })
@@ -367,7 +367,7 @@ pub fn links(s: str) -> Vec<(str, str)> {
 }
 
 test "keeps everything" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host } { provide { galoa.host.Vars.Kept(galoa.host.vars()) } {
         let p = make("Prove that the sum of two even numbers is even", 3, 255)
         assert !p.pasted && p.id == "ff"
         p.graph = galoa.engine.graph.sample()
@@ -389,7 +389,7 @@ test "keeps everything" {
         q.id = p.id.clone()
         assert q == p
         for s in ["null", "{}", "{\"stage\":99,\"log\":[1,[2]],\"text\":{\"cards\":[{}]},\"graph\":[],\"geo\":[1,{\"dots\":[[1]],\"marks\":[[0,[1]],3],\"rows\":[[],{}]}]}"] { assert load(galoa.engine.json.parse(s) ?? galoa.engine.json.null()).stage <= STAGES }
-    }
+    } }
 }
 priv fn old(told: str) -> Project { load(galoa.engine.json.parse("{\"lang\":3,\"title\":\"T\",\"text\":{\"title\":\"T\"},\"told\":$told}") ?? galoa.engine.json.null()) }
 test "keeps translations beside the english text" {

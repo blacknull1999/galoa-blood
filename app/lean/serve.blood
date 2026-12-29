@@ -26,7 +26,7 @@ pub fn Server.close(move s: Server) needs { std.sys.Fs, std.sys.Process } {
     if !room.is_empty() { std.sys.Fs.remove_tree(room) ?? () }
 }
 
-priv fn open(mut s: Server) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+priv fn open(mut s: Server) needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
     galoa.lean.check.ready()?
     let room = galoa.lean.check.under(galoa.host.data_dir(), ["work", "serve-${std.sys.Process.pid()}-${std.sys.Clock.now()}"])
     std.sys.Fs.make_dir_all(room) catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
@@ -66,7 +66,7 @@ priv fn line(mut s: Server, end: u64) -> str needs { std.sys.Clock } fails { gal
     ""
 }
 
-priv fn asked(mut s: Server, code: str, out: str) -> porism.json.Json needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+priv fn asked(mut s: Server, code: str, out: str) -> porism.json.Json needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
     if s.kids.is_empty() { open(mut s)? }
     s.id += 1
     let say = "{\"id\":${s.id},\"code\":${porism.json.quote(code)},\"out\":${porism.json.quote(out)}}\n"
@@ -81,7 +81,7 @@ priv fn asked(mut s: Server, code: str, out: str) -> porism.json.Json needs { st
     fail galoa.host.Bad { why: "CRASH" }
 }
 
-pub fn Server.check(mut s: Server, code: str, full: bool) -> galoa.lean.check.Check needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+pub fn Server.check(mut s: Server, code: str, full: bool) -> galoa.lean.check.Check needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
     galoa.lean.guard(code)?
     s.asked += 1
     let last = ""

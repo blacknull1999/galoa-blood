@@ -101,7 +101,7 @@ pub fn Media.block(m: Media) -> galoa.engine.json.V {
 }
 
 test "keeps only safe files" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host } { provide { galoa.host.Vars.Kept(galoa.host.vars()) } {
         let d = galoa.host.join(galoa.engine.store.temp(), "galoa-app-web-${std.sys.Process.pid()}")
         let bad: Vec<(str, str)> = [("a.exe", "MZ"), ("a.png", "MZ"), ("a.pdf", "<html>"), ("no-extension", "x"), ("a.txt", "\0\u{1}"), ("a.webp", "RIFF0000AVI "), ("a.html", "<p>"), ("", "")]
         for x in bad { assert (try keep(d, x.0, std.bytes.of_str(x.1))) is .Err(_) }
@@ -112,10 +112,10 @@ test "keeps only safe files" {
             assert galoa.host.is_file(galoa.host.join(d, x.2))
         }
         galoa.engine.store.drop_tree(d)
-    }
+    } }
 }
 test "joins and refuses" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host } { provide { galoa.host.Vars.Kept(galoa.host.vars()) } {
         let d = galoa.host.join(galoa.engine.store.temp(), "galoa-app-kem-${std.sys.Process.pid()}")
         let t = galoa.host.join(d, "đề.txt")
         let p = galoa.host.join(d, "b.PDF")
@@ -126,5 +126,5 @@ test "joins and refuses" {
         let m: Option<Media> = try open(p)
         assert m is .Some(q) && q.block().dump().contains("application/pdf") && q.data.starts_with("JVBE")
         galoa.engine.store.drop_tree(d)
-    }
+    } }
 }

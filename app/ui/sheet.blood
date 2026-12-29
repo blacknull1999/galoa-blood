@@ -21,7 +21,7 @@ const SMALL: f32 = 10.0
 const SECOND: u8 = 48
 fn pre_text(i: u8) -> str { match i { 1 => " ", 2 => "\n", 3 => "\n\n", _ => "" } }
 
-pub fn new(mut f: galoa.ui.font.Fonts, p: galoa.engine.project.Project, pdf: bool, l: u64) -> Option<Sheet> needs { std.sys.Env, std.sys.Fs } {
+pub fn new(mut f: galoa.ui.font.Fonts, p: galoa.engine.project.Project, pdf: bool, l: u64) -> Option<Sheet> needs { galoa.host.Vars, std.sys.Fs } {
     let o = Sheet { pdf, name: galoa.ui.paper.name(p, if pdf { "pdf" } else { "tex" }) }
     let blocks = galoa.ui.paper.blocks(p, l)
     let s = galoa.engine.paper.tex(blocks, l)
@@ -31,7 +31,7 @@ pub fn new(mut f: galoa.ui.font.Fonts, p: galoa.engine.project.Project, pdf: boo
     }
     .Some(move o)
 }
-fn Sheet.pages(mut o: Sheet, mut f: galoa.ui.font.Fonts, title: str, s: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+fn Sheet.pages(mut o: Sheet, mut f: galoa.ui.font.Fonts, title: str, s: str) -> bool needs { galoa.host.Vars, std.sys.Fs } {
     let got = galoa.ui.tex.pages(mut f, s)
     let .Some(all) = move got else { return false }
     for p in all.list {
@@ -53,7 +53,7 @@ fn Sheet.pages(mut o: Sheet, mut f: galoa.ui.font.Fonts, title: str, s: str) -> 
     o.bytes = move d
     true
 }
-fn Sheet.rows(mut o: Sheet, mut f: galoa.ui.font.Fonts, s: str) needs { std.sys.Env, std.sys.Fs } {
+fn Sheet.rows(mut o: Sheet, mut f: galoa.ui.font.Fonts, s: str) needs { galoa.host.Vars, std.sys.Fs } {
     let side: f32 = 28.0
     let step = SMALL * 1.5
     let y = side + SMALL
@@ -81,7 +81,7 @@ fn Sheet.rows(mut o: Sheet, mut f: galoa.ui.font.Fonts, s: str) needs { std.sys.
 }
 fn int(mut o: Vec<u8>, n: u64) { for i in 0..4u64 { o.push((n >> (i * 8) & 255).to_u8()) } }
 fn real(mut o: Vec<u8>, v: f32) { int(mut o, v.to_bits().to_u64()) }
-pub fn Sheet.pack(s: Sheet, mut f: galoa.ui.font.Fonts) -> Option<Vec<u8>> needs { std.sys.Env, std.sys.Fs } {
+pub fn Sheet.pack(s: Sheet, mut f: galoa.ui.font.Fonts) -> Option<Vec<u8>> needs { galoa.host.Vars, std.sys.Fs } {
     let used: Vec<Map<u16, u32>> = []
     for _ in 0..256 { used.push(Map.new()) }
     for g in s.signs { used[g.face.to_u64()].insert(g.id, g.c) }
@@ -151,7 +151,7 @@ fn In.int(mut r: In) -> u64 {
     r.b[r.at - 4].to_u64() | r.b[r.at - 3].to_u64() << 8 | r.b[r.at - 2].to_u64() << 16 | r.b[r.at - 1].to_u64() << 24
 }
 fn In.real(mut r: In) -> f32 { f32.from_bits(r.int().to_u32()) }
-pub fn unpack(mut f: galoa.ui.font.Fonts, name: str, pdf: bool, b: Vec<u8>, second: bool) -> Option<Sheet> needs { std.sys.Env, std.sys.Fs } {
+pub fn unpack(mut f: galoa.ui.font.Fonts, name: str, pdf: bool, b: Vec<u8>, second: bool) -> Option<Sheet> needs { galoa.host.Vars, std.sys.Fs } {
     let own = galoa.ui.font.GUEST + (if second { SECOND } else { 0u8 })
     let o = Sheet { pdf, name: name.clone() }
     if !pdf {
@@ -259,7 +259,7 @@ pub fn Sheet.text(s: Sheet) -> str {
 }
 pub fn Sheet.count(s: Sheet) -> (u64, u64) { (s.sides.len(), s.signs.len()) }
 
-pub fn galoa.ui.app.App.sheet(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui) needs { std.sys.Env, std.sys.Fs } {
+pub fn galoa.ui.app.App.sheet(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui) needs { galoa.host.Vars, std.sys.Fs } {
     if a.view.is_empty() { return }
     let view_ = std.mem.replace(mut a.view, [])
     let all = galoa.ui.geom.rc(0.0, 0.0, a.w, a.h)
@@ -290,11 +290,11 @@ fn galoa.ui.app.App.leaf_back(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, b
     let half = a.w / 2.0
     a.areas.push(galoa.ui.app.Area { r: if second { galoa.ui.geom.rc(half, 0.0, a.w - half, a.h) } else { galoa.ui.geom.rc(0.0, 0.0, a.w, a.h) }, name: if second { "twin" } else { "sheet" } })
 }
-fn galoa.ui.app.App.empty_leaf(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, b: galoa.ui.geom.R, big: bool, fault: str) needs { std.sys.Env, std.sys.Fs } {
+fn galoa.ui.app.App.empty_leaf(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, b: galoa.ui.geom.R, big: bool, fault: str) needs { galoa.host.Vars, std.sys.Fs } {
     a.leaf_back(mut u, b, big, true)
     a.waiting(mut u, b, fault)
 }
-fn galoa.ui.app.App.leafing(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, mut s: Sheet, b: galoa.ui.geom.R, big: bool, second: bool) needs { std.sys.Env, std.sys.Fs } {
+fn galoa.ui.app.App.leafing(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, mut s: Sheet, b: galoa.ui.geom.R, big: bool, second: bool) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     let name = if second { "twin" } else { "sheet" }
     let rad: f32 = if big { 0.0 } else { 14.0 }
@@ -398,7 +398,7 @@ pub fn galoa.ui.app.App.short(mut a: galoa.ui.app.App, c: str) -> bool {
     if had && c == "c" { a.copies.push(said) }
     had
 }
-pub fn buttons(mut u: galoa.ui.kit.Ui, r: f32, y: f32) needs { std.sys.Env, std.sys.Fs } {
+pub fn buttons(mut u: galoa.ui.kit.Ui, r: f32, y: f32) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     let x = r
     for pdf in [true, false] {
@@ -413,7 +413,7 @@ pub fn buttons(mut u: galoa.ui.kit.Ui, r: f32, y: f32) needs { std.sys.Env, std.
     }
 }
 test "travels to the browser" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host } { provide { galoa.host.Vars.Kept(galoa.host.vars()) } {
         let p = galoa.engine.project.Project { stage: 6, title: "Sum", input: "Prove x^2 ≥ 0 for all x ∈ ℝ.\n:: x^2 ≥ 0" }
         p.text.title = "Squares are not negative"
         let f = galoa.ui.font.Fonts.new()
@@ -429,5 +429,5 @@ test "travels to the browser" {
             assert unpack(mut g, a.name, true, b.slice(0, n), false) is .None
             n += 9970
         }
-    }
+    } }
 }

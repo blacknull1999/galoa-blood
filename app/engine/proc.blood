@@ -1,0 +1,130 @@
+namespace galoa.engine.proc
+
+const MOST: u64 = 33554432
+
+pub linear struct Talk { kid: std.sys.IoChild, got: std.bytes.Bytes, from: u64, seen: u64, err: std.bytes.Bytes, done: bool, pub why: str }
+pub enum Heard { Line(str), Nothing, Closed }
+pub struct Said { pub code: i64, pub out: str, pub err: str }
+
+pub fn open(cmd: std.sys.Command) -> Talk needs { std.sys.Process } fails { galoa.host.Bad } {
+    let kid = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { e => fail galoa.host.bad("$e") }
+    Talk { kid: move kid, got: std.bytes.Bytes.new(), from: 0, seen: 0, err: std.bytes.Bytes.new(), done: false, why: "" }
+}
+pub fn Talk.end(move t: Talk) needs { std.sys.Process } {
+    let Talk { kid, .. } = move t
+    kid.abort()
+}
+pub fn Talk.say(mut t: Talk, line: str) needs { std.sys.Process } fails { galoa.host.Bad } { t.kid.write_all(std.bytes.of_str("$line\n")) catch { e => fail galoa.host.bad("$e") } }
+pub fn Talk.shut(mut t: Talk) needs { std.sys.Process } { t.kid.close_stdin() }
+fn Talk.line(mut t: Talk) -> Option<str> {
+    let n = t.got.len()
+    for i in t.seen..n {
+        if t.got.byte(i) == '\n' {
+            let to = if i > t.from && t.got.byte(i - 1) == '\r' { i - 1 } else { i }
+            let s = std.text.from_utf8_lossy(t.got.view_of()[t.from..to])
+            t.from = i + 1
+            t.seen = i + 1
+            if t.from == n {
+                t.got.clear()
+                t.from = 0
+                t.seen = 0
+            }
+            return .Some(s)
+        }
+    }
+    t.seen = n
+    if t.done && t.from < n {
+        let s = std.text.from_utf8_lossy(t.got.view_of()[t.from..n])
+        t.got.clear()
+        t.from = 0
+        t.seen = 0
+        return .Some(s)
+    }
+    .None
+}
+fn Talk.listen(mut t: Talk, wait: u64) needs { std.sys.Process } {
+    match try t.kid.read_stderr_within(mut t.err, wait) {
+        .Ok(n) => {
+            if n > 0 {
+                let l = galoa.engine.util.lines(std.text.from_utf8_lossy(t.err.view_of()))
+                for i in 0..l.len() {
+                    let x = galoa.engine.util.trim(l[l.len() - 1 - i])
+                    if !x.is_empty() {
+                        t.why = galoa.engine.util.first(x, 300)
+                        break
+                    }
+                }
+                if t.err.len() > 65536 { t.err.clear() }
+            }
+        }
+        .Err(_) => {}
+    }
+}
+pub fn Talk.hear(mut t: Talk, wait: u64) -> Heard needs { std.sys.Process } {
+    if t.line() is .Some(l) { return .Line(l.clone()) }
+    if t.done { return .Closed }
+    t.listen(1)
+    match try t.kid.read_stdout_within(mut t.got, wait) {
+        .Ok(n) => {
+            if n == 0 {
+                t.done = true
+                t.listen(50000000)
+            }
+        }
+        .Err(e) => { if e.kind != .TimedOut { t.done = true } }
+    }
+    match t.line() {
+        .Some(l) => .Line(l.clone())
+        .None => if t.done { .Closed } else { .Nothing }
+    }
+}
+
+pub fn ask(cmd: std.sys.Command, input: str, limit: u64, stop: u64) -> Said needs { galoa.engine.rig.Rig, std.sys.Clock, std.sys.Process } fails { galoa.host.Bad } {
+    let kid = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { e => fail galoa.host.bad("$e") }
+    if !input.is_empty() { kid.write_all(std.bytes.of_str(input)) ?? () }
+    kid.close_stdin()
+    let out = std.bytes.Bytes.new()
+    let err = std.bytes.Bytes.new()
+    let (a, b) = (true, true)
+    let end = std.sys.Clock.now() + limit
+    let why = ""
+    let code: i64 = -1
+    let over = false
+    while true {
+        if a {
+            match try kid.read_stdout_within(mut out, if over { 1 } else { 15000000 }) {
+                .Ok(n) => { if n == 0 { a = false } }
+                .Err(e) => { if e.kind != .TimedOut { a = false } else if over { a = false } }
+            }
+        }
+        if b {
+            match try kid.read_stderr_within(mut err, if a || over { 1 } else { 15000000 }) {
+                .Ok(n) => { if n == 0 { b = false } }
+                .Err(e) => { if e.kind != .TimedOut { b = false } else if over { b = false } }
+            }
+        }
+        if out.len() > MOST { a = false }
+        if err.len() > MOST { b = false }
+        if over && !a && !b { break }
+        if !over {
+            let state: Option<std.sys.Exit> = kid.wait_within(if a || b { 1 } else { 15000000 }) ?? .None
+            if state is .Some(s) {
+                code = galoa.host.code(s)
+                over = true
+                continue
+            }
+        }
+        if over { continue }
+        if galoa.engine.rig.Rig.on(stop) {
+            why = "STOPPED"
+            break
+        }
+        if std.sys.Clock.now() > end {
+            why = "TIMEOUT"
+            break
+        }
+    }
+    kid.abort()
+    if !why.is_empty() { fail galoa.host.bad(why) }
+    Said { code, out: std.text.from_utf8_lossy(out.view_of()), err: std.text.from_utf8_lossy(err.view_of()) }
+}

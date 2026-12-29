@@ -38,20 +38,20 @@ fn looks(l: galoa.ui.rich.Rich, p: galoa.engine.project.Project, th: galoa.ui.th
     move o
 }
 pub struct Col { pub x: f32, pub w: f32, pub y: f32, pub view: galoa.ui.geom.R }
-pub fn Col.put(mut c: Col, mut u: galoa.ui.kit.Ui, l: galoa.ui.font.Lay, ink: u32) needs { std.sys.Env, std.sys.Fs } {
+pub fn Col.put(mut c: Col, mut u: galoa.ui.kit.Ui, l: galoa.ui.font.Lay, ink: u32) needs { galoa.host.Vars, std.sys.Fs } {
     if c.y + l.h > c.view.y && c.y < c.view.b { u.c.draw(l, c.x, c.y, ink) }
     c.y += l.h
 }
-pub fn Col.say(mut c: Col, mut u: galoa.ui.kit.Ui, s: str, f: galoa.ui.geom.Font, ink: u32) needs { std.sys.Env, std.sys.Fs } {
+pub fn Col.say(mut c: Col, mut u: galoa.ui.kit.Ui, s: str, f: galoa.ui.geom.Font, ink: u32) needs { galoa.host.Vars, std.sys.Fs } {
     let l = u.c.lay(s, f, c.w, 99)
     c.put(mut u, l, ink)
 }
-pub fn Col.head(mut c: Col, mut u: galoa.ui.kit.Ui, s: str, ink: u32) needs { std.sys.Env, std.sys.Fs } {
+pub fn Col.head(mut c: Col, mut u: galoa.ui.kit.Ui, s: str, ink: u32) needs { galoa.host.Vars, std.sys.Fs } {
     c.y += 26.0
     c.say(mut u, s, galoa.ui.geom.serif(21), ink)
     c.y += 8.0
 }
-pub fn Col.tag(mut c: Col, mut u: galoa.ui.kit.Ui, s: str) needs { std.sys.Env, std.sys.Fs } {
+pub fn Col.tag(mut c: Col, mut u: galoa.ui.kit.Ui, s: str) needs { galoa.host.Vars, std.sys.Fs } {
     c.say(mut u, std.text.upper(s), galoa.ui.geom.mono(11), u.th.dim)
     c.y += 6.0
 }
@@ -74,7 +74,7 @@ fn notes(p: galoa.engine.project.Project, l: u64) -> Vec<(str, str)> {
     }
     move o
 }
-pub fn galoa.ui.app.App.project(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, all: Vec<galoa.engine.project.Project>, me: u64) needs { std.sys.Env, std.sys.Fs } {
+pub fn galoa.ui.app.App.project(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, all: Vec<galoa.engine.project.Project>, me: u64) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     u.c.fill(galoa.ui.geom.rc(r.x, 0.0, r.w(), galoa.ui.app.TOP), 0.0, th.side)
     let geo = !all[me].geo.is_empty()
@@ -108,7 +108,7 @@ pub fn galoa.ui.app.App.project(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui,
         _ => a.logs(mut u, body)
     }
 }
-fn galoa.ui.app.App.track(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, q: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { std.sys.Env, std.sys.Fs } {
+fn galoa.ui.app.App.track(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, q: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     let y = q.b - 30.0
     let mid = y + 6.0
@@ -150,7 +150,7 @@ fn galoa.ui.app.App.track(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, q: ga
         if p.settled { u.zone(b, galoa.ui.act.Act { k: .Step, i, s: p.id.clone() }) }
     }
 }
-fn galoa.ui.app.App.writer(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, x: f32, w: f32) -> f32 needs { std.sys.Env, std.sys.Fs } {
+fn galoa.ui.app.App.writer(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, x: f32, w: f32) -> f32 needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     let line = a.edit.height(1, 5) / a.s
     let b = galoa.ui.geom.rc(x, r.b - line - 40.0, w, line + 24.0)
@@ -163,7 +163,7 @@ fn galoa.ui.app.App.writer(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: g
     a.fire(mut u, q)
     b.y - (if extra { 44.0f32 } else { 8.0f32 })
 }
-fn galoa.ui.app.App.chat(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, all: Vec<galoa.engine.project.Project>, me: u64) needs { std.sys.Env, std.sys.Fs } {
+fn galoa.ui.app.App.chat(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, all: Vec<galoa.engine.project.Project>, me: u64) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     let w = std.num.min(r.w() - 60.0, 760.0)
     let x = r.x + (r.w() - w) / 2.0
@@ -184,7 +184,7 @@ fn galoa.ui.app.App.chat(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: gal
     a.bar(mut u, v, "bars", false)
     a.talked(mut u, galoa.ui.geom.R { y: r.y, b: v.y - 20.0, ..r }, all[me], x, w)
 }
-fn galoa.ui.app.App.talked(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, v: galoa.ui.geom.R, p: galoa.engine.project.Project, x: f32, w: f32) needs { std.sys.Env, std.sys.Fs } {
+fn galoa.ui.app.App.talked(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, v: galoa.ui.geom.R, p: galoa.engine.project.Project, x: f32, w: f32) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     let up = a.up.lookup("chat") ?? 0.0
     let old = u.c.clip(v)
@@ -266,7 +266,7 @@ fn galoa.ui.app.App.talked(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, v: g
     if a.scroll(v, "chat", long) != up { u.m.busy = true }
     a.bar(mut u, v, "chat", true)
 }
-pub fn galoa.ui.app.App.titles(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, mut c: Col, p: galoa.engine.project.Project) needs { std.sys.Env, std.sys.Fs } {
+pub fn galoa.ui.app.App.titles(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, mut c: Col, p: galoa.engine.project.Project) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     let room: f32 = if a.printed(p) { 170.0 } else { 0.0 }
     if room > 0.0 && c.y > c.view.y && u.live { galoa.ui.sheet.buttons(mut u, c.x + c.w, c.y + 6.0) }
@@ -284,14 +284,14 @@ pub fn galoa.ui.app.App.titles(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, 
         c.y += 8.0
     }
 }
-pub fn galoa.ui.app.App.told(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, mut c: Col, s: str, size: f32, eq: u64, p: galoa.engine.project.Project, links: bool) -> u64 needs { std.sys.Env, std.sys.Fs } {
+pub fn galoa.ui.app.App.told(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, mut c: Col, s: str, size: f32, eq: u64, p: galoa.engine.project.Project, links: bool) -> u64 needs { galoa.host.Vars, std.sys.Fs } {
     let k = a.numbered(mut u, s, 2, size, c.w, eq)
     let look = if links { looks(a.laid[k].rich, p, u.th, a.hot()) } else { galoa.ui.kit.same(a.laid[k].rich, u.th.ink) }
     u.rich(a.laid[k].rich, c.x, c.y, u.th.ink, c.view, look)
     c.y += a.laid[k].rich.h
     a.laid[k].rich.eq
 }
-fn galoa.ui.app.App.read(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project, home: u64) needs { std.sys.Env, std.sys.Fs } {
+fn galoa.ui.app.App.read(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project, home: u64) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     let side = (r.w() * 0.34).clamp(230.0, 380.0)
     let v = galoa.ui.geom.rc(r.x, r.y, r.w() - side, r.h())
@@ -384,7 +384,7 @@ fn card_of(p: galoa.engine.project.Project, i: u64) -> Option<u64> {
     for k in 0..p.text.proof.len() { if p.text.proof[k].name == p.graph.nodes[i].name { return .Some(k) } }
     .None
 }
-fn galoa.ui.app.App.heading(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, mut c: Col, g: galoa.engine.graph.Graph, i: u64, title: str) needs { std.sys.Env, std.sys.Fs } {
+fn galoa.ui.app.App.heading(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, mut c: Col, g: galoa.engine.graph.Graph, i: u64, title: str) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     let l = u.c.lay(if title.is_empty() { galoa.engine.graph.short(g.nodes[i].name) } else { galoa.engine.paper.flat(title) }, galoa.ui.geom.Font { size: 17, face: 3 }, c.w - 20.0, 3)
     if decl(a.hot(), i) { u.c.fill(galoa.ui.geom.rc(c.x - 10.0, c.y - 3.0, c.w + 20.0, l.h + 6.0), 6.0, galoa.ui.canvas.fade(kind(g, i, th), 0.12)) }
@@ -394,7 +394,7 @@ fn galoa.ui.app.App.heading(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, mut
     if q.y > c.view.y && q.b < c.view.b { u.zone(q, galoa.ui.act.at(.Decl, i)) }
     c.y += l.h + 5.0
 }
-fn galoa.ui.app.App.panel(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { std.sys.Env, std.sys.Fs } {
+fn galoa.ui.app.App.panel(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     u.c.fill(galoa.ui.geom.rc(r.x, r.y, 1.0, r.h()), 0.0, th.line)
     let .Some(goal) = p.graph.goal else {
@@ -436,7 +436,7 @@ fn galoa.ui.app.App.panel(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: ga
     u.c.unclip(old)
     a.bar(mut u, v, "info", false)
 }
-fn galoa.ui.app.App.planned(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, g: galoa.engine.graph.Graph, set: Vec<u64>, says: bool, gap: f32) -> u64 needs { std.sys.Env, std.sys.Fs } {
+fn galoa.ui.app.App.planned(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, g: galoa.engine.graph.Graph, set: Vec<u64>, says: bool, gap: f32) -> u64 needs { galoa.host.Vars, std.sys.Fs } {
     let b = std.text.Builder.new()
     b.push_str("$says $gap")
     for i in set { b.push_str(" $i") }
@@ -471,7 +471,7 @@ fn curve(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
     v * v * v * a + 3.0 * v * v * t * b + 3.0 * v * t * t * c + t * t * t * d
 }
 fn place(r: galoa.ui.geom.R, at: (f32, f32, f32)) -> galoa.ui.geom.R { galoa.ui.geom.R { x: at.0 + r.x * at.2, y: at.1 + r.y * at.2, r: at.0 + r.r * at.2, b: at.1 + r.b * at.2 } }
-fn drawn(mut u: galoa.ui.kit.Ui, g: galoa.engine.graph.Graph, p: galoa.ui.map.Plan, at: (f32, f32, f32), view_: galoa.ui.geom.R, tone: Vec<(u32, u64)>, act: galoa.ui.act.Do) needs { std.sys.Env, std.sys.Fs } {
+fn drawn(mut u: galoa.ui.kit.Ui, g: galoa.engine.graph.Graph, p: galoa.ui.map.Plan, at: (f32, f32, f32), view_: galoa.ui.geom.R, tone: Vec<(u32, u64)>, act: galoa.ui.act.Do) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     let k = at.2
     let spot: Vec<Option<galoa.ui.geom.R>> = Vec.filled(g.nodes.len(), .None)
@@ -525,7 +525,7 @@ fn wrap(a: f32, m: f32) -> f32 {
     let r = a % m
     if r < 0.0 { r + m } else { r }
 }
-fn galoa.ui.app.App.chart(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { std.sys.Env, std.sys.Fs } {
+fn galoa.ui.app.App.chart(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     let side: f32 = 270.0
     let v = galoa.ui.geom.rc(r.x, r.y, r.w() - side, r.h())
@@ -588,7 +588,7 @@ fn galoa.ui.app.App.chart(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: ga
     drawn(mut u, p.graph, a.plans[n], (v.x + t.0, v.y + t.1, t.2), v, tone, .Decl)
     a.facts(mut u, galoa.ui.geom.rc(v.r, r.y, side, r.h()), p)
 }
-fn Col.fact(mut c: Col, mut u: galoa.ui.kit.Ui, s: str, k: u32, on: bool, n: str, act: galoa.ui.act.Act) needs { std.sys.Env, std.sys.Fs } {
+fn Col.fact(mut c: Col, mut u: galoa.ui.kit.Ui, s: str, k: u32, on: bool, n: str, act: galoa.ui.act.Act) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     let q = galoa.ui.geom.rc(c.x - 8.0, c.y, c.w + 16.0, 28.0)
     if q.y >= c.view.y && q.b <= c.view.b {
@@ -600,7 +600,7 @@ fn Col.fact(mut c: Col, mut u: galoa.ui.kit.Ui, s: str, k: u32, on: bool, n: str
     u.put(s, galoa.ui.geom.text(13), galoa.ui.geom.rc(c.x + 15.0, c.y, c.w - w - 21.0, 28.0), 0.0, th.ink)
     c.y += 28.0
 }
-fn galoa.ui.app.App.facts(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { std.sys.Env, std.sys.Fs } {
+fn galoa.ui.app.App.facts(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     u.c.fill(r, 0.0, th.bg)
     u.c.fill(galoa.ui.geom.rc(r.x, r.y, 1.0, r.h()), 0.0, th.line)
@@ -668,7 +668,7 @@ fn galoa.ui.app.App.facts(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: ga
     if a.scroll(r, "facts", c.y - top + 32.0) != up { u.m.busy = true }
     a.bar(mut u, r, "facts", false)
 }
-fn galoa.ui.app.App.council(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { std.sys.Env, std.sys.Fs } {
+fn galoa.ui.app.App.council(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     let w = std.num.min(r.w() - 72.0, 760.0)
     let x = r.x + (r.w() - w) / 2.0
@@ -737,7 +737,7 @@ fn galoa.ui.app.App.council(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: 
     if a.scroll(v, "log", long) != up { u.m.busy = true }
     a.bar(mut u, v, "log", true)
 }
-fn galoa.ui.app.App.logs(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) needs { std.sys.Env, std.sys.Fs } {
+fn galoa.ui.app.App.logs(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     let v = galoa.ui.geom.rc(r.x, r.y, r.w(), r.h() - 12.0)
     if a.rows.is_empty() {
@@ -766,7 +766,7 @@ fn galoa.ui.app.App.logs(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: gal
     a.bar(mut u, v, "rows", true)
     let _ = u.pill(v.r - 18.0, v.y + 12.0, galoa.ui.lang.copy_(u.l), false, galoa.ui.act.go(.Copy))
 }
-fn galoa.ui.app.App.lean(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { std.sys.Env, std.sys.Fs } {
+fn galoa.ui.app.App.lean(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     if p.code.is_empty() {
         u.put(galoa.ui.lang.empty_(u.l), galoa.ui.geom.text(15), r, 0.5, th.dim)

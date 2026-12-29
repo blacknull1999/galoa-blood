@@ -5,6 +5,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net,
     let name = args.get_cloned(0) ?? ""
     let rest: Vec<str> = []
     for i in 1..args.len() { rest.push(args[i].clone()) }
+    provide { galoa.host.Vars.Kept(galoa.host.vars()) } {
     match name {
         "" | "web" => galoa.web.command(rest)
         "mcp" => galoa.mcp.command()
@@ -19,5 +20,6 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net,
             std.sys.Stdio.eprintln("usage: galoa [web] | mcp | solve PROBLEM.txt DIR [MINUTES] | ask QUESTION | claude status | claude install | lean ... | geometry ...")
             2
         }
+    }
     }
 }

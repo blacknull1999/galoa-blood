@@ -413,7 +413,7 @@ pub struct Fonts {
 
 pub fn Fonts.new() -> Fonts { Fonts { faces: Map.new(), list: [], data: [], paths: Map.new(), all: [], walked: false, known: Map.new(), bits: [], marks: Map.new(), icons: [], picks: Map.new() } }
 
-priv fn Fonts.load(mut f: Fonts, i: u64) -> u64 needs { std.sys.Env, std.sys.Fs } {
+priv fn Fonts.load(mut f: Fonts, i: u64) -> u64 needs { galoa.host.Vars, std.sys.Fs } {
     if f.faces.lookup(i) is .Some(k) { return k }
     if i / 4 > 8 { return NONE }
     if !f.walked {
@@ -449,12 +449,12 @@ pub fn Fonts.guest(mut f: Fonts, i: u8, move d: Vec<u8>) -> bool {
     true
 }
 
-pub fn Fonts.advance(mut f: Fonts, face: u8, id: u16) -> f32 needs { std.sys.Env, std.sys.Fs } {
+pub fn Fonts.advance(mut f: Fonts, face: u8, id: u16) -> f32 needs { galoa.host.Vars, std.sys.Fs } {
     let k = f.load(face.to_u64())
     if k == NONE { 0.5 } else { f.list[k].advance(f.data[f.list[k].data], id) }
 }
 
-pub fn Fonts.ink(mut f: Fonts, face: u8, id: u16) -> galoa.ui.geom.R needs { std.sys.Env, std.sys.Fs } {
+pub fn Fonts.ink(mut f: Fonts, face: u8, id: u16) -> galoa.ui.geom.R needs { galoa.host.Vars, std.sys.Fs } {
     let none = galoa.ui.geom.R {}
     let k = f.load(face.to_u64())
     if k == NONE { return none }
@@ -467,7 +467,7 @@ pub fn Fonts.ink(mut f: Fonts, face: u8, id: u16) -> galoa.ui.geom.R needs { std
     galoa.ui.geom.R { x: (i16_(d, g + 2) ?? 0.0) / c.em, y: (i16_(d, g + 4) ?? 0.0) / c.em, r: (i16_(d, g + 6) ?? 0.0) / c.em, b: (i16_(d, g + 8) ?? 0.0) / c.em }
 }
 
-pub fn Fonts.maths(mut f: Fonts, face: u64) -> Option<Vec<f32>> needs { std.sys.Env, std.sys.Fs } {
+pub fn Fonts.maths(mut f: Fonts, face: u64) -> Option<Vec<f32>> needs { galoa.host.Vars, std.sys.Fs } {
     let k = f.load(face)
     if k == NONE { return .None }
     let c = f.list[k]
@@ -483,7 +483,7 @@ pub fn Fonts.maths(mut f: Fonts, face: u64) -> Option<Vec<f32>> needs { std.sys.
     .Some(o)
 }
 
-pub fn Fonts.bigger(mut f: Fonts, face: u8, id0: u16) -> Vec<u16> needs { std.sys.Env, std.sys.Fs } {
+pub fn Fonts.bigger(mut f: Fonts, face: u8, id0: u16) -> Vec<u16> needs { galoa.host.Vars, std.sys.Fs } {
     let k = f.load(face.to_u64())
     if k == NONE { return [] }
     let c = f.list[k]
@@ -525,19 +525,19 @@ pub fn Fonts.bigger(mut f: Fonts, face: u8, id0: u16) -> Vec<u16> needs { std.sy
     o
 }
 
-pub fn Fonts.face_data(mut f: Fonts, face: u8) -> Option<(u64, u64)> needs { std.sys.Env, std.sys.Fs } {
+pub fn Fonts.face_data(mut f: Fonts, face: u8) -> Option<(u64, u64)> needs { galoa.host.Vars, std.sys.Fs } {
     let k = f.load(face.to_u64())
     if k == NONE { .None } else { .Some((f.list[k].data, f.list[k].at)) }
 }
 
 pub fn Fonts.bytes(f: Fonts, data: u64) -> Vec<u8> { f.data[data].clone() }
 
-pub fn Fonts.wide(mut f: Fonts, c0: u32, size: f32) -> f32 needs { std.sys.Env, std.sys.Fs } {
+pub fn Fonts.wide(mut f: Fonts, c0: u32, size: f32) -> f32 needs { galoa.host.Vars, std.sys.Fs } {
     let c: u32 = if c0 == 9 { 32 } else { c0 }
     if skip(c) { 0.0 } else { f.pick(c, 0).wide * size }
 }
 
-pub fn Fonts.pick(mut f: Fonts, c: u32, bold: u64) -> Glyph needs { std.sys.Env, std.sys.Fs } {
+pub fn Fonts.pick(mut f: Fonts, c: u32, bold: u64) -> Glyph needs { galoa.host.Vars, std.sys.Fs } {
     let key = bold << 32 | c.to_u64()
     if f.picks.lookup(key) is .Some(g) { return g }
     let out = Glyph { face: (bold * 4).to_u8(), id: 0, x: 0.0, wide: 0.5 }
@@ -575,7 +575,7 @@ priv fn close(g: Vec<Set>, n: u64) -> Line {
 
 priv fn stays(c: u32) -> bool { "，。！？、；：）》」』”%,.!?:;)".contains(std.text.from_scalar(std.text.Char(c))) }
 
-pub fn Fonts.lay(mut f: Fonts, s: str, t: galoa.ui.geom.Font, w: f32, most: u64) -> Lay needs { std.sys.Env, std.sys.Fs } {
+pub fn Fonts.lay(mut f: Fonts, s: str, t: galoa.ui.geom.Font, w: f32, most: u64) -> Lay needs { galoa.host.Vars, std.sys.Fs } {
     let size = t.size.to_f32()
     let bold = t.face.to_u64()
     let k0 = f.load(bold * 4)
@@ -643,7 +643,7 @@ pub fn Fonts.lay(mut f: Fonts, s: str, t: galoa.ui.geom.Font, w: f32, most: u64)
     Lay { lines: move lines, w: wide, h, up: up * size, step, size: t.size }
 }
 
-pub fn Fonts.glyph(mut f: Fonts, face: u8, id: u16, px: f32, sub: u8) -> u64 needs { std.sys.Env, std.sys.Fs } {
+pub fn Fonts.glyph(mut f: Fonts, face: u8, id: u16, px: f32, sub: u8) -> u64 needs { galoa.host.Vars, std.sys.Fs } {
     let key = face.to_u64() << 40 | id.to_u64() << 24 | (px * 8.0).to_u16().to_u64() << 8 | sub.to_u64()
     if f.known.lookup(key) is .Some(i) { return i }
     if f.bits.len() >= MOST {
@@ -731,7 +731,7 @@ test "covers exact area" {
 test "broken font is no crash" { assert open([0, 1, 0, 0, 0, 5, 'h', 'e', 'a', 'd'], 0, false) is .None && open([], 0, true) is .None }
 
 test "wraps" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host } { provide { galoa.host.Vars.Kept(galoa.host.vars()) } {
         let f = Fonts.new()
         let t = galoa.ui.geom.text(14)
         let l = f.lay("một hai ba bốn năm sáu\nbảy", t, 80.0, 9)
@@ -740,5 +740,5 @@ test "wraps" {
         let one = f.lay("một dòng rất là dài", t, 60.0, 1)
         assert one.lines.len() == 1 && one.w <= 60.0
         assert f.lay("dàiiiiiiiiiiiiiiiiiiii", t, 40.0, 9).lines.len() > 1 && f.lay("", t, 9.0, 9).lines.len() == 1
-    }
+    } }
 }

@@ -1,0 +1,127 @@
+namespace galoa.engine.memory
+
+const ROOM: u64 = 24000
+
+@derive(Eq)
+pub struct Event { pub kind: str, pub name: str, pub text: str, pub made: Vec<str> }
+pub struct Memory { path: str }
+pub struct Scene { pub goal: str, pub plan: str, pub said: Vec<str>, pub done: Vec<str>, pub open: Vec<str> }
+
+pub fn of(dir: str) -> Memory { Memory { path: galoa.host.join(dir, "all.memory") } }
+pub fn Memory.clear(m: Memory) needs { std.sys.Fs } { galoa.engine.store.drop_file(m.path) }
+pub fn Memory.add(m: Memory, kind: str, name: str, text: str, made: Vec<str>) needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(galoa.engine.store.parent(m.path)) ?? ()
+    let v = galoa.engine.json.obj().str_("kind", kind).str_("name", name).str_("text", galoa.engine.util.trim(text)).with("made", galoa.engine.json.strs(made))
+    galoa.engine.store.append(m.path, "${v.dump()}\n")
+}
+pub fn Memory.list(m: Memory) -> Vec<Event> needs { std.sys.Fs } {
+    let o: Vec<Event> = []
+    for l in galoa.engine.util.lines(galoa.engine.store.text(m.path)) {
+        if galoa.engine.json.parse(l) is .Some(v) { o.push(Event { kind: v.s("kind"), name: v.s("name"), text: v.s("text"), made: v.get("made").texts() }) }
+    }
+    o
+}
+fn bad(k: str) -> bool { k == "hard" || k == "failed" || k == "stuck" || k == "unsplit" }
+pub fn Memory.last(m: Memory, name: str) -> Option<str> needs { std.sys.Fs } {
+    let o: Option<str> = .None
+    for e in m.list() { if e.name == name && bad(e.kind) { o = .Some(e.kind.clone()) } }
+    o
+}
+pub fn Memory.recall(m: Memory, scene: Scene, names: Vec<str>) -> str needs { std.sys.Fs } {
+    let l = m.list()
+    if l.is_empty() && galoa.engine.util.trim(scene.plan).is_empty() { return "" }
+    let o = ""
+    let levels: Vec<(u64, u64, u64)> = [(12000, 4, 2500), (8000, 3, 1200), (4000, 2, 600), (1500, 1, 200)]
+    for v in levels {
+        o = page(l, scene, names, v.0, v.1, v.2)
+        if o.len() <= ROOM { break }
+    }
+    galoa.engine.util.cut(o, ROOM)
+}
+fn chain(l: Vec<Event>, name: str) -> Vec<u64> {
+    let o: Vec<u64> = []
+    let at = name.clone()
+    while true {
+        let hit: Option<u64> = .None
+        for k in 0..l.len() {
+            let i = l.len() - 1 - k
+            if l[i].kind != "split" || !l[i].made.contains(at) { continue }
+            let old = false
+            for x in o { if l[x].name == l[i].name { old = true } }
+            if !old {
+                hit = .Some(i)
+                break
+            }
+        }
+        let .Some(i) = hit else { break }
+        o.push(i)
+        at = l[i].name.clone()
+    }
+    o.reverse()
+    o
+}
+fn quoted(v: Vec<str>) -> str {
+    let o: Vec<str> = []
+    for n in v { o.push("`$n`") }
+    std.text.join(o, ", ")
+}
+fn page(l: Vec<Event>, scene: Scene, names: Vec<str>, plan: u64, most: u64, clip: u64) -> str {
+    let o = std.text.Builder.new()
+    o.push_str("## Objective\nProve `${scene.goal}`. Now: ${quoted(names)}.\n")
+    let p = galoa.engine.util.trim(scene.plan)
+    if !p.is_empty() { o.push_str("\n## Plan of the whole proof\n${galoa.engine.util.cut(p, plan)}\n") }
+    if !scene.said.is_empty() {
+        o.push_str("\n## What the user said\n")
+        for s in scene.said { o.push_str("- ${galoa.engine.util.cut(s, std.num.min(clip, 600))}\n") }
+    }
+    let why: Vec<u64> = []
+    for n in names {
+        for i in chain(l, n) {
+            let old = false
+            for x in why { if l[x] == l[i] { old = true } }
+            if !old { why.push(i) }
+        }
+    }
+    if !why.is_empty() {
+        o.push_str("\n## Decisions\n")
+        for i in why { o.push_str("- `${l[i].name}` was cut into ${quoted(l[i].made)}: ${galoa.engine.util.cut(l[i].text, clip)}\n") }
+    }
+    o.push_str("\n## Work state\n- Proved: ${if scene.done.is_empty() { "nothing yet" } else { quoted(scene.done) }}\n- Open: ${quoted(scene.open)}\n")
+    let wrong: Vec<u64> = []
+    for i in 0..l.len() { if l[i].kind == "false" { wrong.push(i) } }
+    if !wrong.is_empty() {
+        o.push_str("\n## False statements, never to be used again\n")
+        for k in 0..std.num.min(wrong.len(), most * 3) {
+            let e = l[wrong[wrong.len() - 1 - k]].clone()
+            o.push_str("- `${e.name}`: ${galoa.engine.util.cut(e.text, clip / 2)}\n")
+        }
+    }
+    let advice = ""
+    for n in names {
+        for k in 0..l.len() {
+            let e = l[l.len() - 1 - k].clone()
+            if e.kind == "advice" && e.name == n {
+                advice = "$advice- `${e.name}`: ${galoa.engine.util.cut(e.text, clip)}\n"
+                break
+            }
+        }
+    }
+    if !advice.is_empty() { o.push_str("\n## Advice from the lead\n$advice") }
+    let tried = ""
+    for n in names {
+        let v: Vec<u64> = []
+        for i in 0..l.len() { if l[i].name == n && bad(l[i].kind) { v.push(i) } }
+        for k in v.len().saturating_sub(most)..v.len() {
+            let e = l[v[k]].clone()
+            let what = match e.kind {
+                "hard" => "put aside as too long for one answer"
+                "failed" => "a proof was rejected"
+                "stuck" => "work with Lean ended without a proof"
+                _ => "no way to cut it was accepted"
+            }
+            tried = "$tried- `$n`, $what: ${galoa.engine.util.cut(e.text, clip)}\n"
+        }
+    }
+    if !tried.is_empty() { o.push_str("\n## Earlier attempts, oldest first\n$tried") }
+    o.to_str()
+}

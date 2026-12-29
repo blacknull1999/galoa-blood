@@ -2,11 +2,28 @@ namespace galoa.host
 
 pub struct Bad {
     pub why: str
+    pub draft: str = ""
 }
 
 pub fn windows() -> bool { std.os.target_os() == 2 }
 
-pub fn variable(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
+pub shareable service Vars {
+    fn var(name: str) -> str;
+    fn all() -> Vec<(str, str)>;
+}
+pub layer Vars.Kept(l: Vec<(str, str)>): Vars {
+    fn var(name: str) -> str {
+        for v in l { if v.0 == name || (windows() && std.text.lower(v.0) == std.text.lower(name)) { return v.1.clone() } }
+        ""
+    }
+    fn all() -> Vec<(str, str)> { l.clone() }
+}
+pub fn vars() -> Vec<(str, str)> needs { std.sys.Env } {
+    let o: Vec<(str, str)> = []
+    for e in std.sys.Env.vars_bytes() { if !e.key.is_empty() { o.push((std.text.from_utf8_lossy(e.key), std.text.from_utf8_lossy(e.value))) } }
+    o
+}
+pub fn variable(name: str) -> str needs { Vars } { Vars.var(name) }
 
 pub fn join(a: str, b: str) -> str {
     if a.is_empty() { return b.clone() }
@@ -14,9 +31,9 @@ pub fn join(a: str, b: str) -> str {
     if a.ends_with(sep) { "$a$b" } else { "$a$sep$b" }
 }
 
-pub fn home() -> str needs { std.sys.Env } { if windows() { variable("USERPROFILE") } else { variable("HOME") } }
+pub fn home() -> str needs { Vars } { if windows() { variable("USERPROFILE") } else { variable("HOME") } }
 
-pub fn data_dir() -> str needs { std.sys.Env } {
+pub fn data_dir() -> str needs { Vars } {
     let own = variable("GALOA_DATA")
     if !own.is_empty() { return own }
     match std.os.target_os() {
@@ -29,7 +46,7 @@ pub fn data_dir() -> str needs { std.sys.Env } {
     }
 }
 
-pub fn tool_dirs() -> Vec<str> needs { std.sys.Env } {
+pub fn tool_dirs() -> Vec<str> needs { Vars } {
     let out: Vec<str> = []
     if windows() {
         for d in [".local\\bin", "AppData\\Roaming\\npm", "AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin", "AppData\\Local\\Microsoft\\WinGet\\Links", ".bun\\bin", "AppData\\Local\\pnpm", "scoop\\shims", "AppData\\Local\\Volta\\bin"] { out.push(join(home(), d)) }
@@ -59,7 +76,7 @@ priv fn absolute(d: str) -> bool {
     d.starts_with("/")
 }
 
-pub fn which(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+pub fn which(name: str) -> Option<str> needs { Vars, std.sys.Fs } {
     let file = if windows() && !name.ends_with(".exe") { "$name.exe" } else { name.clone() }
     if absolute(name) { return if is_file(file) { .Some(file) } else { .None } }
     let dirs: Vec<str> = []
@@ -93,11 +110,12 @@ pub fn run(program: str, args: Vec<str>, seconds: u64) -> std.sys.Output needs {
 
 test "links to a program count as the program" {
     if windows() { return }
-    provide { std.sys.Host } {
+    provide { std.sys.Host } { provide { galoa.host.Vars.Kept(galoa.host.vars()) } {
         let .Some(sh) = which("sh") else {
             assert false
             return
         }
         assert is_file(sh) && which("no-such-program-here") is .None
-    }
+    } }
 }
+pub fn bad(why: str) -> Bad { Bad { why: why.clone() } }

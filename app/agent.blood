@@ -127,14 +127,14 @@ pub fn name_like(s: str) -> bool {
     !s.is_empty()
 }
 
-priv fn trial(code: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+priv fn trial(code: str) -> str needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process } {
     match try galoa.lean.check.fresh(code) {
         .Ok(c) => c.say(5000)
         .Err(e) => e.why.clone()
     }
 }
 
-pub fn prove(j: Job, problem: str, claim: galoa.lean.raw.Raw, goal: str, tell: |str, str| -> ()) -> End needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn prove(j: Job, problem: str, claim: galoa.lean.raw.Raw, goal: str, tell: |str, str| -> ()) -> End needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process } {
     let talk: Vec<Entry> = [Entry { user: true, text: problem.clone() }]
     let best = ""
     for turn in 0..j.most {
@@ -199,7 +199,7 @@ pub fn prove(j: Job, problem: str, claim: galoa.lean.raw.Raw, goal: str, tell: |
 
 priv fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(s) ?? () }
 
-pub fn command(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+pub fn command(args: Vec<str>) -> u8 needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let kind = args.get_cloned(0) ?? ""
     let known = (kind == "install" && args.len() == 1) || (kind == "search" && args.len() >= 2) || (kind == "related" && args.len() == 2) || (kind == "check" && args.len() == 2) || (kind == "accept" && args.len() == 4) || (kind == "prove" && args.len() >= 3)
     if !known {
@@ -220,7 +220,7 @@ priv fn file(path: str) -> str needs { std.sys.Fs } fails { galoa.host.Bad } {
     match got { .Some(s) => galoa.lean.body(s), .None => fail galoa.host.Bad { why: "cannot read $path" } }
 }
 
-priv fn worked(args: Vec<str>) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+priv fn worked(args: Vec<str>) -> bool needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
     if args[0] == "install" {
         galoa.lean.setup.install({ n => std.sys.Stdio.write_err_bytes(galoa.claude.percent(n)) ?? () })?
         say("\nLean and Mathlib are ready\n")

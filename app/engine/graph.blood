@@ -617,7 +617,7 @@ pub fn sample() -> Graph needs { std.sys.Fs } {
 }
 
 test "finds dead and twins" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host } { provide { galoa.host.Vars.Kept(galoa.host.vars()) } {
         let g = sample()
         let names: Vec<str> = []
         for n in g.nodes { names.push(n.name.clone()) }
@@ -632,11 +632,11 @@ test "finds dead and twins" {
         assert near
         let v = galoa.engine.json.parse(g.dump().dump()) ?? galoa.engine.json.null()
         assert load(v) == g
-    }
+    } }
 }
 
 test "spots a changed claim" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host } { provide { galoa.host.Vars.Kept(galoa.host.vars()) } {
         let (_, out) = sample_text()
         let ra = read(out)
         let .Some(a) = move ra else { assert false }
@@ -651,7 +651,7 @@ test "spots a changed claim" {
         let d = a.clone()
         d.decls[d.find("Even'") ?? 0].val = .Some(0)
         assert same_claim(a, d, "goal") != ""
-    }
+    } }
 }
 
 test "odd graphs are no crash" {

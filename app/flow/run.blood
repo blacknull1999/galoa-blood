@@ -52,7 +52,7 @@ priv fn halted(w: Work) -> bool needs { std.sys.Fs } { galoa.host.is_file(galoa.
 
 priv fn late(w: Work) -> bool needs { std.sys.Clock, std.sys.Fs } { std.sys.Clock.now() > w.until || halted(w) }
 
-pub fn Work.ask(mut w: Work, who: str, system: str, talk: Vec<galoa.agent.Entry>, effort: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+pub fn Work.ask(mut w: Work, who: str, system: str, talk: Vec<galoa.agent.Entry>, effort: str) -> str needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
     let why = ""
     for turn in 0..4 {
         if halted(w) { fail galoa.host.Bad { why: "STOPPED" } }
@@ -76,7 +76,7 @@ pub fn Work.ask(mut w: Work, who: str, system: str, talk: Vec<galoa.agent.Entry>
     fail galoa.host.Bad { why }
 }
 
-priv fn raw_of(mut w: Work, code: str) -> galoa.lean.raw.Raw needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+priv fn raw_of(mut w: Work, code: str) -> galoa.lean.raw.Raw needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
     let c = w.server.check(code, true)?
     let why = if c.raw is .None { c.say(5000) } else { "" }
     let .Some(r) = move c.raw else { fail galoa.host.Bad { why } }
@@ -84,7 +84,7 @@ priv fn raw_of(mut w: Work, code: str) -> galoa.lean.raw.Raw needs { std.sys.Clo
     r
 }
 
-pub fn Work.holes(mut w: Work) -> Vec<str> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+pub fn Work.holes(mut w: Work) -> Vec<str> needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
     let code = w.code.clone()
     raw_of(mut w, code)?.open()
 }
@@ -99,7 +99,7 @@ priv fn tail(sig: str) -> str {
     porism.text.cut(sig, i, sig.len()).trim()
 }
 
-priv fn judge(mut w: Work, kind: Kind, said: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+priv fn judge(mut w: Work, kind: Kind, said: str) -> str needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
     match kind {
         .State => {
             let code = galoa.flow.slot.code_in(said)?
@@ -166,7 +166,7 @@ priv fn alike(s: str) -> str {
     out
 }
 
-priv fn press(mut w: Work, who: str, system: str, ask: str, kind: Kind, tries: u64) -> Option<Got> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+priv fn press(mut w: Work, who: str, system: str, ask: str, kind: Kind, tries: u64) -> Option<Got> needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
     let talk: Vec<galoa.agent.Entry> = [galoa.agent.Entry { user: true, text: ask.clone() }]
     let last = ""
     let times: u64 = 0
@@ -189,7 +189,7 @@ priv fn press(mut w: Work, who: str, system: str, ask: str, kind: Kind, tries: u
     .None
 }
 
-priv fn formal(mut w: Work, before: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+priv fn formal(mut w: Work, before: str) needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
     let ask = galoa.prompts.formal(w.problem)
     let notes = before.clone()
     for _ in 0..3 {
@@ -263,7 +263,7 @@ priv fn starts(error: str) -> str {
     std.text.join(out, "\n")
 }
 
-priv fn facts(mut w: Work, name: str, says: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+priv fn facts(mut w: Work, name: str, says: str) -> Vec<str> needs { galoa.host.Vars, std.sys.Fs } {
     let out: Vec<str> = []
     let size: u64 = 0
     for l in galoa.lean.library.related(if name == w.goal { w.problem } else { "" }, galoa.lean.plain(says), 50) {
@@ -284,7 +284,7 @@ priv fn cited(facts: Vec<str>) -> str {
     std.text.join(out, ", ")
 }
 
-priv fn put(mut w: Work, name: str, tactics: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+priv fn put(mut w: Work, name: str, tactics: str) -> str needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
     let now = w.code.clone()
     let base = raw_of(mut w, now)?
     let s = galoa.flow.slot.slot(now, base, name)?
@@ -298,7 +298,7 @@ priv fn put(mut w: Work, name: str, tactics: str) -> str needs { std.sys.Clock, 
     code
 }
 
-priv fn automatic(mut w: Work, deep: bool, mut cuts: Map<str, str>) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+priv fn automatic(mut w: Work, deep: bool, mut cuts: Map<str, str>) needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
     let passes: u64 = 3
     for pass in 0..passes {
         if pass == 1 && !deep { continue }
@@ -353,7 +353,7 @@ priv fn automatic(mut w: Work, deep: bool, mut cuts: Map<str, str>) needs { std.
     }
 }
 
-priv fn deny(mut w: Work, name: str, why: str) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+priv fn deny(mut w: Work, name: str, why: str) -> bool needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
     if w.doubted.contains(name) { return false }
     w.log("Lean", "$name may be false: ${galoa.lean.check.brief(why, 400)}")
     let ask = galoa.prompts.disprove(w.code, name, why)
@@ -368,7 +368,7 @@ priv fn deny(mut w: Work, name: str, why: str) -> bool needs { std.sys.Clock, st
     false
 }
 
-priv fn mend(mut w: Work) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+priv fn mend(mut w: Work) needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
     let bad: Vec<str> = []
     for n in w.holes()? { if w.refuted.contains_str(n) { bad.push(n.clone()) } }
     for n in bad {
@@ -385,7 +385,7 @@ priv fn mend(mut w: Work) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sy
     }
 }
 
-priv fn batch(mut w: Work) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+priv fn batch(mut w: Work) needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
     let talk: Vec<galoa.agent.Entry> = []
     for round in 0..3 {
         let now = w.code.clone()
@@ -425,7 +425,7 @@ priv fn batch(mut w: Work) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.s
     }
 }
 
-priv fn plan(mut w: Work, name: str, tries: u64, more: str, cuts: Map<str, str>) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+priv fn plan(mut w: Work, name: str, tries: u64, more: str, cuts: Map<str, str>) -> bool needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
     let now = w.code.clone()
     let base = raw_of(mut w, now)?
     let s = galoa.flow.slot.slot(now, base, name)?
@@ -449,7 +449,7 @@ priv fn plan(mut w: Work, name: str, tries: u64, more: str, cuts: Map<str, str>)
     true
 }
 
-priv fn craft(mut w: Work, name: str, turns: u64) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+priv fn craft(mut w: Work, name: str, turns: u64) -> bool needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
     let now = w.code.clone()
     let base = raw_of(mut w, now)?
     let s = galoa.flow.slot.slot(now, base, name)?
@@ -513,7 +513,7 @@ priv fn craft(mut w: Work, name: str, turns: u64) -> bool needs { std.sys.Clock,
     false
 }
 
-priv fn finish(mut w: Work, base: galoa.lean.raw.Raw, name: str, code: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+priv fn finish(mut w: Work, base: galoa.lean.raw.Raw, name: str, code: str) needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
     let r = raw_of(mut w, code)?
     stated(w, r, base, name)?
     let was = base.open()
@@ -522,7 +522,7 @@ priv fn finish(mut w: Work, base: galoa.lean.raw.Raw, name: str, code: str) need
     save(w)
 }
 
-pub fn solve(mut w: Work) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+pub fn solve(mut w: Work) needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
     if w.code.is_empty() { formal(mut w, "")? }
     while true {
         match try pursue(mut w) {
@@ -544,7 +544,7 @@ pub fn solve(mut w: Work) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sy
     }
 }
 
-priv fn pursue(mut w: Work) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+priv fn pursue(mut w: Work) needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
     let cuts: Map<str, str> = Map.new()
     automatic(mut w, false, mut cuts)?
     let stuck: Map<str, u64> = Map.new()
@@ -576,7 +576,7 @@ priv fn pursue(mut w: Work) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.
     fail galoa.host.Bad { why: "OPEN" }
 }
 
-priv fn finished(mut w: Work) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+priv fn finished(mut w: Work) needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
     let now = w.code.clone()
     let r = raw_of(mut w, now)?
     let short = galoa.flow.slot.prune(now, r, w.goal, true)
@@ -590,7 +590,7 @@ priv fn finished(mut w: Work) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, st
     w.log("Lean", "accepted: ${galoa.lean.tokens(w.code)} tokens, ${w.calls} calls, ${w.spent} AI tokens")
 }
 
-pub fn command(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+pub fn command(args: Vec<str>) -> u8 needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if args.len() < 2 {
         std.sys.Stdio.eprintln("usage: galoa solve PROBLEM.txt|CLAIM.lean DIR [MINUTES]")
         return 2
@@ -610,7 +610,7 @@ pub fn command(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys
     }
 }
 
-priv fn begun(args: Vec<str>) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+priv fn begun(args: Vec<str>) needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
     let text = std.sys.Fs.read_text(args[0]) ?? ""
     if text.trim().is_empty() { fail galoa.host.Bad { why: "cannot read ${args[0]}" } }
     let dir = args[1].clone()

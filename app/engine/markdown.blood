@@ -1,0 +1,213 @@
+namespace galoa.engine.markdown
+
+fn hidden(c: u32) -> bool { (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x2069) || c == 0xfeff }
+pub fn clean(s: str) -> str {
+    let b = std.text.Builder.new()
+    for c in galoa.engine.util.chars(s.replace("\r\n", "\n").replace("\r", "\n")) {
+        if c != '\n' && c != '\t' && (galoa.engine.util.control(c) || hidden(c)) { continue }
+        b.push_str(if c == 0xa0 { " " } else { galoa.engine.util.char(c) })
+    }
+    let o = std.text.Builder.new()
+    let gap: u64 = 0
+    for x in galoa.engine.util.lines(b.to_str()) {
+        let l = std.text.trim_end(x)
+        gap = if l.is_empty() { gap + 1 } else { 0 }
+        if gap < 2 { o.push_str("$l\n") }
+    }
+    galoa.engine.util.trim(o.to_str())
+}
+fn entity(s: str, at: u64) -> Option<(str, u64)> {
+    let end: u64 = 0
+    let n: u64 = 0
+    let i = at
+    while i < s.len() && n < 12 {
+        let c = s.byte(i)
+        if c == ';' {
+            end = i
+            break
+        }
+        if c < 128 || c >= 192 { n += 1 }
+        i += 1
+    }
+    if end == 0 { return .None }
+    let k = galoa.engine.util.cut_at(s, at + 1, end)
+    let more = end + 1 - at
+    if k.starts_with("#") {
+        let d = galoa.engine.util.from(k, 1)
+        let x = d.starts_with("x") || d.starts_with("X")
+        let v: u64 = 0
+        let l = if x { galoa.engine.util.from(d, 1) } else { d }
+        if l.is_empty() || l.len() > 10 { return .None }
+        for i in 0..l.len() {
+            let c = l.byte(i)
+            let g: u64 = if c >= '0' && c <= '9' { (c - '0').to_u64() } else if x && c >= 'a' && c <= 'f' { (c - 'a').to_u64() + 10 } else if x && c >= 'A' && c <= 'F' { (c - 'A').to_u64() + 10 } else { return .None }
+            v = v * (if x { 16 } else { 10 }) + g
+        }
+        if v > 0x10ffff || (v >= 0xd800 && v < 0xe000) { return .None }
+        return .Some((galoa.engine.util.char(v.to_u32()), more))
+    }
+    let c = match k {
+        "amp" => "&", "lt" => "<", "gt" => ">", "quot" => "\"", "apos" => "'", "nbsp" => " ", "le" => "≤", "ge" => "≥", "ne" => "≠", "times" => "×", "divide" => "÷", "minus" => "−", "plusmn" => "±", "isin" => "∈", "forall" => "∀", "exist" => "∃", "infin" => "∞", "radic" => "√", "sum" => "∑", "int" => "∫", "pi" => "π", "alpha" => "α", "beta" => "β", "hellip" => "…", "ndash" => "–", "mdash" => "—", "middot" => "·", "sup2" => "²", "sup3" => "³", "rarr" => "→"
+        _ => return .None
+    }
+    .Some((c, more))
+}
+fn attr(tag: str, k: str) -> str {
+    let .Some(i) = galoa.engine.util.find(lower(tag), "$k=", 0) else { return "" }
+    let r = galoa.engine.util.from(tag, i + k.len() + 1)
+    if r.starts_with("\"") || r.starts_with("'") { return galoa.engine.util.split(galoa.engine.util.from(r, 1), galoa.engine.util.cut_at(r, 0, 1))[0].clone() }
+    galoa.engine.util.split(galoa.engine.util.split(r, " ")[0], ">")[0].clone()
+}
+fn lower(s: str) -> str {
+    let o: Vec<u8> = []
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        o.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    std.text.from_utf8_lossy(o)
+}
+fn letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+fn line(mut o: str) {
+    let n = o.len()
+    while n > 0 && o.byte(n - 1) == ' ' { n -= 1 }
+    if n < o.len() { o = galoa.engine.util.cut_at(o, 0, n) }
+    if n > 0 && !o.ends_with("\n") { o.push("\n") }
+}
+fn marks(mut o: str, m: str, off: bool) {
+    if !off { return o.push(m) }
+    let t = std.text.trim_end(o)
+    let g = galoa.engine.util.from(o, t.len())
+    o = "$t$m$g"
+}
+fn starts(s: str, i: u64) -> bool {
+    if s.byte(i) != '<' || i + 1 >= s.len() { return false }
+    let c = s.byte(i + 1)
+    letter(c) || c == '/' || c == '!' || c == '?'
+}
+pub fn from_html(s: str) -> str {
+    let o = ""
+    let at: u64 = 0
+    let skip = ""
+    let deep: u64 = 0
+    let lists: Vec<u64> = []
+    let (pre, tex) = (false, false)
+    while at < s.len() {
+        if galoa.engine.util.cut_at(s, at, std.num.min(at + 4, s.len())) == "<!--" {
+            at = match galoa.engine.util.find(s, "-->", at + 4) { .Some(i) => i + 3, .None => s.len() }
+            continue
+        }
+        if !starts(s, at) {
+            let c = s.byte(at)
+            let t = ""
+            let n: u64 = 1
+            if c == '&' {
+                match entity(s, at) {
+                    .Some(x) => {
+                        t = x.0.clone()
+                        n = x.1
+                    }
+                    .None => { t = "&" }
+                }
+            } else {
+                if c >= 0xf0 { n = 4 } else if c >= 0xe0 { n = 3 } else if c >= 0xc0 { n = 2 }
+                t = galoa.engine.util.cut_at(s, at, at + n)
+            }
+            at += n
+            if deep > 0 && !tex { continue }
+            if pre || tex { o.push(t) } else if galoa.engine.util.trim(t).is_empty() { if !o.is_empty() && !o.ends_with(" ") && !o.ends_with("\n") { o.push(" ") } } else { o.push(t) }
+            continue
+        }
+        let .Some(end) = galoa.engine.util.find(s, ">", at) else { break }
+        let tag = galoa.engine.util.cut_at(s, at + 1, end)
+        at = end + 1
+        let off = tag.starts_with("/")
+        let body = if off { galoa.engine.util.from(tag, 1) } else { tag.clone() }
+        let n: u64 = 0
+        while n < body.len() && (letter(body.byte(n)) || (body.byte(n) >= '0' && body.byte(n) <= '9')) { n += 1 }
+        let name = lower(galoa.engine.util.cut_at(body, 0, n))
+        let alone = tag.ends_with("/")
+        if name == "annotation" {
+            if off {
+                if tex {
+                    o.push("$$")
+                    tex = false
+                }
+            } else if attr(tag, "encoding").contains("x-tex") {
+                o.push("$$")
+                tex = true
+            }
+            continue
+        }
+        if deep > 0 {
+            if name == skip && !alone { deep = if off { deep - 1 } else { deep + 1 } }
+            continue
+        }
+        if !off && (galoa.engine.util.among(name, "script style head title noscript template svg object") || (name == "math" && galoa.engine.util.find(s, "x-tex", at) is .Some(_)) || (name == "span" && attr(tag, "class").contains("katex-html"))) {
+            if !alone {
+                skip = name.clone()
+                deep = 1
+            }
+            continue
+        }
+        match name {
+            "b" | "strong" => marks(mut o, "**", off)
+            "i" | "em" | "var" => marks(mut o, "*", off)
+            "sup" => o.push(if off { "}" } else { "^{" })
+            "sub" => o.push(if off { "}" } else { "_{" })
+            "pre" => {
+                line(mut o)
+                o.push("```\n")
+                pre = !off
+            }
+            "code" => { if !pre { o.push("`") } }
+            "br" => {
+                while o.ends_with(" ") { o = galoa.engine.util.cut_at(o, 0, o.len() - 1) }
+                o.push("\n")
+            }
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                line(mut o)
+                o.push("\n")
+                if !off { o.push("${galoa.engine.util.cut_at("######", 0, (name.byte(1) - '0').to_u64())} ") }
+            }
+            "ul" | "ol" => {
+                line(mut o)
+                if off {
+                    let _ = try lists.pop()
+                    if lists.is_empty() { o.push("\n") }
+                } else { lists.push(if name == "ol" { 1 } else { 0 }) }
+            }
+            "li" => {
+                line(mut o)
+                if !off {
+                    for _ in 1..std.num.max(lists.len(), 1) { o.push("  ") }
+                    let k = lists.len()
+                    if k > 0 && lists[k - 1] > 0 {
+                        o.push("${lists[k - 1]}. ")
+                        lists[k - 1] += 1
+                    } else { o.push("- ") }
+                }
+            }
+            "td" | "th" => { if off { o.push(" | ") } else if o.is_empty() || o.ends_with("\n") { o.push("| ") } }
+            "tr" | "div" | "section" | "article" => line(mut o)
+            "p" | "blockquote" | "table" => {
+                line(mut o)
+                if off && lists.is_empty() { o.push("\n") }
+            }
+            "img" => o.push(attr(tag, "alt"))
+            _ => {}
+        }
+    }
+    clean(o.replace("****", "").replace("\n**\n", "\n"))
+}
+
+test "cleans" { assert clean("a\r\n\u{0}b\u{200b}\u{a0}c  \n\n\n\nd < e") == "a\nb c\n\nd < e" }
+test "turns html into markdown" {
+    assert from_html("<html><head><style>p{}</style></head><body><!--x--><h2>Bài 1</h2><p>Cho <b>n</b> &lt; 3 v&#224; x<sup>2</sup> &ge; a<sub>1</sub>.</p><ul><li>một</li><li><i>hai</i></li></ul></body>") == "## Bài 1\n\nCho **n** < 3 và x^{2} ≥ a_{1}.\n\n- một\n- *hai*"
+    assert from_html("<ol><li>a<li>b</ol>c<br>d") == "1. a\n2. b\n\nc\nd"
+    assert from_html("Cho <span class=\"katex\"><math><semantics><mi>x</mi><annotation encoding=\"application/x-tex\">x^2 &lt; 1</annotation></semantics></math><span class=\"katex-html\"><span>x2</span></span></span> đúng") == "Cho $$x^2 < 1$$ đúng"
+    assert !from_html("<script>alert(1)</script><img src=x onerror=alert(1) alt='hình'>").contains("alert")
+}
+test "odd html is no crash" {
+    for s in ["", "<", "a < b", "ế<", "<b", "&", "&#xffffffff;", "&ế;", "</li></ul>", "<svg", "<svg><svg></svg>", "<img alt=\"ế", "<a href=>ế", "<ế>"] { let _ = from_html(s) }
+    assert from_html("a < b và c > d") == "a < b và c > d"
+}

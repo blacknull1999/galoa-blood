@@ -115,7 +115,7 @@ pub fn App.size(mut a: App, s: f32, room: (f32, f32)) -> (f32, f32) {
     a.h = if a.big { h } else { std.num.min(H, h) }
     (a.w + M * 2.0, a.h + M * 2.0)
 }
-pub fn App.paint(mut a: App, w: i32, h: i32) -> Option<u32> needs { std.sys.Env, std.sys.Fs } {
+pub fn App.paint(mut a: App, w: i32, h: i32) -> Option<u32> needs { galoa.host.Vars, std.sys.Fs } {
     let u = std.mem.replace(mut a.ui, galoa.ui.kit.empty())
     let list = std.mem.replace(mut a.list, [])
     let next = a.drawn(mut u, list, w, h)
@@ -123,7 +123,7 @@ pub fn App.paint(mut a: App, w: i32, h: i32) -> Option<u32> needs { std.sys.Env,
     a.ui = move u
     next
 }
-fn App.drawn(mut a: App, mut u: galoa.ui.kit.Ui, list: Vec<galoa.engine.project.Project>, w: i32, h: i32) -> Option<u32> needs { std.sys.Env, std.sys.Fs } {
+fn App.drawn(mut a: App, mut u: galoa.ui.kit.Ui, list: Vec<galoa.engine.project.Project>, w: i32, h: i32) -> Option<u32> needs { galoa.host.Vars, std.sys.Fs } {
     u.m.dt = if a.last is .Some(l) { std.num.min((a.now - l).to_f32() / 1000000000.0, 0.05) } else { 0.016 }
     u.m.busy = false
     u.th = u.m.theme(a.dark)
@@ -218,15 +218,15 @@ pub fn App.bar(a: App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, name: str, ba
     let k = if back { 1.0 - v / most } else { v / most }
     u.c.slide(galoa.ui.geom.rc(r.r - 6.0, r.y + (r.h() - n) * k, 4.0, n), 2.0, galoa.ui.canvas.fade(u.th.dim, 0.35))
 }
-pub fn App.prose(mut a: App, mut u: galoa.ui.kit.Ui, s: str, face: u64, size: f32, w: f32) -> u64 needs { std.sys.Env, std.sys.Fs } { a.numbered(mut u, s, face, size, w, 0) }
-pub fn App.numbered(mut a: App, mut u: galoa.ui.kit.Ui, s: str, face: u64, size: f32, w: f32, eq: u64) -> u64 needs { std.sys.Env, std.sys.Fs } {
+pub fn App.prose(mut a: App, mut u: galoa.ui.kit.Ui, s: str, face: u64, size: f32, w: f32) -> u64 needs { galoa.host.Vars, std.sys.Fs } { a.numbered(mut u, s, face, size, w, 0) }
+pub fn App.numbered(mut a: App, mut u: galoa.ui.kit.Ui, s: str, face: u64, size: f32, w: f32, eq: u64) -> u64 needs { galoa.host.Vars, std.sys.Fs } {
     let key = "p$face/$size/$w/$eq/$s"
     if a.laid_at.lookup(key) is .Some(k) { return k }
     a.laid.push(Laid { rich: galoa.ui.rich.text(mut u.c.fonts, s, face, size, w, eq) })
     a.laid_at.insert(key, a.laid.len() - 1)
     a.laid.len() - 1
 }
-pub fn App.code(mut a: App, mut u: galoa.ui.kit.Ui, p: galoa.engine.project.Project, s: str, size: f32, w: f32, hyps: Vec<str>) -> u64 needs { std.sys.Env, std.sys.Fs } {
+pub fn App.code(mut a: App, mut u: galoa.ui.kit.Ui, p: galoa.engine.project.Project, s: str, size: f32, w: f32, hyps: Vec<str>) -> u64 needs { galoa.host.Vars, std.sys.Fs } {
     let key = "c${p.graph.nodes.len()}/$size/$w/${std.text.join(hyps, " ")}/$s"
     if a.laid_at.lookup(key) is .Some(k) { return k }
     let known = hyps.clone()
@@ -246,7 +246,7 @@ fn hover(mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, on: bool, act: galoa.ui.act
     if on || u.over(r) { u.c.fill(r, 9.0, u.th.hover) }
     u.zone(r, act)
 }
-fn App.side(mut a: App, mut u: galoa.ui.kit.Ui, list: Vec<galoa.engine.project.Project>) needs { std.sys.Env, std.sys.Fs } {
+fn App.side(mut a: App, mut u: galoa.ui.kit.Ui, list: Vec<galoa.engine.project.Project>) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     u.c.fill(galoa.ui.geom.rc(0.0, 0.0, SIDE, a.h), 0.0, th.side)
     u.c.fill(galoa.ui.geom.rc(SIDE - 1.0, 0.0, 1.0, a.h), 0.0, th.line)
@@ -293,7 +293,7 @@ pub fn App.status(a: App, p: galoa.engine.project.Project, u: galoa.ui.kit.Ui) -
     if p.stage >= 6 { return (th.amber, galoa.ui.lang.open_(u.l)) }
     (th.dim, step)
 }
-fn App.home(mut a: App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) needs { std.sys.Env, std.sys.Fs } {
+fn App.home(mut a: App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     let w = std.num.min(r.w() - 80.0, 680.0)
     let x = r.x + (r.w() - w) / 2.0
@@ -359,7 +359,7 @@ pub fn App.fire(mut a: App, mut u: galoa.ui.kit.Ui, q: galoa.ui.geom.R) {
     u.c.icon(if live { "stop" } else if call { "audio" } else { "up" }, 18.0, q, th.on_ink)
     u.zone(q, galoa.ui.act.go(if live { .HangUp } else if call { .Call } else { .Send }))
 }
-pub fn App.extras(mut a: App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) -> bool needs { std.sys.Env, std.sys.Fs } {
+pub fn App.extras(mut a: App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) -> bool needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     let x = r.x
     let n = a.pins.len()
@@ -396,7 +396,7 @@ pub fn App.extras(mut a: App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) -> boo
     n > 0 || !s.is_empty()
 }
 fn App.lean_name(a: App, s: str) -> str { if a.loading is .Some(n) { "$s · $n%" } else if !a.have { "$s · 10 GB" } else { s.clone() } }
-fn App.simple(mut a: App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) needs { std.sys.Env, std.sys.Fs } {
+fn App.simple(mut a: App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) needs { galoa.host.Vars, std.sys.Fs } {
     let th = u.th
     let w = std.num.min(r.w() - 80.0, 560.0)
     let x = r.x + (r.w() - w) / 2.0
@@ -413,12 +413,12 @@ fn App.simple(mut a: App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) needs { st
     a.roll = u.menu(galoa.ui.geom.rc(0.0, 0.0, a.w, a.h), b, k, [galoa.ui.lang.names_(0), galoa.ui.lang.names_(2), galoa.ui.lang.names_(3)], if a.lang > 1 { a.lang - 1 } else { 0 }, a.roll, .Lang)
     for i in from..u.zones.len() { if u.zones[i].a.k == .Lang && u.zones[i].a.i > 0 { u.zones[i].a.i += 1 } }
 }
-fn App.heads(mut a: App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) needs { std.sys.Env, std.sys.Fs } {
+fn App.heads(mut a: App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) needs { galoa.host.Vars, std.sys.Fs } {
     u.icon("left", galoa.ui.geom.rc(r.x + 10.0 + a.lead(), 8.0, 32.0, 32.0), u.th.accent, galoa.ui.act.go(.Back))
     u.put(galoa.ui.lang.settings_(u.l), galoa.ui.geom.med(17), galoa.ui.geom.rc(r.x + 130.0, 0.0, r.w() - 260.0, TOP), 0.5, u.th.ink)
 }
 fn tail(s: str, n: Option<u32>) -> str { if n is .Some(k) { "$s · $k%" } else { s.clone() } }
-fn App.options(mut a: App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) needs { std.sys.Env, std.sys.Fs } {
+fn App.options(mut a: App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) needs { galoa.host.Vars, std.sys.Fs } {
     if a.site {
         a.simple(mut u, r)
         return
@@ -555,7 +555,7 @@ fn App.options(mut a: App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) needs { s
     a.menus(mut u, "reader", if extra == 1 { below(row, 3) } else { d }, readers, a.reader, .Who)
 }
 fn below(r: galoa.ui.geom.R, n: u64) -> galoa.ui.geom.R { galoa.ui.geom.R { y: r.y + 50.0 * n.to_f32(), b: r.b + 50.0 * n.to_f32(), ..r } }
-fn App.menus(mut a: App, mut u: galoa.ui.kit.Ui, key: str, from: galoa.ui.geom.R, items: Vec<str>, sel: u64, act: galoa.ui.act.Do) needs { std.sys.Env, std.sys.Fs } {
+fn App.menus(mut a: App, mut u: galoa.ui.kit.Ui, key: str, from: galoa.ui.geom.R, items: Vec<str>, sel: u64, act: galoa.ui.act.Do) needs { galoa.host.Vars, std.sys.Fs } {
     u.live = a.open == key && a.sure == .No
     let k = u.go(key, u.live)
     a.roll = u.menu(galoa.ui.geom.rc(0.0, 0.0, a.w, a.h), from, k, items, sel, a.roll, act)
@@ -643,7 +643,7 @@ fn App.look_at(mut a: App, id: Option<str>) {
     }
 }
 fn App.sends(mut a: App, move c: galoa.engine.events.Cmd) { a.out.push(move c) }
-pub fn App.act(mut a: App, h: galoa.ui.act.Act) needs { std.sys.Env, std.sys.Fs } {
+pub fn App.act(mut a: App, h: galoa.ui.act.Act) needs { galoa.host.Vars, std.sys.Fs } {
     match h.k {
         .Gear => {
             a.hush()
@@ -997,7 +997,7 @@ fn App.enter(mut a: App) {
         a.sends(.New(s, a.lang, std.mem.replace(mut a.pins, [])))
     }
 }
-pub fn App.escape(mut a: App) needs { std.sys.Env, std.sys.Fs } {
+pub fn App.escape(mut a: App) needs { galoa.host.Vars, std.sys.Fs } {
     a.focus = .None
     if a.sure != .No { a.sure = .No } else if !a.open.is_empty() { a.open = "" } else if !a.twin.is_empty() { a.twin = [] } else if !a.view.is_empty() { a.view = [] } else if a.pick is .Some(_) { a.pick = .None } else if a.settings { if a.secret() { a.settle_edit() } else { a.act(galoa.ui.act.go(.Back)) } }
 }
@@ -1046,11 +1046,11 @@ pub fn App.wheel(mut a: App, d: f32) {
     let v = ((a.up.lookup(n) ?? 0.0) + (if back { d } else { -d })).clamp(0.0, a.long.lookup(n) ?? 0.0)
     a.up.insert(n, v)
 }
-pub fn App.drain(mut a: App, move l: Vec<galoa.engine.events.Event>) needs { std.sys.Env, std.sys.Fs } {
+pub fn App.drain(mut a: App, move l: Vec<galoa.engine.events.Event>) needs { galoa.host.Vars, std.sys.Fs } {
     for e in move l { a.event(move e) }
     a.match_twin()
 }
-fn App.event(mut a: App, move e: galoa.engine.events.Event) needs { std.sys.Env, std.sys.Fs } {
+fn App.event(mut a: App, move e: galoa.engine.events.Event) needs { galoa.host.Vars, std.sys.Fs } {
     match move e {
         .Web(on, link) => {
             if !link.is_empty() { a.fault = "" }

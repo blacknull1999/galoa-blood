@@ -1,6 +1,6 @@
 namespace galoa.net
 
-priv fn curl() -> str needs { std.sys.Env, std.sys.Fs } {
+priv fn curl() -> str needs { galoa.host.Vars, std.sys.Fs } {
     if galoa.host.windows() {
         let root = galoa.host.variable("SystemRoot")
         return galoa.host.join(if root.is_empty() { "C:\\Windows" } else { root }, "System32\\curl.exe")
@@ -31,7 +31,7 @@ pub fn safe(url: str) -> bool {
 
 pub fn host_of(url: str) -> str { if safe(url) { porism.text.cut(url, 8, url.len()).split("/")[0].split(":")[0].clone() } else { "" } }
 
-pub fn text(url: str, headers: Vec<str>, body: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+pub fn text(url: str, headers: Vec<str>, body: str) -> str needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
     if !safe(url) { fail galoa.host.Bad { why: "BAD_URL" } }
     let args = base()
     for h in headers {
@@ -49,7 +49,7 @@ pub fn text(url: str, headers: Vec<str>, body: str) -> str needs { std.sys.Env, 
     o.stdout
 }
 
-pub fn fetch(url: str, to: str, size: u64, tell: |u64| -> ()) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+pub fn fetch(url: str, to: str, size: u64, tell: |u64| -> ()) needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
     if !safe(url) { fail galoa.host.Bad { why: "BAD_URL" } }
     if galoa.host.file_size(to) > size { std.sys.Fs.remove(to) ?? () }
     let why = ""

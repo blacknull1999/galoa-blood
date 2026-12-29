@@ -1,13 +1,13 @@
 namespace galoa.store
 
-pub fn root() -> str needs { std.sys.Env } { galoa.host.join(galoa.host.data_dir(), "problems") }
+pub fn root() -> str needs { galoa.host.Vars } { galoa.host.join(galoa.host.data_dir(), "problems") }
 
 pub fn good(id: str) -> bool {
     for c in id.chars() { if !(c >= 48 && c <= 57) { return false } }
     !id.is_empty() && id.len() < 24
 }
 
-pub fn dir(id: str) -> str needs { std.sys.Env, std.sys.Fs } fails { galoa.host.Bad } {
+pub fn dir(id: str) -> str needs { galoa.host.Vars, std.sys.Fs } fails { galoa.host.Bad } {
     let d = galoa.host.join(root(), id)
     if !good(id) || !galoa.host.is_file(galoa.host.join(d, "problem.txt")) { fail galoa.host.Bad { why: "no such problem: $id" } }
     d
@@ -19,7 +19,7 @@ pub fn write(dir: str, name: str, text: str) needs { std.sys.Fs } fails { galoa.
     std.sys.write_text(galoa.host.join(dir, name), text) catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
 }
 
-pub fn ids() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+pub fn ids() -> Vec<str> needs { galoa.host.Vars, std.sys.Fs } {
     let out: Vec<str> = []
     let found: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(root())
     let .Some(all) = move found else { return out }
@@ -51,7 +51,7 @@ pub fn title(text: str) -> str {
     out
 }
 
-pub fn begin(id: str, minutes: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+pub fn begin(id: str, minutes: u64) needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
     let d = dir(id)?
     if alive(d) { fail galoa.host.Bad { why: "this problem is already being solved" } }
     for f in ["stop", "state"] { std.sys.Fs.remove(galoa.host.join(d, f)) ?? () }
@@ -76,7 +76,7 @@ pub fn begin(id: str, minutes: u64) needs { std.sys.Clock, std.sys.Env, std.sys.
     }
 }
 
-pub fn add(text: str, minutes: u64) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+pub fn add(text: str, minutes: u64) -> str needs { std.sys.Clock, galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
     if text.trim().is_empty() { fail galoa.host.Bad { why: "the problem is empty" } }
     if text.len() > 100000 { fail galoa.host.Bad { why: "the problem is too long" } }
     let id = "${std.sys.Clock.wall().ns / 1000000}"
@@ -87,18 +87,18 @@ pub fn add(text: str, minutes: u64) -> str needs { std.sys.Clock, std.sys.Env, s
     id
 }
 
-pub fn stop(id: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+pub fn stop(id: str) needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
     let d = dir(id)?
     if alive(d) { write(d, "stop", "stop")? }
 }
 
-pub fn delete(id: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+pub fn delete(id: str) needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
     let d = dir(id)?
     if alive(d) { fail galoa.host.Bad { why: "stop this problem first" } }
     std.sys.Fs.remove_tree(d) catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
 }
 
-pub fn list() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn list() -> str needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } {
     let out: Vec<str> = []
     for id in ids() {
         let d = galoa.host.join(root(), id)
@@ -107,7 +107,7 @@ pub fn list() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     "[${std.text.join(out, ",")}]"
 }
 
-pub fn show(id: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+pub fn show(id: str) -> str needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
     let d = dir(id)?
     let out: Vec<str> = ["\"id\":\"$id\"", "\"state\":${porism.json.quote(state(d))}"]
     for f in [("problem", "problem.txt"), ("statement", "claim.lean"), ("lean", "code.lean"), ("solution", "words.txt"), ("log", "log.txt")] {
@@ -117,7 +117,7 @@ pub fn show(id: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } f
     "{${std.text.join(out, ",")}}"
 }
 
-pub fn status() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn status() -> str needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } {
     let c = galoa.claude.find() ?? ""
     let l = (try galoa.lean.check.ready()) is .Ok(_)
     let key = !galoa.host.variable("GALOA_KEY").is_empty()

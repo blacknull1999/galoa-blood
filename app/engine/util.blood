@@ -177,6 +177,12 @@ pub fn hex(n: u64) -> str {
     o
 }
 
+pub fn num(s: str) -> Option<u64> { try std.num.parse_u64(s) }
+pub fn hex16(n: u64) -> str {
+    let h = hex(n)
+    "${cut_at("0000000000000000", 0, 16 - h.len())}$h"
+}
+
 pub fn fixed(x: f64, places: u32) -> str {
     if !x.is_finite() { return "$x" }
     let neg = x < 0.0 || "$x".starts_with("-")

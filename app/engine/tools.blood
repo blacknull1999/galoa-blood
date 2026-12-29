@@ -1,0 +1,132 @@
+namespace galoa.engine.tools
+
+pub fn list() -> Vec<(str, str, str, str)> {
+    [("search", "Look up Mathlib declarations whose name or statement contains all the words.", "words", "words separated by spaces")
+    , ("read", "Print the type and definition of a declaration.", "name", "full name of the declaration")
+    , ("lean", "Compile Lean 4 code against the file and get errors and goals. Compile early and often.", "code", "Lean 4 code without import lines")
+    , ("done", "Submit the final Lean code. The answer is `accepted` or the reason for rejection.", "code", "Lean 4 code without import lines")
+    , ("wrong", "Report that the statement is false.", "why", "a genuine counterexample, explained")]
+}
+pub linear struct Door { fd: std.os.Fd, port: u64, pub path: str }
+
+pub fn code() -> str needs { std.sys.Random } {
+    let o = std.text.Builder.new()
+    o.push_str(galoa.engine.hash.hex_of(std.sys.Random.bytes(16) ?? []))
+    o.to_str()
+}
+pub fn open() -> Door needs { std.sys.Net, std.sys.Random } fails { galoa.host.Bad } {
+    let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}) catch { e => fail galoa.host.bad("$e") }
+    std.sys.Net.set_nonblocking(fd, true) ?? ()
+    let port = std.sys.Net.local_port(fd) ?? 0
+    Door { fd: move fd, port: port.to_u64(), path: "/${code()}" }
+}
+pub fn Door.url(d: Door) -> str { "http://127.0.0.1:${d.port}${d.path}" }
+pub fn Door.close(move d: Door) needs { std.sys.Net } {
+    let Door { fd, .. } = move d
+    std.sys.Net.close_quiet(move fd)
+}
+pub struct Request { pub head: str, pub body: str, pub raw: Vec<u8> }
+
+pub fn request(fd: std.os.Fd) -> Option<Request> needs { std.sys.Clock, std.sys.Net } {
+    std.sys.Net.set_nonblocking(fd, true) ?? ()
+    let got = std.bytes.Bytes.new()
+    let start = std.sys.Clock.now()
+    let last = start
+    let cut: Option<u64> = .None
+    let want: u64 = 0
+    let seen: u64 = 0
+    while true {
+        let n: u64 = 0
+        match try std.sys.Net.recv_upto(fd, mut got, 65536) {
+            .Ok(k) => {
+                if k == 0 { return .None }
+                n = k
+                last = std.sys.Clock.now()
+            }
+            .Err(e) => { if e.kind != .WouldBlock { return .None } }
+        }
+        let now = std.sys.Clock.now()
+        if got.len() > 4194304 || now - start > 10000000000 || now - last > 5000000000 { return .None }
+        if n == 0 {
+            std.sys.Clock.sleep(std.time.millis(1))
+            continue
+        }
+        if cut is .None {
+            let i = seen
+            while i + 4 <= got.len() {
+                if got.byte(i) == '\r' && got.byte(i + 1) == '\n' && got.byte(i + 2) == '\r' && got.byte(i + 3) == '\n' {
+                    cut = .Some(i)
+                    break
+                }
+                i += 1
+            }
+            seen = got.len().saturating_sub(3)
+            if cut is .Some(h) {
+                for l in galoa.engine.util.lines(std.text.from_utf8_lossy(got.view_of()[0..h])) {
+                    if galoa.engine.util.split_once(l, ":") is .Some(x) {
+                        if std.text.lower(x.0) == "content-length" {
+                            if galoa.engine.util.num(galoa.engine.util.trim(x.1)) is .Some(k) {
+                                want = k
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if cut is .Some(h) {
+            if got.len() >= h + 4 + want {
+                let raw: Vec<u8> = []
+                for i in h + 4..h + 4 + want { raw.push(got.byte(i)) }
+                return .Some(Request { head: std.text.from_utf8_lossy(got.view_of()[0..h]), body: std.text.from_utf8_lossy(got.view_of()[h + 4..h + 4 + want]), raw })
+            }
+        }
+    }
+    .None
+}
+pub fn answer(fd: std.os.Fd, s: str) needs { std.sys.Net } {
+    std.sys.Net.set_nonblocking(fd, false) ?? ()
+    std.sys.Net.send(fd, std.bytes.of_str(s)) ?? ()
+}
+pub fn Door.knock(d: Door) -> Option<std.os.Fd> needs { std.sys.Net } { try std.sys.Net.accept_nonblocking(d.fd) }
+pub enum Asked { Call(galoa.engine.json.V, str, str), Say(str) }
+
+pub fn Door.read(d: Door, fd: std.os.Fd) -> Asked needs { std.sys.Clock, std.sys.Net } {
+    let .Some(r) = request(fd) else { return .Say("") }
+    let first = galoa.engine.util.split(galoa.engine.util.split(r.head, "\r\n")[0], " ")
+    if first.len() < 2 { return .Say("") }
+    if first[1] != d.path { return .Say(reply("404 Not Found", "")) }
+    if first[0] != "POST" { return .Say(reply("405 Method Not Allowed", "")) }
+    let .Some(v) = galoa.engine.json.parse(r.body) else { return .Say(reply("202 Accepted", "")) }
+    if v.s("method") == "tools/call" && v.has("id") {
+        let n = v.at("params.name").str()
+        for t in list() { if t.0 == n { return .Call(v.get("id"), n, v.at("params.arguments").s(t.2)) } }
+        return .Say(reply("200 OK", said(v.get("id"), "no such tool")))
+    }
+    match plain(v) {
+        .Some(o) => .Say(reply("200 OK", o))
+        .None => .Say(reply("202 Accepted", ""))
+    }
+}
+pub fn reply(code: str, o: str) -> str { "HTTP/1.1 $code\r\nContent-Type: application/json\r\nContent-Length: ${o.len()}\r\nConnection: close\r\n\r\n$o" }
+fn result(id: galoa.engine.json.V, move r: galoa.engine.json.V) -> str { galoa.engine.json.obj().str_("jsonrpc", "2.0").with("id", id.clone()).with("result", move r).dump() }
+pub fn said(id: galoa.engine.json.V, t: str) -> str { result(id, galoa.engine.json.obj().with("content", galoa.engine.json.arr([galoa.engine.json.obj().str_("type", "text").str_("text", t)]))) }
+fn plain(v: galoa.engine.json.V) -> Option<str> {
+    if !v.has("id") { return .None }
+    let id = v.get("id")
+    let method = v.s("method")
+    if method == "initialize" {
+        let p = v.at("params.protocolVersion").str()
+        return .Some(result(id, galoa.engine.json.obj().str_("protocolVersion", if p.is_empty() { "2025-06-18" } else { p }).with("capabilities", galoa.engine.json.obj().with("tools", galoa.engine.json.obj())).with("serverInfo", galoa.engine.json.obj().str_("name", "lean").str_("version", "0.1.0"))))
+    }
+    if method == "ping" { return .Some(result(id, galoa.engine.json.obj())) }
+    if method == "tools/list" {
+        let l: Vec<galoa.engine.json.V> = []
+        for t in list() {
+            let p = galoa.engine.json.obj().with(t.2, galoa.engine.json.obj().str_("type", "string").str_("description", t.3))
+            l.push(galoa.engine.json.obj().str_("name", t.0).str_("description", t.1).with("inputSchema", galoa.engine.json.obj().str_("type", "object").with("properties", p).with("required", galoa.engine.json.strs([t.2.clone()])).bool_("additionalProperties", false)))
+        }
+        return .Some(result(id, galoa.engine.json.obj().with("tools", galoa.engine.json.arr(l))))
+    }
+    .Some(galoa.engine.json.obj().str_("jsonrpc", "2.0").with("id", id).with("error", galoa.engine.json.obj().with("code", galoa.engine.json.int(-32601)).str_("message", "unknown method")).dump())
+}
