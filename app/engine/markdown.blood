@@ -92,7 +92,7 @@ pub fn from_html(s: str) -> str {
     let lists: Vec<u64> = []
     let (pre, tex) = (false, false)
     while at < s.len() {
-        if galoa.engine.util.cut_at(s, at, std.num.min(at + 4, s.len())) == "<!--" {
+        if at + 4 <= s.len() && s.byte(at) == '<' && s.byte(at + 1) == '!' && s.byte(at + 2) == '-' && s.byte(at + 3) == '-' {
             at = match galoa.engine.util.find(s, "-->", at + 4) { .Some(i) => i + 3, .None => s.len() }
             continue
         }
