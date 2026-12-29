@@ -1,0 +1,121 @@
+namespace galoa.lean
+
+priv fn wordy(c: std.text.Char) -> bool { std.text.is_alphanumeric(c) || c == '_' || c == '\'' || c == '.' || c == '!' || c == '?' || c == '«' || c == '»' }
+
+pub fn plain(code: str) -> str {
+    let b = std.bytes.of_str(code)
+    let n = b.len()
+    let o = b.clone()
+    let i: u64 = 0
+    let deep: u64 = 0
+    while i < n {
+        let two = i + 1 < n
+        if two && b[i] == '/' && b[i + 1] == '-' {
+            deep += 1
+            o[i] = ' '
+            o[i + 1] = ' '
+            i += 2
+        } else if deep > 0 {
+            if two && b[i] == '-' && b[i + 1] == '/' {
+                deep -= 1
+                o[i] = ' '
+                i += 1
+            }
+            if b[i] != '\n' { o[i] = ' ' }
+            i += 1
+        } else if two && b[i] == '-' && b[i + 1] == '-' {
+            while i < n && b[i] != '\n' {
+                o[i] = ' '
+                i += 1
+            }
+        } else if b[i] == '"' {
+            i += 1
+            while i < n && b[i] != '"' {
+                let pair = b[i] == '\\' && i + 1 < n
+                if b[i] != '\n' { o[i] = ' ' }
+                i += 1
+                if pair {
+                    if b[i] != '\n' { o[i] = ' ' }
+                    i += 1
+                }
+            }
+            i += 1
+        } else { i += 1 }
+    }
+    o.into_str_lossy()
+}
+
+priv fn words(code: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let w = ""
+    for c in plain(code).chars() {
+        if wordy(c) { w.push_char(c) } else if !w.is_empty() {
+            out.push(w.clone())
+            w = ""
+        }
+    }
+    if !w.is_empty() { out.push(w) }
+    out
+}
+
+priv fn forbidden() -> Vec<str> { ["run_cmd", "run_elab", "run_meta", "run_tac", "by_elab", "elab", "elab_rules", "macro", "macro_rules", "syntax", "declare_syntax_cat", "initialize", "builtin_initialize", "unsafe", "extern", "export", "implemented_by", "csimp", "native_decide", "axiom", "constant", "opaque", "reduceBool", "ofReduceBool", "simproc", "simproc_decl", "dsimproc", "dsimproc_decl", "register_simp_attr", "register_option", "register_builtin_option", "import", "module", "public", "meta", "compile_inductive", "partial", "eval", "Elab", "MetaM", "TacticM", "CoreM", "CommandElabM", "TermElabM", "Syntax", "IO", "sorryAx", "lcProof", "add_decl_doc", "init_quot", "unseal", "include_str", "bv_decide", "polyrith", "tacticElab", "commandElab", "termElab", "unif_hint"] }
+
+pub fn guard(code: str) fails { galoa.host.Bad } {
+    if code.len() > 400000 { fail galoa.host.Bad { why: "The file is too long" } }
+    let bad = forbidden()
+    for w in words(code) {
+        if w == "Lean" || w.starts_with("Lean.") { fail galoa.host.Bad { why: "`$w` is not allowed here" } }
+        for p in w.split(".") {
+            if bad.contains(p) && !(p == "constant" && w.contains(".")) { fail galoa.host.Bad { why: "`$w` is not allowed here" } }
+        }
+    }
+    let p = plain(code)
+    for k in ["set_option debug", "set_option warn", "set_option maxRecDepth 1000000", "open private", "decide +native", "+native", "#exit", "#eval", "#reduce", "#synth_out"] {
+        if p.contains(k) { fail galoa.host.Bad { why: "`$k` is not allowed here" } }
+    }
+}
+
+priv fn trim_lines(s: str) -> str {
+    let from: u64 = 0
+    let to = s.len()
+    while from < to && s.byte(from) == '\n' { from += 1 }
+    while to > from && s.byte(to - 1) == '\n' { to -= 1 }
+    porism.text.cut(s, from, to)
+}
+
+pub fn body(code: str) -> str {
+    let kept: Vec<str> = []
+    for l in code.replace("\r\n", "\n").split("\n") {
+        let t = l.trim()
+        if !t.starts_with("```") && !l.starts_with("import ") && t != "set_option autoImplicit false" { kept.push(l.clone()) }
+    }
+    trim_lines(std.text.join(kept, "\n"))
+}
+
+pub fn tokens(code: str) -> u64 {
+    let n: u64 = 0
+    let was: u64 = 0
+    for c in plain(body(code)).chars() {
+        let k: u64 = if std.text.is_whitespace(c) { 0 } else if wordy(c) { 1 } else if "()[]{}⟨⟩,;".contains(std.text.from_scalar(c)) { 3 } else { 2 }
+        if k == 3 || (k != 0 && k != was) { n += 1 }
+        was = k
+    }
+    n
+}
+
+test "blocks dangerous code" {
+    for c in ["#eval IO.println 1", "run_cmd x", "open Lean Elab in\ntheorem a : 1 = 1 := rfl", "axiom x : False", "theorem a : False := by native_decide", "@[implemented_by f] def g := 1", "elab \"x\" : tactic => pure ()", "import Foo", "set_option debug.skipKernelTC true in\ntheorem a : False := sorry", "theorem a : 1=1 := by run_tac foo", "macro \"x\" : term => `(1)", "theorem a : p := by decide +native", "initialize foo : Nat ← pure 1", "theorem a : False := sorryAx _", "def a := Lean.Json.null", "unsafe def x := 1", "@[extern \"system\"] opaque f : Nat", "syntax \"a\" : term"] {
+        assert (try guard(c)) is .Err(_)
+    }
+    for c in ["-- axiom #eval\ntheorem a : \"IO unsafe\" = \"IO unsafe\" := rfl", "theorem evaluate (h : Function.const Nat 1 0 = 1) : True := by simp", "/- nested /- axiom -/ elab -/ example : 1 = 1 := rfl", "open Polynomial in\ntheorem t (p : ℝ[X]) : p.eval₂ x = p := by ring_nf"] {
+        assert (try guard(c)) is .Ok(_)
+    }
+    for c in ["/-", "-/", "\"", "\"\\", "/- -", "--", "", "/-/"] { assert plain(c).len() == c.len() }
+}
+
+test "counts tokens" {
+    assert tokens("theorem a : 1 = 1 := rfl") == 8
+    assert tokens("import Mathlib\n-- x\ntheorem averylongname :  1 = 1 :=\n  rfl /- y -/") == 8
+    assert tokens("f (x, y)") == 6
+    assert body("```lean\nimport Mathlib\n\ntheorem x : a := b\n```") == "theorem x : a := b"
+}

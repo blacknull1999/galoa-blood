@@ -1,0 +1,153 @@
+namespace galoa.lean.check
+
+pub struct Msg {
+    pub line: i64
+    pub level: str
+    pub text: str
+}
+
+pub struct Check {
+    pub ok: bool
+    pub msgs: Vec<Msg>
+    pub raw: Option<galoa.lean.raw.Raw>
+}
+
+pub fn home() -> str needs { std.sys.Env } {
+    let own = galoa.host.variable("GALOA_HOME")
+    if own.is_empty() { galoa.host.join(galoa.host.home(), ".galoa-app") } else { own }
+}
+
+priv fn under(base: str, parts: Vec<str>) -> str {
+    let out = base.clone()
+    for p in parts { out = galoa.host.join(out, p) }
+    out
+}
+
+pub fn exe() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if galoa.host.which(under(home(), ["lean", "bin", "lean"])) is .Some(p) { return .Some(p.clone()) }
+    galoa.host.which("lean")
+}
+
+priv fn olean() -> Vec<str> { [".lake", "build", "lib", "lean"] }
+
+pub fn libs() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    let main = under(under(home(), ["mathlib"]), olean())
+    if !galoa.host.is_file(galoa.host.join(main, "Mathlib.olean")) { return out }
+    let packs = under(home(), ["mathlib", ".lake", "packages"])
+    let found: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(packs)
+    if found is .Some(all) { for e in all { out.push(under(under(packs, [e.name.clone()]), olean())) } }
+    out.push(main)
+    out
+}
+
+pub fn header() -> str needs { std.sys.Env, std.sys.Fs } { if libs().is_empty() { "set_option autoImplicit false\n" } else { "import Mathlib\nset_option autoImplicit false\n" } }
+
+priv fn tool() -> str needs { std.sys.Env } { galoa.host.join(home(), "tool") }
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { galoa.host.Bad } {
+    std.sys.write_text(path, text) catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
+}
+
+priv fn run(dir: str, args: Vec<str>) -> std.sys.Output needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let .Some(lean) = exe() else { fail galoa.host.Bad { why: "NO_LEAN" } }
+    let cmd = std.sys.command(lean)
+    for a in ["-M", "8192", "-j", "2"] { cmd.args.push(a.clone()) }
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = dir.clone()
+    cmd.timeout_ns = 300000000000
+    let path: Vec<str> = [dir.clone(), tool()]
+    path.append_move(libs())
+    let env: Vec<str> = []
+    for e in std.sys.Env.vars_bytes() {
+        let name = std.text.from_utf8_lossy(e.key)
+        if !name.is_empty() && !name.starts_with("LEAN") && !galoa.claude.secret(name) { env.push("$name=${std.text.from_utf8_lossy(e.value)}") }
+    }
+    env.push("LEAN_PATH=${std.text.join(path, if galoa.host.windows() { ";" } else { ":" })}")
+    cmd.env = .Some(env)
+    match try std.sys.Process.run_status(cmd) {
+        .Ok(o) => if o.timed_out { fail galoa.host.Bad { why: "TIMEOUT" } } else { o }
+        .Err(e) => fail galoa.host.Bad { why: std.text.show(e) }
+    }
+}
+
+priv fn brief(s: str, most: u64) -> str {
+    let out = ""
+    for c in s.trim().chars() {
+        if out.len() >= most {
+            out.push("\n[cut]")
+            break
+        }
+        out.push_char(c)
+    }
+    out
+}
+
+pub fn ready() needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let .Some(lean) = exe() else { fail galoa.host.Bad { why: "NO_LEAN" } }
+    let h = std.crypto.Sha256.new()
+    h.update(std.bytes.of_str(galoa.lean.export.CODE))
+    let mark = lean
+    for b in h.finish() { mark.push(std.text.fmt_hex_u64(b.to_u64(), 2)) }
+    let dir = tool()
+    let seal = galoa.host.join(dir, "mark")
+    if (std.sys.Fs.read_text(seal) ?? "") == mark && galoa.host.is_file(galoa.host.join(dir, "GaloaExport.olean")) { return }
+    std.sys.Fs.make_dir_all(dir) catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
+    put(galoa.host.join(dir, "GaloaExport.lean"), galoa.lean.export.CODE)?
+    let o = run(dir, ["-o", "GaloaExport.olean", "GaloaExport.lean"])?
+    if !galoa.host.success(o.status) { fail galoa.host.Bad { why: brief("${o.stdout}${o.stderr}", 600) } }
+    put(seal, mark)?
+}
+
+pub fn fresh(code: str) -> Check needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    galoa.lean.guard(code)?
+    ready()?
+    let room = under(galoa.host.data_dir(), ["work", "lean-${std.sys.Process.pid()}-${std.sys.Clock.now()}"])
+    std.sys.Fs.make_dir_all(room) catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
+    defer { std.sys.Fs.remove_tree(room) ?? () }
+    inside(room, code)?
+}
+
+priv fn inside(room: str, code: str) -> Check needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let head = header()
+    let skip = if head.starts_with("import") { 2 } else { 1 }
+    put(galoa.host.join(room, "Sol.lean"), "$head$code\n")?
+    let o = run(room, ["--json", "-o", "Sol.olean", "Sol.lean"])?
+    let out = Check { ok: galoa.host.success(o.status), msgs: [], raw: .None }
+    for l in o.stdout.split("\n") {
+        let got: Option<porism.json.Json> = try porism.json.parse(l)
+        let .Some(j) = move got else { continue }
+        let .Some(severity) = j.get("severity") else { continue }
+        let level = severity.string() ?? "error"
+        let line: i64 = 0
+        if j.get("pos") is .Some(pos) { if pos.get("line") is .Some(n) { line = std.num.max((n.int() ?? 0) - skip, 0) } }
+        if level == "error" { out.ok = false }
+        out.msgs.push(Msg { line, level, text: match j.get("data") { .Some(d) => d.string() ?? "", .None => "" } })
+    }
+    if !out.ok {
+        if out.msgs.is_empty() { fail galoa.host.Bad { why: "Lean: ${brief("${o.stdout}${o.stderr}", 600)}" } }
+        return out
+    }
+    let first = if head.starts_with("import") { "import Mathlib\n" } else { "" }
+    put(galoa.host.join(room, "Serve.lean"), "${first}import GaloaExport\nrun_meta GaloaExport.recheck \"Sol.olean\" \"out.txt\"\n")?
+    let r = run(room, ["Serve.lean"])?
+    let text = std.sys.Fs.read_text(galoa.host.join(room, "out.txt")) ?? ""
+    if text.is_empty() || !galoa.host.success(r.status) { fail galoa.host.Bad { why: "the kernel recheck failed: ${brief("${r.stdout}${r.stderr}", 600)}" } }
+    out.raw = .Some(galoa.lean.raw.read(text)?)
+    out
+}
+
+pub fn Check.say(c: Check, most: u64) -> str {
+    let out = ""
+    for errors in [true, false] {
+        for m in c.msgs { if (m.level == "error") == errors { out.push("line ${m.line}: ${m.level}: ${m.text.trim()}\n") } }
+    }
+    if out.is_empty() { "No messages: it compiles." } else { brief(out, most) }
+}
+
+pub fn accept(claim: galoa.lean.raw.Raw, goal: str, code: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let c = fresh(code)?
+    let .Some(r) = c.raw else { fail galoa.host.Bad { why: c.say(5000) } }
+    galoa.lean.raw.same_claim(claim, r, goal)?
+    galoa.lean.raw.finished(r)?
+}

@@ -1,0 +1,136 @@
+namespace galoa.lean.raw
+
+pub struct Decl {
+    pub name: str
+    pub kind: str
+    pub sig: str
+    pub levels: i64
+    pub from: i64
+    pub to: i64
+    pub kept: u64
+    pub value: Option<u64>
+    pub types: Vec<str>
+    pub values: Vec<str>
+    pub axioms: Vec<str>
+}
+
+pub struct Exp {
+    pub tag: str
+    pub parts: Vec<u64>
+}
+
+pub struct Raw {
+    pub exps: Vec<Exp>
+    pub decls: Vec<Decl>
+}
+
+priv fn bad() -> galoa.host.Bad { galoa.host.Bad { why: "Lean gave an unreadable export" } }
+
+priv fn expression(f: Vec<str>, known: u64) -> Exp fails { galoa.host.Bad } {
+    let count = match f[0] { "A" | "L" | "F" => 2, "T" => 3, "P" => 1, _ => 0 }
+    let labels = match f[0] { "B" | "S" | "N" => 1, "C" | "P" => 2, "R" | "A" | "L" | "F" | "T" => 0, _ => fail bad() }
+    if f[0] == "R" { return Exp { tag: std.text.join(f, "\t"), parts: [] } }
+    if f.len() != 1 + labels + count { fail bad() }
+    let tag = f[0].clone()
+    for i in 0..labels { tag.push("\t${f[1 + i]}") }
+    let parts: Vec<u64> = []
+    for i in 0..count {
+        let n = std.num.parse_u64(f[1 + labels + i]) ?? known
+        if n >= known { fail bad() }
+        parts.push(n)
+    }
+    Exp { tag, parts: move parts }
+}
+
+priv fn text(j: porism.json.Json, key: str) -> str { match j.get(key) { .Some(x) => x.string() ?? "", .None => "" } }
+priv fn whole(j: porism.json.Json, key: str) -> i64 { match j.get(key) { .Some(x) => x.int() ?? -1, .None => -1 } }
+priv fn list(j: porism.json.Json, key: str) -> Vec<str> { match j.get(key) { .Some(x) => x.strings(), .None => [] } }
+
+pub fn read(from: str) -> Raw fails { galoa.host.Bad } {
+    let out = Raw { exps: [], decls: [] }
+    for l in from.split("\n") {
+        let .Some(parts) = porism.text.split_once(l, "\t") else { continue }
+        if parts.0 == "E" {
+            let f: Vec<str> = []
+            for x in parts.1.split("\t") { f.push(x.clone()) }
+            let e = expression(f, out.exps.len())?
+            out.exps.push(move e)
+        }
+        if parts.0 == "D" {
+            let got: Option<porism.json.Json> = try porism.json.parse(parts.1)
+            let .Some(j) = move got else { fail bad() }
+            let kept = whole(j, "type")
+            let value = whole(j, "value")
+            let known = out.exps.len().to_i64()
+            if kept < 0 || kept >= known || value >= known || text(j, "name").is_empty() { fail bad() }
+            out.decls.push(Decl { name: text(j, "name"), kind: text(j, "kind"), sig: text(j, "sig"), levels: whole(j, "levels"), from: whole(j, "from"), to: whole(j, "to"), kept: kept.to_u64(), value: if value < 0 { .None } else { .Some(value.to_u64()) }, types: list(j, "types"), values: list(j, "values"), axioms: list(j, "axioms") })
+        }
+    }
+    if out.decls.is_empty() { fail bad() }
+    out
+}
+
+pub fn Raw.find(r: Raw, name: str) -> Option<u64> {
+    for i in 0..r.decls.len() { if r.decls[i].name == name { return .Some(i) } }
+    .None
+}
+
+priv fn load(mut pool: Map<str, u64>, r: Raw) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for e in r.exps {
+        let key = e.tag.clone()
+        for p in e.parts { key.push("\n${out[p]}") }
+        let id = pool.get_cloned(key) ?? pool.len()
+        if id == pool.len() { pool.insert(key, id) }
+        out.push(id)
+    }
+    out
+}
+
+pub fn same_claim(a: Raw, b: Raw, goal: str) fails { galoa.host.Bad } {
+    let pool: Map<str, u64> = Map.new()
+    let ma = load(mut pool, a)
+    let mb = load(mut pool, b)
+    let todo: Vec<str> = [goal.clone()]
+    let seen: Map<str, bool> = Map.new()
+    while !todo.is_empty() {
+        let n = todo.pop() ?? ""
+        if seen.contains(n) { continue }
+        seen.insert(n.clone(), true)
+        let there = b.find(n)
+        let .Some(i) = a.find(n) else {
+            if there is .Some(_) || n == goal { fail galoa.host.Bad { why: "`$n` was redefined" } }
+            continue
+        }
+        let .Some(k) = there else { fail galoa.host.Bad { why: "`$n` is missing" } }
+        let x: view Decl = a.decls[i]
+        let y: view Decl = b.decls[k]
+        if x.levels != y.levels || ma[x.kept] != mb[y.kept] { fail galoa.host.Bad { why: "the statement of `$n` was changed; it must stay exactly: ${x.sig}" } }
+        for t in x.types { todo.push(t.clone()) }
+        if x.kind == "theorem" && y.kind == "theorem" { continue }
+        let left: Option<u64> = match x.value { .Some(v) => .Some(ma[v]), .None => .None }
+        let right: Option<u64> = match y.value { .Some(v) => .Some(mb[v]), .None => .None }
+        if x.kind != y.kind || left != right { fail galoa.host.Bad { why: "the definition of `$n` was changed" } }
+        for t in x.values { todo.push(t.clone()) }
+    }
+}
+
+pub fn finished(r: Raw) fails { galoa.host.Bad } {
+    for d in r.decls {
+        for a in d.axioms {
+            if a == "sorryAx" { fail galoa.host.Bad { why: "`sorry` is left in `${d.name}`" } }
+            if a != "propext" && a != "Classical.choice" && a != "Quot.sound" { fail galoa.host.Bad { why: "the axiom `$a` is not allowed" } }
+        }
+    }
+}
+
+priv fn sample(shift: str, body: str, proof: str) -> str { "E\tC\tNat\t\nE\tB\t$shift\nE\tC\tf\t\nE\tA\t2\t1\nE\tF\t0\t3\nE\tN\t$body\nE\tN\t$proof\nD\t{\"name\":\"f\",\"kind\":\"def\",\"type\":0,\"value\":5,\"levels\":0,\"types\":[\"Nat\"],\"values\":[]}\nD\t{\"name\":\"goal\",\"kind\":\"theorem\",\"type\":4,\"value\":6,\"levels\":0,\"types\":[\"Nat\",\"f\"],\"values\":[],\"axioms\":[\"propext\"]}" }
+
+test "a changed claim or definition is refused" {
+    let base = read(sample("0", "7", "1"))?
+    assert (try same_claim(base, read(sample("0", "7", "2"))?, "goal")) is .Ok(_)
+    assert (try same_claim(base, read(sample("1", "7", "1"))?, "goal")) is .Err(_)
+    assert (try same_claim(base, read(sample("0", "8", "1"))?, "goal")) is .Err(_)
+    assert (try finished(base)) is .Ok(_)
+    for t in ["", "E\t?", "E\tA\t0\t0", "E\tB\t0\nD\t{\"name\":\"a\",\"type\":1}", "D\t{"] { assert (try read(t)) is .Err(_) }
+}

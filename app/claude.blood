@@ -191,15 +191,15 @@ pub fn signed_out(said: str) -> bool {
     std.text.lower(said).contains("not logged in") || said.replace(" ", "").contains("\"loggedIn\":false")
 }
 
-priv fn hidden(name: str) -> bool {
-    (name.starts_with("CLAUDE") && name != "CLAUDE_CONFIG_DIR") || name.starts_with("ANTHROPIC") || name.starts_with("OPENAI")
+pub fn secret(name: str) -> bool {
+    (name.starts_with("CLAUDE") && name != "CLAUDE_CONFIG_DIR") || name.starts_with("ANTHROPIC") || name.starts_with("OPENAI") || name == "GALOA_KEY"
 }
 
 priv fn environment(more: Vec<str>) -> Vec<str> needs { std.sys.Env } {
     let out: Vec<str> = []
     for e in std.sys.Env.vars_bytes() {
         let name = std.text.from_utf8_lossy(e.key)
-        if !name.is_empty() && !hidden(name) { out.push("$name=${std.text.from_utf8_lossy(e.value)}") }
+        if !name.is_empty() && !secret(name) { out.push("$name=${std.text.from_utf8_lossy(e.value)}") }
     }
     for m in more { out.push(m.clone()) }
     out
@@ -452,5 +452,5 @@ test "stream lines are understood" {
 test "tools stay closed unless asked" {
     assert tools("")[1] == "" && tools("http://h")[1] == "" && tools("web")[1] == "WebSearch,WebFetch"
     assert signed_out("{\n \"loggedIn\": false}") && !signed_out("{\"loggedIn\": true}")
-    assert hidden("ANTHROPIC_API_KEY") && !hidden("CLAUDE_CONFIG_DIR") && !hidden("PATH")
+    assert secret("ANTHROPIC_API_KEY") && secret("GALOA_KEY") && !secret("CLAUDE_CONFIG_DIR") && !secret("PATH")
 }
