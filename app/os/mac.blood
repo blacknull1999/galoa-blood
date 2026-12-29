@@ -1,0 +1,533 @@
+namespace galoa.os.mac
+
+const ID: str = "galoa-app"
+const NAME: str = "Galoa"
+const NONE: u64 = 0x7fffffffffffffff
+const SHIFT: u64 = 131072
+const CMD: u64 = 1048576
+const EVERY: u64 = 0xffffffffffffffff
+@derive(Copy)
+@repr(C)
+pub struct Rect { x: f64, y: f64, w: f64, h: f64 }
+@derive(Copy)
+@repr(C)
+pub struct Pt { x: f64, y: f64 }
+@derive(Copy)
+@repr(C)
+pub struct Range { at: u64, n: u64 }
+@target(os: "macos")
+pub shareable extern service M {
+    @indirect fn call(fp: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64, k: u64, l: u64) -> u64;
+    @indirect fn real(fp: u64, o: u64, s: u64) -> f64;
+    @indirect fn give(fp: u64, o: u64, s: u64, v: f64) -> u64;
+    @indirect fn rect(fp: u64, o: u64, s: u64, move r: Rect, a: u64, b: u64, c: u64, d: u64) -> u64;
+    @indirect fn event(fp: u64, o: u64, s: u64, kind: u64, move p: Pt, flags: u64, t: f64, win: u64, ctx: u64, sub: u64, a: u64, b: u64) -> u64;
+    @c_symbol("galoa_mac_yes") fn yes() -> std.ffi.CFn<fn(u64, u64, u64) -> u8>;
+    @c_symbol("galoa_mac_mouse") fn mouse() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
+    @c_symbol("galoa_mac_down") fn down() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
+    @c_symbol("galoa_mac_up") fn up() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
+    @c_symbol("galoa_mac_out") fn out() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
+    @c_symbol("galoa_mac_wheel") fn wheel() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
+    @c_symbol("galoa_mac_key") fn key() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
+    @c_symbol("galoa_mac_cmd") fn cmd() -> std.ffi.CFn<fn(u64, u64, u64) -> u8>;
+    @c_symbol("galoa_mac_do") fn does() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
+    @c_symbol("galoa_mac_put") fn put() -> std.ffi.CFn<fn(u64, u64, u64, move Range) -> ()>;
+    @c_symbol("galoa_mac_mark") fn mark() -> std.ffi.CFn<fn(u64, u64, u64, move Range, move Range) -> ()>;
+    @c_symbol("galoa_mac_unmark") fn unmark() -> std.ffi.CFn<fn(u64, u64) -> ()>;
+    @c_symbol("galoa_mac_marked") fn marked() -> std.ffi.CFn<fn(u64, u64) -> u8>;
+    @c_symbol("galoa_mac_marks") fn marks() -> std.ffi.CFn<fn(u64, u64) -> Range>;
+    @c_symbol("galoa_mac_range") fn range() -> std.ffi.CFn<fn(u64, u64) -> Range>;
+    @c_symbol("galoa_mac_attrs") fn attrs() -> std.ffi.CFn<fn(u64, u64) -> u64>;
+    @c_symbol("galoa_mac_sub") fn sub() -> std.ffi.CFn<fn(u64, u64, move Range, u64) -> u64>;
+    @c_symbol("galoa_mac_index") fn index() -> std.ffi.CFn<fn(u64, u64, move Pt) -> u64>;
+    @c_symbol("galoa_mac_spot") fn spot() -> std.ffi.CFn<fn(u64, u64, move Range, u64) -> Rect>;
+    @c_symbol("galoa_mac_awake") fn awake() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
+    @c_symbol("galoa_mac_asleep") fn asleep() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
+    @c_symbol("galoa_mac_draw") fn draw() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
+    @c_symbol("galoa_mac_quit") fn quit() -> std.ffi.CFn<fn(u64, u64, u64) -> u64>;
+    @c_symbol("galoa_mac_open") fn open() -> std.ffi.CFn<fn(u64, u64, u64, u8) -> u8>;
+}
+pub struct Nook { q: Vec<galoa.os.stage.In> = [], app: u64 = 0, w: u64 = 0, marked: str = "", text: str = "", at: u64 = 0, n: u64 = 0, x: f32 = 0.0, y: f32 = 0.0, r: f32 = 0.0, b: f32 = 0.0 }
+@derive(Copy)
+pub struct Win { app: u64, w: u64, layer: u64, space: u64, nook: u64 }
+fn find(n: str) -> u64 needs { galoa.os.raw.Posix } {
+    let s = galoa.os.raw.cstr(n)
+    let f = galoa.os.raw.Posix.dlsym(EVERY - 1, s)
+    if f != 0 { return f }
+    let _ = galoa.os.raw.Posix.dlopen(c"/System/Library/Frameworks/AppKit.framework/AppKit", 2)
+    let _ = galoa.os.raw.Posix.dlopen(c"/System/Library/Frameworks/QuartzCore.framework/QuartzCore", 2)
+    let _ = galoa.os.raw.Posix.dlopen(c"/System/Library/Frameworks/Security.framework/Security", 2)
+    galoa.os.raw.Posix.dlsym(EVERY - 1, s)
+}
+fn go(n: str, a: Vec<u64>) -> u64 needs { M, galoa.os.raw.Posix } {
+    let f = find(n)
+    if f == 0 { return 0 }
+    let b = a.clone()
+    while b.len() < 12 { b.push(0) }
+    M.call(f, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11])
+}
+fn named(f: str, n: str) -> u64 needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let s = galoa.os.raw.cstr(n)
+    let r = go(f, [galoa.os.raw.at(mut s)])
+    galoa.os.raw.keep(s)
+    r
+}
+fn class(n: str) -> u64 needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } { named("objc_getClass", n) }
+fn sel(n: str) -> u64 needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } { named("sel_registerName", n) }
+fn msg(o: u64, n: str, a: Vec<u64>) -> u64 needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let l: Vec<u64> = [o, sel(n)]
+    l.append_cloned(a)
+    go("objc_msgSend", l)
+}
+fn yes(v: u64) -> bool { v & 255 != 0 }
+fn real(o: u64, n: str) -> f64 needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } { M.real(find("objc_msgSend"), o, sel(n)) }
+fn give(o: u64, n: str, v: f64) -> u64 needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } { M.give(find("objc_msgSend"), o, sel(n), v) }
+fn shape(o: u64, n: str, r: Rect, a: u64, b: u64, c: u64) -> u64 needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } { M.rect(find("objc_msgSend"), o, sel(n), r, a, b, c, 0) }
+fn text(s: str) -> u64 needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let b = galoa.os.raw.cstr(s)
+    let p = msg(go("CFStringCreateWithBytes", [0, galoa.os.raw.at(mut b), b.len() - 1, 0x8000100, 0]), "autorelease", [])
+    galoa.os.raw.keep(b)
+    p
+}
+fn read(o: u64) -> str needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    if o == 0 { return "" }
+    let s = if yes(msg(o, "isKindOfClass:", [class("NSAttributedString")])) { msg(o, "string", []) } else { o }
+    galoa.os.raw.text(msg(s, "UTF8String", []))
+}
+fn frame(o: u64, key: str, n: u64) -> Rect needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let b = galoa.os.raw.zero(32)
+    let _ = msg(msg(o, "valueForKey:", [text(key)]), "getValue:size:", [galoa.os.raw.at(mut b), n * 8])
+    let r = Rect { x: std.f64.from_bits(galoa.os.raw.get(b, 0, 8)), y: std.f64.from_bits(galoa.os.raw.get(b, 8, 8)), w: std.f64.from_bits(galoa.os.raw.get(b, 16, 8)), h: std.f64.from_bits(galoa.os.raw.get(b, 24, 8)) }
+    galoa.os.raw.keep(b)
+    r
+}
+fn nook() -> u64 needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let c = class("GocCare")
+    if c == 0 { 0 } else { galoa.os.raw.get(galoa.os.raw.load(go("object_getIndexedIvars", [c]), 8), 0, 8) }
+}
+fn push(e: galoa.os.stage.In) needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } { let _ = std.hot.try_with_box_mut<Nook, ()>(nook()) { mut t => t.q.push(e.clone()) } }
+fn who() -> (u64, u64) needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } { std.hot.try_with_box_mut<Nook, (u64, u64)>(nook()) { mut t => (t.app, t.w) } ?? (0, 0) }
+fn scale(w: u64) -> f64 needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let k = real(w, "backingScaleFactor")
+    if k > 0.0 { k } else { 1.0 }
+}
+fn flags(e: u64) -> u64 needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } { if e == 0 { 0 } else { msg(e, "modifierFlags", []) } }
+fn spot(e: u64) -> (f32, f32) needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let (_, w) = who()
+    let k = scale(w)
+    let p = frame(e, "locationInWindow", 2)
+    ((p.x * k).to_f32(), ((frame(w, "frame", 4).h - p.y) * k).to_f32())
+}
+fn nudge(k: u8) needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let pool = go("objc_autoreleasePoolPush", [])
+    let e = M.event(find("objc_msgSend"), class("NSEvent"), sel("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"), 15, Pt { x: 0.0, y: 0.0 }, 0, 0.0, 0, 0, 0, k.to_u64(), 0)
+    let _ = msg(msg(class("NSApplication"), "sharedApplication", []), "postEvent:atStart:", [e, 0])
+    let _ = go("objc_autoreleasePoolPop", [pool])
+}
+fn front(app: u64, w: u64) needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let _ = msg(w, "deminiaturize:", [0])
+    let _ = msg(w, "makeKeyAndOrderFront:", [0])
+    let _ = msg(app, "activateIgnoringOtherApps:", [1])
+}
+@target(os: "macos")
+@c_fn("galoa_mac_yes")
+fn on_yes(o: u64, s: u64, e: u64) -> u8 { 1 }
+@target(os: "macos")
+@c_fn("galoa_mac_mouse")
+fn on_mouse(o: u64, s: u64, e: u64) { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let p = spot(e)
+    push(.Move(p.0, p.1))
+} } }
+@target(os: "macos")
+@c_fn("galoa_mac_down")
+fn on_down(o: u64, s: u64, e: u64) { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let p = spot(e)
+    push(.Down(p.0, p.1, flags(e) & SHIFT != 0))
+} } }
+@target(os: "macos")
+@c_fn("galoa_mac_up")
+fn on_up(o: u64, s: u64, e: u64) { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } { push(.Up) } } }
+@target(os: "macos")
+@c_fn("galoa_mac_out")
+fn on_out(o: u64, s: u64, e: u64) { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } { push(.Left) } } }
+@target(os: "macos")
+@c_fn("galoa_mac_wheel")
+fn on_wheel(o: u64, s: u64, e: u64) { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let d = real(e, "scrollingDeltaY").to_f32()
+    push(.Wheel(if yes(msg(e, "hasPreciseScrollingDeltas", [])) { d } else { d * 16.0 }))
+} } }
+@target(os: "macos")
+@c_fn("galoa_mac_key")
+fn on_key(o: u64, s: u64, e: u64) { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } { let _ = msg(o, "interpretKeyEvents:", [msg(class("NSArray"), "arrayWithObject:", [e])]) } } }
+@target(os: "macos")
+@c_fn("galoa_mac_cmd")
+fn on_cmd(o: u64, s: u64, e: u64) -> u8 { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    if flags(e) & CMD == 0 { return 0 }
+    let l = galoa.engine.util.chars(read(msg(e, "charactersIgnoringModifiers", [])))
+    if l.is_empty() { return 0 }
+    let c = galoa.engine.util.low(l[0])
+    if c == 'q' || c == 'w' { push(.Quit) } else if c == 'm' { push(.Small) } else if c == 'h' { let _ = msg(who().0, "hide:", [0]) } else if c == 'a' || c == 'c' || c == 'x' || c == 'v' || c == 'z' { push(.Short(c)) } else { return 0 }
+    1
+} } }
+fn does(name: str, shift: bool) -> Option<galoa.os.stage.In> {
+    let n = name.replace(":", "")
+    let keep = n.ends_with("AndModifySelection")
+    if keep { n = galoa.engine.util.cut_at(n, 0, n.len() - 18) }
+    if n == "insertNewline" { return .Some(.Key(.Enter, shift)) }
+    if n == "insertLineBreak" || n == "insertNewlineIgnoringFieldEditor" { return .Some(.Key(.Enter, true)) }
+    if n == "insertTab" { return .Some(.Key(.Tab, false)) }
+    if n == "insertBacktab" { return .Some(.Key(.Tab, true)) }
+    if n == "cancelOperation" { return .Some(.Key(.Esc, false)) }
+    if n == "deleteBackward" || n == "deleteBackwardByDecomposingPreviousCharacter" { return .Some(.Erase(.Left)) }
+    if n == "deleteForward" { return .Some(.Erase(.Right)) }
+    if n == "deleteWordBackward" { return .Some(.Erase(.WordLeft)) }
+    if n == "deleteWordForward" { return .Some(.Erase(.WordRight)) }
+    if n == "deleteToBeginningOfLine" { return .Some(.Erase(.Home)) }
+    if n == "deleteToEndOfLine" || n == "deleteToEndOfParagraph" { return .Some(.Erase(.End)) }
+    let m: galoa.os.edit.Move = if n == "moveLeft" || n == "moveBackward" { .Left } else if n == "moveRight" || n == "moveForward" { .Right } else if n == "moveUp" { .Up } else if n == "moveDown" { .Down } else if n == "moveWordLeft" || n == "moveWordBackward" { .WordLeft } else if n == "moveWordRight" || n == "moveWordForward" { .WordRight } else if n == "moveToBeginningOfLine" || n == "moveToLeftEndOfLine" || n == "moveToBeginningOfParagraph" { .Home } else if n == "moveToEndOfLine" || n == "moveToRightEndOfLine" || n == "moveToEndOfParagraph" { .End } else if n == "moveToBeginningOfDocument" || n == "scrollToBeginningOfDocument" { .Top } else if n == "moveToEndOfDocument" || n == "scrollToEndOfDocument" { .Bottom } else { return .None }
+    .Some(.Key(.Go(m), keep))
+}
+test "commands become keys" {
+    match does("moveWordLeftAndModifySelection:", false) {
+        .Some(.Key(k, on)) => assert on && k == galoa.os.stage.Key.Go(.WordLeft)
+        _ => assert false
+    }
+    match does("insertNewline:", true) {
+        .Some(.Key(k, on)) => assert on && k == .Enter
+        _ => assert false
+    }
+    assert does("noop:", false) is .None
+}
+@target(os: "macos")
+@c_fn("galoa_mac_do")
+fn on_do(o: u64, s: u64, a: u64) { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let n = galoa.os.raw.text(go("sel_getName", [a]))
+    let shift = flags(msg(who().0, "currentEvent", [])) & SHIFT != 0
+    if does(n, shift) is .Some(e) { push(e) }
+} } }
+fn write(s: str, r: Range, mark: bool) needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let _ = std.hot.try_with_box_mut<Nook, ()>(nook()) { mut t =>
+        if r.at < NONE && t.marked.is_empty() { t.q.push(.Pick(r.at, r.n)) }
+        t.marked = if mark { s.clone() } else { "" }
+        t.q.push(if mark { .Mark(s.clone()) } else { .Text(s.clone()) })
+    }
+}
+@target(os: "macos")
+@c_fn("galoa_mac_put")
+fn on_put(o: u64, s: u64, t: u64, move r: Range) { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } { write(read(t), r, false) } } }
+@target(os: "macos")
+@c_fn("galoa_mac_mark")
+fn on_mark(o: u64, s: u64, t: u64, move a: Range, move r: Range) { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } { write(read(t), r, true) } } }
+@target(os: "macos")
+@c_fn("galoa_mac_unmark")
+fn on_unmark(o: u64, s: u64) { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let _ = std.hot.try_with_box_mut<Nook, ()>(nook()) { mut t =>
+        if !t.marked.is_empty() {
+            t.q.push(.Text(t.marked.clone()))
+            t.marked = ""
+        }
+    }
+} } }
+fn units(s: str) -> u64 { galoa.os.raw.wide(s).len() / 2 - 1 }
+fn Nook.marks(t: Nook) -> Range { if t.marked.is_empty() { Range { at: NONE, n: 0 } } else { Range { at: t.at, n: units(t.marked) } } }
+fn Nook.range(t: Nook) -> Range { Range { at: t.at + units(t.marked), n: t.n } }
+@target(os: "macos")
+@c_fn("galoa_mac_marked")
+fn on_marked(o: u64, s: u64) -> u8 { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let on = std.hot.try_with_box_mut<Nook, bool>(nook()) { mut t => !t.marked.is_empty() } ?? false
+    if on { 1 } else { 0 }
+} } }
+@target(os: "macos")
+@c_fn("galoa_mac_marks")
+fn on_marks(o: u64, s: u64) -> Range { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } { std.hot.try_with_box_mut<Nook, Range>(nook()) { mut t => t.marks() } ?? Range { at: NONE, n: 0 } } } }
+@target(os: "macos")
+@c_fn("galoa_mac_range")
+fn on_range(o: u64, s: u64) -> Range { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } { std.hot.try_with_box_mut<Nook, Range>(nook()) { mut t => t.range() } ?? Range { at: 0, n: 0 } } } }
+@target(os: "macos")
+@c_fn("galoa_mac_attrs")
+fn on_attrs(o: u64, s: u64) -> u64 { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } { msg(class("NSArray"), "array", []) } } }
+@target(os: "macos")
+@c_fn("galoa_mac_sub")
+fn on_sub(o: u64, s: u64, move r: Range, got: u64) -> u64 { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let all = galoa.os.raw.wide(std.hot.try_with_box_mut<Nook, str>(nook()) { mut t => t.text.clone() } ?? "")
+    let most = all.len() / 2 - 1
+    if r.at >= most { return 0 }
+    let end = std.num.min(r.at.saturating_add(r.n), most)
+    if got != 0 {
+        let b = galoa.os.raw.zero(16)
+        galoa.os.raw.put(mut b, 0, r.at, 8)
+        galoa.os.raw.put(mut b, 8, end - r.at, 8)
+        let _ = galoa.os.raw.Raw.poke(got, b, 16)
+    }
+    let part = all[r.at * 2..end * 2].to_vec()
+    msg(msg(msg(class("NSAttributedString"), "alloc", []), "initWithString:", [text(galoa.os.raw.unwide(part, 0))]), "autorelease", [])
+} } }
+@target(os: "macos")
+@c_fn("galoa_mac_index")
+fn on_index(o: u64, s: u64, move p: Pt) -> u64 { NONE }
+@target(os: "macos")
+@c_fn("galoa_mac_spot")
+fn on_spot(o: u64, s: u64, move r: Range, got: u64) -> Rect { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let c = std.hot.try_with_box_mut<Nook, (f32, f32, f32, f32)>(nook()) { mut t => (t.x, t.y, t.r, t.b) } ?? (0.0, 0.0, 0.0, 0.0)
+    let (_, w) = who()
+    let f = frame(w, "frame", 4)
+    let k = scale(w)
+    Rect { x: f.x + c.0.to_f64() / k, y: f.y + f.h - c.3.to_f64() / k, w: (c.2 - c.0).to_f64() / k, h: (c.3 - c.1).to_f64() / k }
+} } }
+@target(os: "macos")
+@c_fn("galoa_mac_awake")
+fn on_awake(o: u64, s: u64, e: u64) { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    push(.Active(true))
+    nudge(0)
+} } }
+@target(os: "macos")
+@c_fn("galoa_mac_asleep")
+fn on_asleep(o: u64, s: u64, e: u64) { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    push(.Active(false))
+    nudge(0)
+} } }
+@target(os: "macos")
+@c_fn("galoa_mac_draw")
+fn on_draw(o: u64, s: u64, e: u64) { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    push(.Frame)
+    nudge(0)
+} } }
+@target(os: "macos")
+@c_fn("galoa_mac_quit")
+fn on_quit(o: u64, s: u64, e: u64) -> u64 { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    push(.Quit)
+    nudge(0)
+    0
+} } }
+@target(os: "macos")
+@c_fn("galoa_mac_open")
+fn on_open(o: u64, s: u64, e: u64, seen: u8) -> u8 { provide { std.Unsafe } { provide { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let (app, w) = who()
+    front(app, w)
+    1
+} } }
+
+fn screen(w: u64) -> u64 needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let s = msg(w, "screen", [])
+    if s == 0 { msg(class("NSScreen"), "mainScreen", []) } else { s }
+}
+fn tall() -> f64 needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let s = msg(class("NSScreen"), "screens", [])
+    if msg(s, "count", []) == 0 { 900.0 } else { frame(msg(s, "objectAtIndex:", [0]), "frame", 4).h }
+}
+pub layer View(t: Win): galoa.os.stage.Host needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    fn scale() -> f32 { scale(t.w).to_f32() }
+    fn room() -> (i32, i32) {
+        let r = frame(screen(t.w), "visibleFrame", 4)
+        let k = scale(t.w).to_f32()
+        (((r.w.to_f32() + galoa.ui.app.M * 2.0) * k).to_i32(), ((r.h.to_f32() + galoa.ui.app.M * 2.0) * k).to_i32())
+    }
+    fn present(px: Vec<u32>, w: i32, h: i32) {
+        let k = scale(t.w)
+        let (pw, ph) = (w.to_f64() / k, h.to_f64() / k)
+        let f = frame(t.w, "frame", 4)
+        if f.w != pw || f.h != ph { let _ = shape(t.w, "setFrame:display:", Rect { x: f.x, y: f.y + f.h - ph, w: pw, h: ph }, 1, 0, 0) }
+        let d = go("CFDataCreate", [0, galoa.os.raw.Raw.at32(px, 0, 0), px.len() * 4])
+        let p = go("CGDataProviderCreateWithCFData", [d])
+        let img = go("CGImageCreate", [w.to_u64(), h.to_u64(), 8, 32, w.to_u64() * 4, t.space, 8194, p, 0, 0, 0])
+        let c = class("CATransaction")
+        let _ = msg(c, "begin", [])
+        let _ = msg(c, "setDisableActions:", [1])
+        let _ = give(t.layer, "setContentsScale:", k)
+        let _ = shape(t.layer, "setFrame:", Rect { x: 0.0, y: 0.0, w: pw, h: ph }, 0, 0, 0)
+        let _ = msg(t.layer, "setContents:", [img])
+        let _ = msg(c, "commit", [])
+        for o in [img, p, d] { let _ = go("CFRelease", [o]) }
+    }
+    fn cursor(k: u64) { let _ = msg(msg(class("NSCursor"), if k == galoa.os.stage.HAND { "pointingHandCursor" } else if k == galoa.os.stage.TEXT { "IBeamCursor" } else { "arrowCursor" }, []), "set", []) }
+    fn small() { let _ = msg(t.w, "miniaturize:", [0]) }
+    fn drag() {
+        let e = msg(t.app, "currentEvent", [])
+        if e != 0 { let _ = msg(t.w, "performWindowDragWithEvent:", [e]) }
+    }
+    fn copy(s: str) {
+        let p = msg(class("NSPasteboard"), "generalPasteboard", [])
+        let _ = msg(p, "clearContents", [])
+        let _ = msg(p, "setString:forType:", [text(s), text("public.utf8-plain-text")])
+    }
+    fn paste() -> Option<str> {
+        let p = msg(class("NSPasteboard"), "generalPasteboard", [])
+        .Some(read(msg(p, "stringForType:", [text("public.utf8-plain-text")])))
+    }
+    fn caret(r: galoa.ui.geom.R) {
+        let _ = std.hot.try_with_box_mut<Nook, ()>(t.nook) { mut n =>
+            n.x = r.x
+            n.y = r.y
+            n.r = r.r
+            n.b = r.b
+        }
+    }
+}
+fn subclass(name: str, sup: str, protocol: str, l: Vec<(str, u64, str)>) -> u64 needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let n = galoa.os.raw.cstr(name)
+    let c = go("objc_allocateClassPair", [class(sup), galoa.os.raw.at(mut n), 16])
+    for x in l {
+        let k = galoa.os.raw.cstr(x.2)
+        let _ = go("class_addMethod", [c, sel(x.0), x.1, galoa.os.raw.at(mut k)])
+        galoa.os.raw.keep(k)
+    }
+    if !protocol.is_empty() { let _ = go("class_addProtocol", [c, named("objc_getProtocol", protocol)]) }
+    let _ = go("objc_registerClassPair", [c])
+    galoa.os.raw.keep(n)
+    c
+}
+pub fn open() -> Win needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let pool = go("objc_autoreleasePoolPush", [])
+    let app = msg(class("NSApplication"), "sharedApplication", [])
+    let _ = msg(app, "setActivationPolicy:", [0])
+    let window = subclass("GocWindow", "NSWindow", "", [("canBecomeKeyWindow", M.yes().raw(), "B@:"), ("canBecomeMainWindow", M.yes().raw(), "B@:")])
+    let view = subclass("GocView", "NSView", "NSTextInputClient", [
+        ("isFlipped", M.yes().raw(), "B@:"), ("acceptsFirstResponder", M.yes().raw(), "B@:"), ("acceptsFirstMouse:", M.yes().raw(), "B@:@"),
+        ("mouseDown:", M.down().raw(), "v@:@"), ("mouseDragged:", M.mouse().raw(), "v@:@"), ("mouseMoved:", M.mouse().raw(), "v@:@"), ("mouseUp:", M.up().raw(), "v@:@"), ("mouseExited:", M.out().raw(), "v@:@"), ("scrollWheel:", M.wheel().raw(), "v@:@"),
+        ("keyDown:", M.key().raw(), "v@:@"), ("performKeyEquivalent:", M.cmd().raw(), "B@:@"), ("doCommandBySelector:", M.does().raw(), "v@::"),
+        ("insertText:replacementRange:", M.put().raw(), "v@:@{_NSRange=QQ}"), ("setMarkedText:selectedRange:replacementRange:", M.mark().raw(), "v@:@{_NSRange=QQ}{_NSRange=QQ}"), ("unmarkText", M.unmark().raw(), "v@:"), ("hasMarkedText", M.marked().raw(), "B@:"),
+        ("markedRange", M.marks().raw(), "{_NSRange=QQ}@:"), ("selectedRange", M.range().raw(), "{_NSRange=QQ}@:"), ("validAttributesForMarkedText", M.attrs().raw(), "@@:"), ("attributedSubstringForProposedRange:actualRange:", M.sub().raw(), "@@:{_NSRange=QQ}^{_NSRange=QQ}"),
+        ("characterIndexForPoint:", M.index().raw(), "Q@:{CGPoint=dd}"), ("firstRectForCharacterRange:actualRange:", M.spot().raw(), "{CGRect={CGPoint=dd}{CGSize=dd}}@:{_NSRange=QQ}^{_NSRange=QQ}"),
+    ])
+    let kind = subclass("GocCare", "NSObject", "", [("windowDidBecomeKey:", M.awake().raw(), "v@:@"), ("windowDidResignKey:", M.asleep().raw(), "v@:@"), ("windowDidChangeBackingProperties:", M.draw().raw(), "v@:@"), ("applicationShouldTerminate:", M.quit().raw(), "Q@:@"), ("applicationShouldHandleReopen:hasVisibleWindows:", M.open().raw(), "B@:@B")])
+    let ten = Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 }
+    let w = shape(msg(window, "alloc", []), "initWithContentRect:styleMask:backing:defer:", ten, 4, 2, 0)
+    let nook: u64 = match std.hot.try_box_new(Nook { app, w }) {
+        .Ok(n) => n
+        .Err(_) => 0
+    }
+    let b = galoa.os.raw.zero(8)
+    galoa.os.raw.put(mut b, 0, nook, 8)
+    let _ = galoa.os.raw.Raw.poke(go("object_getIndexedIvars", [kind]), b, 8)
+    let care = msg(kind, "new", [])
+    let _ = msg(app, "setDelegate:", [care])
+    let _ = msg(w, "setReleasedWhenClosed:", [0])
+    let _ = msg(w, "setTitle:", [text(NAME)])
+    let _ = msg(w, "setOpaque:", [0])
+    let _ = msg(w, "setHasShadow:", [0])
+    let _ = msg(w, "setBackgroundColor:", [msg(class("NSColor"), "clearColor", [])])
+    let _ = msg(w, "setAcceptsMouseMovedEvents:", [1])
+    let _ = msg(w, "setDelegate:", [care])
+    let v = shape(msg(view, "alloc", []), "initWithFrame:", ten, 0, 0, 0)
+    let _ = msg(v, "setWantsLayer:", [1])
+    let _ = msg(w, "setContentView:", [v])
+    let track = shape(msg(class("NSTrackingArea"), "alloc", []), "initWithRect:options:owner:userInfo:", Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, 0x281, v, 0)
+    let _ = msg(v, "addTrackingArea:", [track])
+    let layer = msg(msg(class("CALayer"), "layer", []), "retain", [])
+    let _ = msg(msg(v, "layer", []), "addSublayer:", [layer])
+    let _ = msg(w, "makeFirstResponder:", [v])
+    let space = go("CGColorSpaceCreateWithName", [text("kCGColorSpaceSRGB")])
+    let _ = go("objc_autoreleasePoolPop", [pool])
+    Win { app, w, layer, space, nook }
+}
+pub layer Wire(): galoa.os.screen.Bell needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } { fn ring(k: u8) { nudge(k) } }
+fn fit(at: f64, n: f64, a: f64, b: f64) -> f64 { std.num.max(std.num.min(at, b - n), a) }
+pub layer Turn(t: Win): galoa.os.screen.Loop needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw, galoa.os.stage.Host, galoa.host.Vars, std.sys.Clock, std.sys.Fs } { fn run(mut s: galoa.os.stage.Stage, inbox: std.sync.Channel<galoa.engine.events.Event>, out: std.sync.Channel<galoa.engine.events.Cmd>) -> (i32, i32) { run(t, mut s, inbox, out) } }
+fn settle(t: Win, mut s: galoa.os.stage.Stage) needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw, galoa.os.stage.Host, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    let l: Vec<galoa.os.stage.In> = std.hot.try_with_box_mut<Nook, Vec<galoa.os.stage.In>>(t.nook) { mut n => std.mem.replace(mut n.q, []) } ?? []
+    if l.is_empty() { return }
+    for e in l { if !s.app.quit { s.take(e) } }
+    let (at, k) = s.app.edit.range16()
+    let marked = s.app.edit.marked()
+    let all = s.app.edit.text()
+    let _ = std.hot.try_with_box_mut<Nook, ()>(t.nook) { mut n =>
+        n.at = at
+        n.n = k
+        n.marked = marked.clone()
+        n.text = all.clone()
+    }
+}
+fn run(t: Win, mut s: galoa.os.stage.Stage, inbox: std.sync.Channel<galoa.engine.events.Event>, out: std.sync.Channel<galoa.engine.events.Cmd>) -> (i32, i32) needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw, galoa.os.stage.Host, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    let pool = go("objc_autoreleasePoolPush", [])
+    let k = scale(t.w)
+    let a = frame(screen(t.w), "visibleFrame", 4)
+    let top = tall()
+    let z = s.size()
+    let (pw, ph) = (z.0.to_f64() / k, z.1.to_f64() / k)
+    let m = galoa.ui.app.M.to_f64()
+    let p: (f64, f64) = if s.app.spot() is .Some(p) { (p.0.to_f64(), p.1.to_f64()) } else { (a.x + (a.w - pw) / 2.0, top - a.y - (a.h + ph) / 2.0) }
+    let x = fit(p.0, pw, a.x - m, a.x + a.w + m)
+    let y = fit(p.1, ph, top - a.y - a.h - m, top - a.y + m)
+    let _ = shape(t.w, "setFrame:display:", Rect { x, y: top - y - ph, w: pw, h: ph }, 0, 0, 0)
+    let _ = msg(t.app, "finishLaunching", [])
+    s.frame()
+    front(t.app, t.w)
+    let mode = msg(text("kCFRunLoopDefaultMode"), "retain", [])
+    while !s.app.quit {
+        let inner = go("objc_autoreleasePoolPush", [])
+        let d = class("NSDate")
+        let until = if s.wait() is .Some(n) { give(d, "dateWithTimeIntervalSinceNow:", n.to_f64() / 1000000000.0) } else { msg(d, "distantFuture", []) }
+        let e = msg(t.app, "nextEventMatchingMask:untilDate:inMode:dequeue:", [EVERY, until, mode, 1])
+        if e != 0 {
+            if msg(e, "type", []) == 15 {
+                let c = msg(e, "data1", [])
+                if c == galoa.os.screen.QUIT.to_u64() { s.app.quit = true } else if c == galoa.os.screen.FRONT.to_u64() { front(t.app, t.w) } else if c == galoa.os.screen.WAKE.to_u64() { s.drain(galoa.os.screen.news(inbox)) }
+            } else { let _ = msg(t.app, "sendEvent:", [e]) }
+        }
+        settle(t, mut s)
+        galoa.os.screen.send(mut s, out)
+        if !s.app.quit { s.tick() }
+        let _ = go("objc_autoreleasePoolPop", [inner])
+    }
+    let f = frame(t.w, "frame", 4)
+    let end = (f.x.to_i32(), (tall() - f.y - f.h).to_i32())
+    let _ = msg(t.w, "orderOut:", [0])
+    let _ = go("objc_autoreleasePoolPop", [pool])
+    end
+}
+fn answer(what: str) -> Vec<str> needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    if what == "forget" {
+        for _ in 0..1000u64 {
+            let (n, i) = (galoa.os.raw.cstr(ID), galoa.os.raw.zero(8))
+            let bad = go("SecKeychainFindGenericPassword", [0, 9, galoa.os.raw.at(mut n), 0, 0, 0, 0, galoa.os.raw.at(mut i)]) & 0xffffffff != 0
+            let o = galoa.os.raw.get(i, 0, 8)
+            galoa.os.raw.keep((n, i))
+            if bad { break }
+            let stuck = go("SecKeychainItemDelete", [o]) & 0xffffffff != 0
+            let _ = go("CFRelease", [o])
+            if stuck { break }
+        }
+    }
+    if what != "system" { return [] }
+    let _ = class("NSApplication")
+    if class("NSUserDefaults") == 0 { let _ = find("NSApplicationLoad") }
+    let pool = go("objc_autoreleasePoolPush", [])
+    let l = go("CFLocaleCopyPreferredLanguages", [])
+    let first = if l == 0 { "" } else if msg(l, "count", []) == 0 { "" } else { read(msg(l, "objectAtIndex:", [0])) }
+    let look = read(msg(msg(class("NSUserDefaults"), "standardUserDefaults", []), "stringForKey:", [text("AppleInterfaceStyle")]))
+    if l != 0 { let _ = go("CFRelease", [l]) }
+    let _ = go("objc_autoreleasePoolPop", [pool])
+    ["${galoa.os.screen.code(first)}", if look == "Dark" { "1" } else { "" }]
+}
+fn crypt(b: Vec<u8>, open: bool) -> Option<Vec<u8>> needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let s = galoa.os.raw.cstr(ID)
+    if !open {
+        let name = galoa.os.raw.zero(16)
+        let _ = go("arc4random_buf", [galoa.os.raw.at(mut name), 16])
+        let a = galoa.os.raw.cstr(galoa.engine.hash.hex_of(name))
+        let d = b.clone()
+        let bad = go("SecKeychainAddGenericPassword", [0, 9, galoa.os.raw.at(mut s), 32, galoa.os.raw.at(mut a), d.len(), galoa.os.raw.at(mut d), 0]) & 0xffffffff != 0
+        galoa.os.raw.keep((s, a, d))
+        return if bad { .None } else { .Some(name) }
+    }
+    if b.len() != 16 { return .None }
+    let a = galoa.os.raw.cstr(galoa.engine.hash.hex_of(b))
+    let o = galoa.os.raw.zero(16)
+    let q = galoa.os.raw.at(mut o)
+    let bad = go("SecKeychainFindGenericPassword", [0, 9, galoa.os.raw.at(mut s), 32, galoa.os.raw.at(mut a), q, q + 8, 0]) & 0xffffffff != 0
+    let n = galoa.os.raw.get(o, 0, 4)
+    let p = galoa.os.raw.get(o, 8, 8)
+    galoa.os.raw.keep((s, a, o))
+    if bad { return .None }
+    let r = galoa.os.raw.load(p, n)
+    if n > 0 { let _ = galoa.os.raw.Raw.poke(p, galoa.os.raw.zero(n), n) }
+    let _ = go("SecKeychainItemFreeContent", [0, p])
+    .Some(r)
+}
+pub layer Native(l: Vec<(str, str)>): galoa.host.Vars needs { M, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    fn var(name: str) -> str { galoa.host.one_of(l, name) }
+    fn all() -> Vec<(str, str)> { l.clone() }
+    fn seal(b: Vec<u8>, open: bool) -> Option<Vec<u8>> { crypt(b, open) }
+    fn os(what: str, l: Vec<str>) -> Vec<str> { answer(what) }
+    fn oem(b: Vec<u8>) -> str { std.text.from_utf8_lossy(b) }
+}

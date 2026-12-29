@@ -17,7 +17,7 @@ pub shareable service Host {
 }
 @derive(Copy, Eq)
 pub enum Key { Enter, Tab, Esc, Space, Back, Delete, Go(galoa.os.edit.Move) }
-pub enum In { Down(f32, f32, bool), Move(f32, f32), Up, Left, Wheel(f32), Key(Key, bool), Erase(galoa.os.edit.Move), Text(str), Mark(str), Short(u32), Active(bool), Frame, Small, Quit }
+pub enum In { Down(f32, f32, bool), Move(f32, f32), Up, Left, Wheel(f32), Key(Key, bool), Erase(galoa.os.edit.Move), Text(str), Mark(str), Pick(u64, u64), Short(u32), Active(bool), Frame, Small, Quit }
 pub struct Stage { pub app: galoa.ui.app.App, next: Option<u64> = .None, active: bool = true, beat: u64 = 0, on: bool = true, picking: bool = false, drag: Option<(f32, f32)> = .None, was: u64 = 0, spot: (f32, f32) = far(), times: u32 = 0 }
 fn far() -> (f32, f32) { (-9.0, -9.0) }
 pub fn start(move app: galoa.ui.app.App) -> Stage needs { std.sys.Clock } { Stage { app, beat: std.sys.Clock.now() } }
@@ -205,6 +205,7 @@ pub fn Stage.take(mut t: Stage, e: In) needs { galoa.os.stage.Host, galoa.host.V
                 t.touched()
             }
         }
+        .Pick(at, n) => { if t.app.edit.marked().is_empty() { t.app.edit.select16(at, n) } }
         .Short(c) => t.short(c)
         .Active(on) => {
             t.active = on

@@ -1,0 +1,48 @@
+{"index": "P2", "language": "en", "problem": "Prove that every homomorphism of fields is injective."}
+{"index": "P7", "language": "vi", "problem": "Cho I, J là các iđêan của vành R sao cho I + J = R. Chứng minh rằng IJ = I ∩ J. (Vành ở đây là vành giao hoán có đơn vị.)"}
+{"index": "P12", "language": "ru", "problem": "Докажите, что существует бесконечно много простых чисел, сравнимых с −1 по модулю 4."}
+{"index": "P17", "language": "zh", "problem": "证明:向量空间 V 的两个子空间的并是 V 的子空间,当且仅当其中一个子空间包含于另一个。"}
+{"index": "P22", "language": "en", "problem": "Suppose $V$ is a finite-dimensional real vector space and $T \\in \\mathcal{L}(V)$ has no eigenvalues. Prove that every subspace of $V$ invariant under $T$ has even dimension."}
+{"index": "P27", "language": "vi", "problem": "Cho V là không gian tích trong phức hữu hạn chiều. Chứng minh rằng mọi toán tử chuẩn tắc trên V đều có căn bậc hai. (Toán tử S ∈ L(V) gọi là căn bậc hai của T ∈ L(V) nếu S² = T.)"}
+{"index": "P32", "language": "ru", "problem": "Пусть x — элемент группы G. Докажите, что x и x⁻¹ имеют одинаковый порядок."}
+{"index": "P37", "language": "zh", "problem": "设 G 是有限群,σ 是 G 的一个自同构,满足 σ(g)=g 当且仅当 g=1。若 σ² 是 G 到 G 的恒等映射,证明 G 是阿贝尔群。"}
+{"index": "P42", "language": "en", "problem": "Prove that if $H$ and $K$ are finite subgroups of $G$ whose orders are relatively prime then $H \\cap K=1$."}
+{"index": "P47", "language": "vi", "problem": "Chứng minh rằng nếu nhóm con H của G có chỉ số hữu hạn n thì tồn tại nhóm con chuẩn tắc K của G với K ≤ H và |G : K| ≤ n!."}
+{"index": "P52", "language": "ru", "problem": "Докажите, что группа порядка 56 имеет нормальную силовскую p-подгруппу для некоторого простого p, делящего её порядок."}
+{"index": "P57", "language": "zh", "problem": "证明:若 |G|=462,则群 G 不是单群。"}
+{"index": "P62", "language": "en", "problem": "Let $\\varphi: R \\rightarrow S$ be a surjective homomorphism of rings. Prove that the image of the center of $R$ is contained in the center of $S$."}
+{"index": "P67", "language": "vi", "problem": "Chứng minh rằng vành ℤ[x₁, x₂, x₃, …]/(x₁x₂, x₃x₄, x₅x₆, …) có vô hạn iđêan nguyên tố tối tiểu."}
+{"index": "P72", "language": "ru", "problem": "Пусть G — конечная группа чётного порядка. Докажите, что существует элемент a ≠ e такой, что a = a⁻¹."}
+{"index": "P77", "language": "zh", "problem": "设群 G 的所有子群都是正规子群。若 a, b ∈ G,证明存在某个 j 使得 ba = a^j b。"}
+{"index": "P82", "language": "en", "problem": "Prove that if $p > q$ are two primes such that $q \\mid p - 1$, then any two nonabelian groups of order $pq$ are isomorphic."}
+{"index": "P87", "language": "vi", "problem": "Cho a là phần tử của vành R với a² = 0. Chứng minh rằng ax + xa giao hoán với a, với mọi x ∈ R."}
+{"index": "P92", "language": "ru", "problem": "Пусть F — поле характеристики p ≠ 0. Докажите, что (a + b)^m = a^m + b^m, где m = p^n, для всех a, b ∈ F и любого натурального n ≥ 1."}
+{"index": "P97", "language": "zh", "problem": "设 a 是非零整数,n>m 为非负整数。证明:当 a 为奇数时 gcd(a^{2^n}+1, a^{2^m}+1)=2,当 a 为偶数时该最大公因数等于 1。"}
+{"index": "P102", "language": "en", "problem": "If $p=2^{n}+1$ is a Fermat prime with $p > 3$, show that 3 is a primitive root modulo $p$."}
+{"index": "P107", "language": "vi", "problem": "Cho {T_α} là một họ các tôpô trên X. Chứng minh rằng ⋃ T_α không nhất thiết là một tôpô trên X."}
+{"index": "P112", "language": "ru", "problem": "Докажите, что счётное семейство {(a, b) × (c, d) | a < b и c < d, где a, b, c, d рациональны} является базой топологии ℝ²."}
+{"index": "P117", "language": "zh", "problem": "设 p: X → Y 是连续映射。证明:若存在连续映射 f: Y → X 使得 p∘f 等于 Y 的恒等映射,则 p 是商映射。"}
+{"index": "P122", "language": "en", "problem": "Let $f \\colon X \\rightarrow X$ be continuous. Show that if $X = [0, 1]$, there is a point $x$ such that $f(x) = x$. (The point $x$ is called a fixed point of $f$.)"}
+{"index": "P127", "language": "vi", "problem": "Chứng minh rằng [0, 1]^ω không compact địa phương trong tôpô đều (uniform topology)."}
+{"index": "P132", "language": "ru", "problem": "Пусть каждое пространство X_α непусто. Докажите, что если произведение ∏ X_α нормально, то каждое X_α нормально."}
+{"index": "P137", "language": "zh", "problem": "证明:ℕ 的每个子集都是既开又闭的。"}
+{"index": "P142", "language": "en", "problem": "A continuous, strictly increasing function $\\mu \\colon (0, \\infty) \\rightarrow (0, \\infty)$ is a modulus of continuity if $\\mu(s) \\rightarrow 0$ as $s \\rightarrow 0$. A function $f \\colon [a, b] \\rightarrow \\mathbb{R}$ has modulus of continuity $\\mu$ if $|f(s) - f(t)| \\leq \\mu(|s - t|)$ for all $s, t \\in [a, b]$. Prove that a function is uniformly continuous if and only if it has a modulus of continuity."}
+{"index": "P147", "language": "vi", "problem": "Cho f: ℝ → ℝ là hàm khả vi vô hạn lần thoả mãn f(0) = 0, f(1) = 1 và f(x) ≥ 0 với mọi x ∈ ℝ. Chứng minh rằng tồn tại số nguyên dương n và số thực x sao cho f^{(n)}(x) < 0."}
+{"index": "P152", "language": "ru", "problem": "Пусть z₁, …, z_n — комплексные числа. Докажите, что |z₁ + z₂ + … + z_n| ≤ |z₁| + |z₂| + … + |z_n|."}
+{"index": "P157", "language": "zh", "problem": "证明:每个紧度量空间 K 都有可数基。"}
+{"index": "P162", "language": "en", "problem": "Prove that the convergence of $\\Sigma a_{n}$ implies the convergence of $\\sum \\frac{\\sqrt{a_{n}}}{n}$ if $a_n\\geq 0$."}
+{"index": "P167", "language": "vi", "problem": "Cho f và g là các ánh xạ liên tục từ không gian metric X vào không gian metric Y, và P là tập con trù mật của X. Chứng minh rằng nếu g(p) = f(p) với mọi p ∈ P thì g(p) = f(p) với mọi p ∈ X."}
+{"index": "P172", "language": "ru", "problem": "Пусть K и F — непересекающиеся множества в метрическом пространстве X, K компактно, F замкнуто. Докажите, что существует δ > 0 такое, что d(p, q) > δ для всех p ∈ K, q ∈ F."}
+{"index": "P177", "language": "zh", "problem": "设 f 是 [-1,1] 上三次可微的实函数,满足 f(-1)=0,f(0)=0,f(1)=1,f'(0)=0。证明存在 x∈(-1,1) 使得 f'''(x) ≥ 3。"}
+{"index": "C1", "language": "en", "problem": "Let a, b, c be positive real numbers with abc = 1. Prove that a/b + b/c + c/a ≥ a + b + c."}
+{"index": "C2", "language": "vi", "problem": "Tìm tất cả các cặp số nguyên tố (p, q) sao cho p² − 2q² = 1."}
+{"index": "C3", "language": "ru", "problem": "Найдите все функции f: ℚ → ℚ такие, что f(x + y) = f(x) + f(y) + 2xy для всех рациональных x, y."}
+{"index": "C4", "language": "zh", "problem": "数列满足 x_1 = 1,x_{n+1} = x_n + 1/x_n(n ≥ 1)。证明 x_{100} > 14。"}
+{"index": "C5", "language": "vi", "problem": "Chứng minh rằng trong 5 số nguyên bất kỳ luôn chọn được 3 số có tổng chia hết cho 3."}
+{"index": "C6", "language": "ru", "problem": "Докажите, что при любом натуральном n ≥ 2 выполнено 1/(n+1) + 1/(n+2) + … + 1/(2n) > 1/2."}
+{"index": "C7", "language": "zh", "problem": "求最大的正整数 n,使得 n + 10 整除 n³ + 100。"}
+{"index": "C8", "language": "en", "problem": "Prove that among any 6 people there are three who all know each other or three no two of whom know each other. (Acquaintance is mutual.)"}
+{"index": "C9", "language": "vi", "problem": "Cho tam giác ABC trong mặt phẳng, M là trung điểm BC. Chứng minh AB² + AC² = 2AM² + BC²/2."}
+{"index": "C10", "language": "ru", "problem": "Докажите, что существует бесконечно много натуральных n, для которых n² + 1 делится на 5."}
+{"index": "C11", "language": "zh", "problem": "设 P 是整系数多项式,且 P(0) 与 P(1) 都是奇数。证明 P 没有整数根。"}
+{"index": "C12", "language": "en", "problem": "Determine the minimum value of x² + 2/x over all positive real numbers x."}

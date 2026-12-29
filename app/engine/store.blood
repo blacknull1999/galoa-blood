@@ -31,7 +31,10 @@ pub fn put_text(p: str, s: str) needs { std.sys.Fs } fails { galoa.host.Bad } { 
 pub fn text(p: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(p) ?? "" }
 pub fn load(name: str) -> galoa.engine.json.V needs { galoa.host.Vars, std.sys.Fs } { galoa.engine.json.parse(text(at(name))) ?? galoa.engine.json.null() }
 pub fn save(name: str, v: galoa.engine.json.V) needs { galoa.host.Vars, std.sys.Fs } fails { galoa.host.Bad } { put_text(at(name), v.dump())? }
-pub fn lock(s: str) -> Option<str> { .Some(galoa.engine.hash.hex_of(std.bytes.of_str(s))) }
+pub fn lock(s: str) -> Option<str> needs { galoa.host.Vars } {
+    let o = galoa.host.Vars.seal(std.bytes.of_str(s), false)
+    if o is .Some(b) { .Some(galoa.engine.hash.hex_of(b)) } else { .None }
+}
 pub fn raw(hex: str) -> Option<Vec<u8>> {
     let o: Vec<u8> = []
     if hex.len() % 2 != 0 { return .None }
@@ -43,9 +46,10 @@ pub fn raw(hex: str) -> Option<Vec<u8>> {
     }
     .Some(o)
 }
-pub fn unlock(hex: str) -> Option<str> {
+pub fn unlock(hex: str) -> Option<str> needs { galoa.host.Vars } {
     let .Some(b) = raw(hex) else { return .None }
-    .Some(std.text.from_utf8_lossy(b))
+    let .Some(s) = galoa.host.Vars.seal(b, true) else { return .None }
+    try std.text.from_utf8(s)
 }
 pub fn drop_file(p: str) needs { std.sys.Fs } { std.sys.Fs.remove(p) ?? () }
 pub fn drop_tree(p: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree(p) ?? () }

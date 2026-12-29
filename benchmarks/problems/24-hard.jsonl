@@ -1,0 +1,24 @@
+{"index": "H1", "language": "en", "problem": "Let I, J be ideals of a ring R such that I + J = R. Prove that IJ = I ∩ J."}
+{"index": "H2", "language": "en", "problem": "If p = 2^n + 1 is a Fermat prime, show that 3 is a primitive root modulo p."}
+{"index": "H3", "language": "en", "problem": "Suppose V is a real vector space and T ∈ L(V) has no eigenvalues. Prove that every subspace of V invariant under T has even dimension."}
+{"index": "H4", "language": "vi", "problem": "Cho tam giác ABC nhọn có trực tâm H. Chứng minh rằng điểm đối xứng với H qua đường thẳng BC nằm trên đường tròn ngoại tiếp tam giác ABC."}
+{"index": "H5", "language": "ru", "problem": "Двое по очереди берут из кучи, в которой 2026 камней, 1, 2 или 3 камня. Проигрывает тот, кто не может сделать ход. Кто выигрывает при правильной игре?"}
+{"index": "H6", "language": "zh", "problem": "从 8×8 的棋盘上去掉一对对角的两个角格。证明剩下的 62 格不能用 31 块 1×2 的多米诺骨牌恰好覆盖。"}
+{"index": "H7", "language": "en", "problem": "Determine all real numbers α such that, for every positive integer n, the integer ⌊α⌋ + ⌊2α⌋ + ⋯ + ⌊nα⌋ is a multiple of n."}
+{"index": "H8", "language": "vi", "problem": "Tìm tất cả các hợp số n > 1 thoả mãn tính chất: nếu d_1, d_2, …, d_k là tất cả các ước nguyên dương của n với 1 = d_1 < d_2 < ⋯ < d_k = n, thì d_i là ước của d_{i+1} + d_{i+2} với mọi 1 ≤ i ≤ k − 2."}
+{"index": "H9", "language": "ru", "problem": "Пусть ℝ⁺ — множество положительных действительных чисел. Найдите все функции f: ℝ⁺ → ℝ⁺ такие, что для каждого x ∈ ℝ⁺ существует ровно одно y ∈ ℝ⁺, для которого x f(y) + y f(x) ≤ 2."}
+{"index": "H10", "language": "zh", "problem": "求所有正整数对 (a, b),使得存在正整数 g 和 N,对所有整数 n ≥ N 都有 gcd(a^n + b, b^n + a) = g。"}
+{"index": "H11", "language": "en", "problem": "Let x_1, x_2, …, x_2023 be pairwise different positive real numbers such that a_n = √((x_1 + x_2 + ⋯ + x_n)(1/x_1 + 1/x_2 + ⋯ + 1/x_n)) is an integer for every n = 1, 2, …, 2023. Prove that a_2023 ≥ 3034."}
+{"index": "H12", "language": "vi", "problem": "Cho số nguyên n ≥ 100. Ivan viết các số n, n + 1, …, 2n lên n + 1 tấm thẻ khác nhau, mỗi số một thẻ, rồi xáo n + 1 thẻ này và chia thành hai chồng. Chứng minh rằng ít nhất một trong hai chồng chứa hai thẻ có tổng các số là số chính phương."}
+{"index": "H13", "language": "ru", "problem": "Прямая на плоскости называется солнечной, если она не параллельна ни оси x, ни оси y, ни прямой x + y = 0. Пусть n ≥ 3 — целое число. Найдите все неотрицательные целые k, для которых существуют n различных прямых на плоскости таких, что: для всех натуральных a и b с a + b ≤ n + 1 точка (a, b) лежит хотя бы на одной из этих прямых; и ровно k из этих n прямых солнечные."}
+{"index": "H14", "language": "zh", "problem": "同时掷两枚均匀的六面骰子,求点数之和等于 7 的概率。"}
+{"index": "H15", "language": "en", "problem": "A fair coin is tossed until heads appears for the first time. Find the expected number of tosses."}
+{"index": "H16", "language": "vi", "problem": "Chọn 51 số bất kỳ từ các số 1, 2, …, 100. Chứng minh rằng trong các số đã chọn có hai số mà số này chia hết cho số kia."}
+{"index": "H17", "language": "ru", "problem": "Докажите, что медиана делит треугольник на два треугольника равной площади."}
+{"index": "H18", "language": "zh", "problem": "证明当 n → ∞ 时 (1 + 1/n)^n → e。"}
+{"index": "H19", "language": "en", "problem": "Prove that every connected graph on n vertices has at least n − 1 edges."}
+{"index": "H20", "language": "vi", "problem": "Tìm giá trị lớn nhất của xy + yz + zx biết x + y + z = 1."}
+{"index": "H21", "language": "ru", "problem": "Докажите, что (a + b)/2 ≥ √(ab)."}
+{"index": "H22", "language": "zh", "problem": "证明 n² − n 是偶数。"}
+{"index": "H23", "language": "en", "problem": "Show that 0.999… = 1."}
+{"index": "H24", "language": "vi", "problem": "Chứng minh rằng số cách phủ kín bảng 2×n bằng các quân domino 1×2 bằng số Fibonacci F_{n+1}, trong đó F_1 = F_2 = 1."}

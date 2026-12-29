@@ -1,2 +1,2 @@
 namespace galoa.os.keys
-pub fn forget() {}
+pub fn forget() needs { galoa.host.Vars } { let _ = galoa.host.Vars.os("forget", []) }

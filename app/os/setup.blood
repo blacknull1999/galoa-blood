@@ -1,3 +1,130 @@
 namespace galoa.os.setup
-pub fn exe() -> str { "" }
-pub fn handle(l: Vec<str>, lang: u64) -> bool { false }
+
+const NAME: str = "Galoa"
+const ID: str = "galoa-app"
+const HERE: str = "0.1.0"
+const EXE: str = "galoa-app.exe"
+const LINE: str = "galoa.cmd"
+const KEY: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\galoa-app"
+const LOCAL: str = "F1B32785-6FBA-4FCF-9D55-7B8E7F157091"
+const PROGRAMS: str = "A77F5D77-2E2B-44C3-A6A2-ABA601054A51"
+const DESKTOP: str = "B4BFCC3A-DB2C-424C-B029-7FE99A87C641"
+fn ask(what: str, l: Vec<str>) -> str needs { galoa.host.Vars } {
+    let o = galoa.host.Vars.os(what, l)
+    if o.is_empty() { "" } else { o[0].clone() }
+}
+fn yes(what: str, l: Vec<str>) -> bool needs { galoa.host.Vars } { !ask(what, l).is_empty() }
+fn dir() -> str needs { galoa.host.Vars } { galoa.host.join(galoa.host.join(ask("folder", [LOCAL]), "Programs"), NAME) }
+pub fn exe() -> str needs { galoa.host.Vars } { galoa.host.join(dir(), EXE) }
+fn links() -> Vec<str> needs { galoa.host.Vars } {
+    let o: Vec<str> = []
+    for f in [PROGRAMS, DESKTOP] {
+        let d = ask("folder", [f.clone()])
+        if !d.is_empty() { o.push(galoa.host.join(d, "$NAME.lnk")) }
+    }
+    o
+}
+fn close() -> bool needs { galoa.host.Vars, std.sys.Clock } {
+    for i in 0..50u64 {
+        if !yes("running", []) { break }
+        if i % 10 == 0 { let _ = yes("ask to close", []) }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+    yes("stop", [EXE, "2000"])
+}
+fn there(p: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat(p)) is .Ok(_) }
+fn olds(to: str) -> Vec<str> {
+    let s = galoa.engine.util.cut_at(to, 0, to.len() - 4)
+    ["$s.old", "$s.old1", "$s.old2", "$s.old3"]
+}
+fn swap(to: str, b: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let new = "${galoa.engine.util.cut_at(to, 0, to.len() - 4)}.new"
+    std.sys.Fs.write(new, b)?
+    let l = olds(to)
+    let old = l[0].clone()
+    let found = false
+    for o in l {
+        galoa.engine.store.drop_file(o)
+        if !found && !there(o) {
+            old = o.clone()
+            found = true
+        }
+    }
+    let had = there(to)
+    if had { std.sys.Fs.rename(to, old)? }
+    let r = try std.sys.Fs.rename(new, to)
+    if r is .Err(_) { if had { std.sys.Fs.rename(old, to) ?? () } }
+    r?
+    galoa.engine.store.drop_file(old)
+}
+test "puts the new one over the old" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/t") ?? ()
+        for v in ["1", "2", "3"] { swap("/t/a.exe", std.bytes.of_str(v)) ?? () }
+        assert galoa.engine.store.text("/t/a.exe") == "3" && galoa.engine.store.names("/t").len() == 1
+    }
+}
+fn install(me: str, lang: u64) needs { galoa.host.Vars, std.sys.Clock, std.sys.Fs } fails { galoa.host.Bad } {
+    let d = dir()
+    let e = exe()
+    std.sys.Fs.make_dir_all(d) catch { x => fail galoa.host.bad("$x") }
+    if !close() || yes("running", []) { fail galoa.host.bad(galoa.ui.lang.with(galoa.ui.lang.stuck_(lang), NAME)) }
+    let b = std.sys.Fs.read(me) catch { x => fail galoa.host.bad("$x") }
+    let r = try swap(e, b)
+    for _ in 0..20u64 {
+        if r is .Ok(_) { break }
+        std.sys.Clock.sleep(std.time.millis(150))
+        r = try swap(e, b)
+    }
+    if r is .Err(x) { fail galoa.host.bad(galoa.ui.lang.with(galoa.ui.lang.no_copy_(lang), "$x\n$e")) }
+    let _ = ask("drop", ["$e:Zone.Identifier"])
+    std.sys.Fs.write(galoa.host.join(d, LINE), std.bytes.of_str("@\"%~dp0$EXE\" %*\r\n")) ?? ()
+    for l in links() { let _ = ask("shortcut", [e.clone(), d.clone(), l.clone()]) }
+    for p in [("DisplayName", NAME), ("DisplayVersion", HERE), ("Publisher", NAME), ("DisplayIcon", e.clone()), ("InstallLocation", d.clone()), ("UninstallString", "\"$e\" --uninstall")] { let _ = ask("text", [KEY, p.0.clone(), p.1.clone()]) }
+    for p in [("NoModify", 1u64), ("NoRepair", 1), ("EstimatedSize", b.len() / 1024)] { let _ = ask("number", [KEY, p.0.clone(), "${p.1}"]) }
+    let _ = ask("let front", [])
+    if !yes("spawn", [if yes("admin", []) { "explorer.exe \"$e\"" } else { "\"$e\"" }, d, "0"]) { fail galoa.host.bad("NO_COPY") }
+}
+fn uninstall(l: Vec<str>, lang: u64) needs { galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    if !l.contains("--yes") && ask("box", [galoa.ui.lang.with(galoa.ui.lang.sure_(lang), NAME), "327972"]) != "6" { return }
+    let _ = close()
+    for x in links() { galoa.engine.store.drop_file(x) }
+    galoa.engine.store.drop_tree(galoa.engine.store.dir())
+    galoa.engine.lean.wipe()
+    let _ = ask("forget", [KEY])
+    let d = dir()
+    let s = "/d /c ping -n 3 127.0.0.1 >nul & del /f /q \"$d\\$EXE\" \"$d\\$ID.old*\" \"$d\\$LINE\" & rmdir \"$d\""
+    let sh = galoa.host.variable("ComSpec")
+    let _ = ask("spawn", ["\"${if sh.is_empty() { "cmd.exe" } else { sh }}\" $s", galoa.host.variable("TEMP"), "134217728"])
+}
+pub fn handle(l: Vec<str>, lang: u64) -> bool needs { galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    if l.contains("--portable") { return !close() || yes("running", []) || yes("twice", ["$ID.one"]) }
+    if l.contains("--uninstall") {
+        uninstall(l, lang)
+        return true
+    }
+    let me = galoa.os.shell.exe()
+    if galoa.os.place.same(me[0..me.rfind("\\") ?? 0], dir()) {
+        if yes("running", []) {
+            let _ = ask("front", [])
+            return true
+        }
+        return yes("twice", ["$ID.one"])
+    }
+    if yes("twice", ["$ID.setup"]) { return true }
+    if (try install(me, lang)) is .Err(e) { let _ = ask("box", [e.why, "16"]) }
+    true
+}
+pub fn move_in() needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } {
+    if !galoa.host.windows() || !galoa.host.variable("GALOA_DATA").is_empty() { return }
+    let new = galoa.engine.store.dir()
+    let old = galoa.host.join(galoa.host.variable("APPDATA"), ID)
+    if there(new) || !there(old) { return }
+    let t = galoa.host.join(old, "test-${std.sys.Process.pid()}")
+    if (try std.sys.Fs.write(t, [])) is .Err(_) { return }
+    let boxed = std.text.lower(std.sys.Fs.resolve(t) ?? "\\packages\\").contains("\\packages\\")
+    galoa.engine.store.drop_file(t)
+    if boxed { return }
+    std.sys.Fs.make_dir_all(galoa.engine.store.parent(new)) ?? ()
+    std.sys.Fs.rename(old, new) ?? ()
+}

@@ -1,0 +1,3 @@
+{
+  "rewrites": [{ "source": "/:code([0-9a-f]{32})", "destination": "/api/link?code=:code" }]
+}

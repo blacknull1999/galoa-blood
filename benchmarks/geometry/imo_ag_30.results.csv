@@ -1,0 +1,31 @@
+problem,result,verified,attempts,seconds,auxiliary_points
+translated_imo_2000_p1,proved,True,0,0.001,
+translated_imo_2000_p6,proved,True,0,0.004,
+translated_imo_2002_p2a,proved,True,0,0.0,
+translated_imo_2002_p2b,proved,True,0,0.0,
+translated_imo_2003_p4,proved,True,0,0.0,
+translated_imo_2004_p1,proved,True,0,0.0,
+translated_imo_2004_p5,proved,True,0,0.0,
+translated_imo_2005_p5,proved,True,0,0.001,
+translated_imo_2007_p4,proved,True,0,0.001,
+translated_imo_2008_p1a,proved,True,0,0.001,
+translated_imo_2008_p1b,proved,True,1,0.011,x1 = circle x1 b1 c1 c2
+translated_imo_2008_p6,proved,True,14,0.077,"x1 = on_line x1 a c, on_line x1 k i1; x2 = mirror x2 c f1; x3 = on_pline x3 o f2 i2, on_line x3 x1 x2"
+translated_imo_2009_p2,proved,True,0,0.0,
+translated_imo_2010_p2,proved,True,30,0.045,"x1 = on_line x1 d e, on_line x1 b c"
+translated_imo_2010_p4,proved,True,0,0.0,
+translated_imo_2011_p6,proved,True,8,0.044,"x1 = on_circum x1 pb a1 pc, on_circum x1 b pa b1"
+translated_imo_2012_p1,proved,True,0,0.0,
+translated_imo_2012_p5,proved,True,1,0.004,"x1 = on_line x1 x d, on_circle x1 b k"
+translated_imo_2013_p4,proved,True,0,0.0,
+translated_imo_2014_p4,proved,True,0,0.0,
+translated_imo_2015_p3,proved,True,0,0.001,
+translated_imo_2015_p4,proved,True,0,0.001,
+translated_imo_2016_p1,proved,True,0,0.0,
+translated_imo_2017_p4,proved,True,0,0.0,
+translated_imo_2018_p1,proved,True,0,0.0,
+translated_imo_2019_p2,proved,True,7,0.009,"x1 = on_line x1 p b1, on_line x1 b a1; x2 = on_line x2 a1 q, on_line x2 b1 c"
+translated_imo_2019_p6,proved,True,0,0.001,
+translated_imo_2020_p1,proved,True,50,0.061,"x1 = on_line x1 b u, on_line x1 y a; x2 = on_line x2 y x1, on_line x2 c o"
+translated_imo_2021_p3,proved,True,429,0.306,"x1 = reflect x1 e a d; x2 = on_circle x2 a f, on_line x2 a x; x3 = reflect x3 d o1 y; x4 = reflect x4 c o1 d"
+translated_imo_2022_p4,proved,True,0,0.0,

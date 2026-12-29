@@ -23,6 +23,10 @@ pub fn relay(ch: std.sync.Channel<galoa.engine.events.Event>, inbox: std.sync.Ch
     }
 }
 pub fn system() -> (u64, bool) needs { galoa.host.Vars, std.sys.Process } {
+    if std.os.target_os() != 0 {
+        let o = galoa.host.Vars.os("system", [])
+        return if o.len() < 2 { (0, false) } else { (galoa.engine.util.num(o[0]) ?? 0, !o[1].is_empty()) }
+    }
     let l = ""
     for v in ["LC_ALL", "LC_MESSAGES", "LANG"] { if l.is_empty() { l = galoa.host.variable(v) } }
     let c = std.sys.command("gsettings")

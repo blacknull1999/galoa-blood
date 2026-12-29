@@ -3,90 +3,142 @@ on:
   push:
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 env:
   BLOOD: 0.0.26
   BLOOD_REF: 0dcfb4400455bcd96ef6f35d074b9a689cb73e7c
+  APP: galoa-app
 jobs:
-  unix:
+  test:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04, macos-15, windows-2025]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/blood
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core fonts-wqy-microhei
+      - run: blood check
+      - run: blood test
+
+  linux:
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - name: Install Blood
+      - uses: ./.github/actions/blood
+      - run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core fonts-wqy-microhei xvfb x11-apps imagemagick
+      - name: Build
         run: |
-          curl -fsSL --retry 3 -o install.sh "https://raw.githubusercontent.com/anomalyco/blood/$BLOOD_REF/tools/install/install.sh"
-          sh install.sh --version "$BLOOD"
-          rm install.sh
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-      - run: blood check
-        working-directory: app
-      - run: blood test
-        working-directory: porism
-      - run: blood test
-        working-directory: app
-      - run: blood build --release -o ../galoa
-        working-directory: app
+          blood build app --release -o "$APP"
+          "./$APP" --pack package
+          tar -C package -czf "$APP-linux.tar.gz" "$APP"
       - name: Command line, MCP and HTTP
-        env:
-          GALOA_DATA: ${{ github.workspace }}/data
-          GALOA_TOKEN: 0123456789abcdef0123
+        run: bash .github/cli.sh "./$APP"
+      - name: Install and uninstall
         run: |
-          ./galoa version
-          ./galoa status --json | grep -q '"version":"0.1.0"'
-          ./galoa voices | grep -q "Ngọc Linh"
-          (echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'; sleep 2) | ./galoa mcp | grep -q lean_search
-          ./galoa serve --port 8733 &
-          sleep 3
-          curl -fsS -H "Authorization: Bearer $GALOA_TOKEN" -d '{}' http://127.0.0.1:8733/v1/list | grep -q problems
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8733/v1)" = 401
-          kill %1
+          mkdir trial && tar -C trial -xf "$APP-linux.tar.gz"
+          export EXE="$HOME/.local/share/$APP/$APP"
+          xvfb-run -a -s "-screen 0 1280x900x24" bash -ec 'trial/$APP; sleep 4; test "$(pgrep -xc "${APP:0:15}")" = 1; import -window root window.png; "$EXE" --uninstall --yes; sleep 1; test ! -e "$EXE"'
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: window-linux
+          path: window.png
       - uses: actions/upload-artifact@v7
         with:
-          name: galoa-${{ matrix.os }}
-          path: galoa
+          name: galoa-app-linux
+          path: galoa-app-linux.tar.gz
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/blood
+      - name: Build for Apple and Intel chips
+        run: |
+          blood build app --release --target macos-arm64 -o arm &
+          blood build app --release --target macos-x64 -o intel
+          wait %1
+          lipo -create arm intel -output "$APP"
+          "./$APP" --pack package
+          codesign --force -s - package/*.app
+          ditto -c -k --keepParent package/*.app "$APP-macos.zip"
+      - name: Command line, MCP and HTTP
+        run: bash .github/cli.sh "./$APP"
+      - name: Install and uninstall
+        run: |
+          mkdir trial && tar -C trial -xf "$APP-macos.zip"
+          trial/*.app/Contents/MacOS/$APP; sleep 6
+          EXE=$(ls "$HOME"/Applications/*.app/Contents/MacOS/$APP)
+          screencapture -x window.png || true
+          ls ~/Library/Logs/DiagnosticReports/ | grep galoa && cat ~/Library/Logs/DiagnosticReports/galoa* | head -150 || true
+          test "$(pgrep -x "$APP" | wc -l | tr -d ' ')" = 1
+          osascript -e 'tell application "System Events" to keystroke "Hello 1+1=2"' || true
+          sleep 1; screencapture -x typed.png || true
+          "$EXE" --uninstall --yes; sleep 2; test ! -e "$EXE"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: window-macos
+          path: |
+            window.png
+            typed.png
+      - uses: actions/upload-artifact@v7
+        with:
+          name: galoa-app-macos
+          path: galoa-app-macos.zip
           if-no-files-found: error
 
   windows:
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - name: Install Blood
+      - uses: ./.github/actions/blood
+      - name: Build
         run: |
-          Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/$env:BLOOD_REF/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP\install.ps1"
-          & "$env:RUNNER_TEMP\install.ps1" -Version $env:BLOOD -InstallRoot "$env:RUNNER_TEMP\blood" -NoPathUpdate
-          "$env:RUNNER_TEMP\blood\bin" >> $env:GITHUB_PATH
-      - run: blood check
-        working-directory: app
-      - run: blood build --release -o ..\galoa.exe
-        working-directory: app
-      - run: blood test
-        working-directory: app
-      - run: blood test
-        working-directory: porism
+          blood build app --release -o "$env:APP-Setup.exe"
+          if ($LASTEXITCODE) { exit 1 }
       - name: Command line, MCP and HTTP
-        env:
-          GALOA_DATA: ${{ github.workspace }}\data
-          GALOA_TOKEN: 0123456789abcdef0123
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          ./galoa.exe version
-          if (-not (./galoa.exe status --json | Select-String '"version":"0.1.0"')) { throw "status" }
-          if (-not ('{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./galoa.exe mcp | Select-String lean_search)) { throw "mcp" }
-          $api = Start-Process ./galoa.exe -ArgumentList serve, --port, 8733 -PassThru
-          Start-Sleep 3
-          Invoke-RestMethod http://127.0.0.1:8733/v1/list -Method Post -Body '{}' -Headers @{ Authorization = "Bearer $env:GALOA_TOKEN" }
-          Stop-Process -Id $api.Id
+        shell: bash
+        run: bash .github/cli.sh "./$APP-Setup.exe"
+      - name: Install and uninstall
+        run: .github/install.ps1
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: galoa-windows
-          path: galoa.exe
+          name: window-windows
+          path: "*.png"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: galoa-app-Setup
+          path: galoa-app-Setup.exe
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, windows, linux, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: package
+          pattern: galoa-app-*
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(sed -n 's/^    version: "\(.*\)"$/\1/p' app/package.blood)
+          test "$GITHUB_REF_NAME" = "v$V" || { echo "The tag must be v$V"; exit 1; }
+          gh release create "$GITHUB_REF_NAME" package/* --title "$GITHUB_REF_NAME" --generate-notes

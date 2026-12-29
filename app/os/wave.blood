@@ -1,0 +1,275 @@
+namespace galoa.os.wave
+
+const HEAD: u64 = 48
+const PIECES: u64 = 40
+const PIECE: u64 = 3200
+const ROOM: u64 = 16000
+const EVERY: u64 = 0xffffffff
+struct Sent { p: u64, n: u64 }
+pub struct Deck { ear: u64 = 0, tape: u64 = 0, next: u64 = 0, aec: u64 = 0, cup: u64 = 0, out: u64 = 0, on: Vec<Sent> = [], done: u64 = 0 }
+@target(os: "windows")
+pub shareable extern service Cup {
+    @c_symbol("galoa_cup_query") fn query() -> std.ffi.CFn<fn(u64, u64, u64) -> u32>;
+    @c_symbol("galoa_cup_count") fn count() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("galoa_cup_set") fn set() -> std.ffi.CFn<fn(u64, u32) -> u32>;
+    @c_symbol("galoa_cup_most") fn most() -> std.ffi.CFn<fn(u64, u64) -> u32>;
+    @c_symbol("galoa_cup_get") fn get() -> std.ffi.CFn<fn(u64, u64, u64) -> u32>;
+}
+fn store(p: u64, v: u64, n: u64) needs { galoa.os.raw.Raw } {
+    let b = galoa.os.raw.zero(n)
+    galoa.os.raw.put(mut b, 0, v, n)
+    let _ = galoa.os.raw.Raw.poke(p, b, n)
+}
+fn fetch(p: u64, n: u64) -> u64 needs { galoa.os.raw.Raw } { galoa.os.raw.get(galoa.os.raw.load(p, n), 0, n) }
+@target(os: "windows")
+@c_fn("galoa_cup_query")
+fn cup_query(b: u64, id: u64, o: u64) -> u32 {
+    provide { galoa.os.raw.Raw } { store(o, b, 8) }
+    0
+}
+@target(os: "windows")
+@c_fn("galoa_cup_count")
+fn cup_count(b: u64) -> u32 { 1 }
+@target(os: "windows")
+@c_fn("galoa_cup_set")
+fn cup_set(b: u64, n: u32) -> u32 {
+    provide { galoa.os.raw.Raw } { store(b + 8, n.to_u64(), 4) }
+    0
+}
+@target(os: "windows")
+@c_fn("galoa_cup_most")
+fn cup_most(b: u64, n: u64) -> u32 {
+    provide { galoa.os.raw.Raw } { store(n, ROOM, 4) }
+    0
+}
+@target(os: "windows")
+@c_fn("galoa_cup_get")
+fn cup_get(b: u64, p: u64, n: u64) -> u32 {
+    provide { galoa.os.raw.Raw } {
+        if p != 0 { store(p, b + 16, 8) }
+        if n != 0 { store(n, fetch(b + 8, 4), 4) }
+    }
+    0
+}
+fn format(rate: u64) -> Vec<u8> {
+    let f = galoa.os.raw.zero(18)
+    galoa.os.raw.put(mut f, 0, 1, 2)
+    galoa.os.raw.put(mut f, 2, 1, 2)
+    galoa.os.raw.put(mut f, 4, rate, 4)
+    galoa.os.raw.put(mut f, 8, rate * 2, 4)
+    galoa.os.raw.put(mut f, 12, 2, 2)
+    galoa.os.raw.put(mut f, 14, 16, 2)
+    f
+}
+fn heard(b: Vec<u8>, mut o: Vec<f32>) {
+    for i in 0..b.len() / 2 {
+        let v = b[i * 2].to_i32() + b[i * 2 + 1].to_i32() * 256
+        o.push((if v >= 32768 { v - 65536 } else { v }).to_f32() / 32768.0)
+    }
+}
+fn spoken(x: Vec<f32>) -> Vec<u8> {
+    let b: Vec<u8> = []
+    for v in x {
+        let n = (v.clamp(-1.0, 1.0) * 32767.0).to_i32()
+        let u = if n < 0 { n + 65536 } else { n }
+        b.push((u % 256).to_u8())
+        b.push((u / 256).to_u8())
+    }
+    b
+}
+test "samples keep their value" {
+    let o: Vec<f32> = []
+    heard(spoken([0.0, 0.5, -0.5, 1.0, -1.0]), mut o)
+    assert o.len() == 5 && (o[1] - 0.5).abs() < 0.001 && (o[2] + 0.5).abs() < 0.001 && o[3] > 0.99 && o[4] < -0.99
+}
+fn mm(n: str, a: Vec<u64>) -> u64 needs { galoa.os.win.W } { galoa.os.win.go("winmm.dll", n, a) & 0xffffffff }
+fn fresh(n: u64) -> u64 needs { galoa.os.win.W } { galoa.os.win.kernel("GlobalAlloc", [0x40, n]) }
+fn toss(p: u64) needs { galoa.os.win.W } { let _ = galoa.os.win.kernel("GlobalFree", [p]) }
+fn Deck.hush(mut t: Deck) needs { galoa.os.win.W, galoa.os.raw.Raw } {
+    if t.ear == 0 { return }
+    let _ = mm("waveInReset", [t.ear])
+    for i in 0..PIECES { let _ = mm("waveInUnprepareHeader", [t.ear, t.tape + i * (HEAD + PIECE), HEAD]) }
+    let _ = mm("waveInClose", [t.ear])
+    toss(t.tape)
+    t.ear = 0
+}
+fn Deck.mic(mut t: Deck) -> bool needs { galoa.os.win.W, galoa.os.raw.Raw } {
+    t.hush()
+    let f = format(16000)
+    let o = galoa.os.raw.zero(8)
+    let bad = mm("waveInOpen", [galoa.os.raw.at(mut o), EVERY, galoa.os.raw.at(mut f), 0, 0, 0]) != 0
+    let h = galoa.os.raw.get(o, 0, 8)
+    galoa.os.raw.keep((f, o))
+    if bad { return false }
+    t.ear = h
+    t.next = 0
+    t.tape = fresh(PIECES * (HEAD + PIECE))
+    for i in 0..PIECES {
+        let p = t.tape + i * (HEAD + PIECE)
+        store(p, p + HEAD, 8)
+        store(p + 8, PIECE, 4)
+        let _ = mm("waveInPrepareHeader", [h, p, HEAD])
+        let _ = mm("waveInAddBuffer", [h, p, HEAD])
+    }
+    if mm("waveInStart", [h]) == 0 { return true }
+    t.hush()
+    false
+}
+fn Deck.take(mut t: Deck, last: bool) -> Vec<f32> needs { galoa.os.win.W, galoa.os.raw.Raw } {
+    let o: Vec<f32> = []
+    if t.ear == 0 { return o }
+    if last { let _ = mm("waveInReset", [t.ear]) }
+    for _ in 0..PIECES {
+        let p = t.tape + t.next * (HEAD + PIECE)
+        let flags = fetch(p + 24, 4)
+        if flags & 1 == 0 { break }
+        heard(galoa.os.raw.load(p + HEAD, fetch(p + 12, 4)), mut o)
+        t.next = (t.next + 1) % PIECES
+        if last { store(p + 24, flags - 1, 4) } else { let _ = mm("waveInAddBuffer", [t.ear, p, HEAD]) }
+    }
+    o
+}
+fn Deck.busy(mut t: Deck) -> bool needs { galoa.os.win.W, galoa.os.raw.Raw } {
+    while !t.on.is_empty() {
+        let p = t.on[0].p
+        if fetch(p + 24, 4) & 1 == 0 { return true }
+        let _ = mm("waveOutUnprepareHeader", [t.out, p, HEAD])
+        t.done += t.on[0].n
+        toss(p)
+        let _ = try t.on.remove(0)
+    }
+    false
+}
+fn Deck.play(mut t: Deck, x: Vec<f32>) -> bool needs { galoa.os.win.W, galoa.os.raw.Raw } {
+    if t.out == 0 { return false }
+    let _ = t.busy()
+    let b = spoken(x)
+    let p = fresh(HEAD + b.len())
+    if p == 0 { return false }
+    let _ = galoa.os.raw.Raw.poke(p + HEAD, b, b.len())
+    store(p, p + HEAD, 8)
+    store(p + 8, b.len(), 4)
+    let _ = mm("waveOutPrepareHeader", [t.out, p, HEAD])
+    if mm("waveOutWrite", [t.out, p, HEAD]) != 0 {
+        let _ = mm("waveOutUnprepareHeader", [t.out, p, HEAD])
+        toss(p)
+        return false
+    }
+    t.on.push(Sent { p, n: x.len() })
+    true
+}
+fn Deck.stop(mut t: Deck) needs { galoa.os.win.W, galoa.os.raw.Raw } {
+    if t.out == 0 { return }
+    let _ = mm("waveOutReset", [t.out])
+    let _ = mm("waveOutRestart", [t.out])
+    let _ = t.busy()
+}
+fn Deck.close(mut t: Deck) needs { galoa.os.win.W, galoa.os.raw.Raw } {
+    if t.out == 0 { return }
+    t.stop()
+    let _ = mm("waveOutClose", [t.out])
+    t.out = 0
+    t.on = []
+}
+fn Deck.open(mut t: Deck, rate: u64) -> bool needs { galoa.os.win.W, galoa.os.raw.Raw } {
+    t.close()
+    let f = format(rate)
+    let o = galoa.os.raw.zero(8)
+    let ok = mm("waveOutOpen", [galoa.os.raw.at(mut o), EVERY, galoa.os.raw.at(mut f), 0, 0, 0]) == 0
+    if ok { t.out = galoa.os.raw.get(o, 0, 8) }
+    t.done = 0
+    galoa.os.raw.keep((f, o))
+    ok
+}
+fn Deck.deaf(mut t: Deck) needs { galoa.os.win.W, galoa.os.raw.Raw } {
+    if t.aec == 0 { return }
+    let _ = galoa.os.win.com(t.aec, 19, [])
+    let _ = galoa.os.win.com(t.aec, 2, [])
+    toss(t.cup)
+    t.aec = 0
+}
+fn adjust(s: u64, id: u64, kind: u64, v: u64) -> u64 needs { galoa.os.win.W, galoa.os.raw.Raw } {
+    let k = galoa.os.win.guid("6f52c567-0360-4bd2-9617-ccbf1421c939")
+    k.append_move(galoa.os.raw.zero(4))
+    galoa.os.raw.put(mut k, 16, id, 4)
+    let x = galoa.os.raw.zero(24)
+    galoa.os.raw.put(mut x, 0, kind, 8)
+    galoa.os.raw.put(mut x, 8, v, 8)
+    let r = galoa.os.win.com(s, 6, [galoa.os.raw.at(mut k), galoa.os.raw.at(mut x)]) & 0xffffffff
+    galoa.os.raw.keep((k, x))
+    r
+}
+fn Deck.echo(mut t: Deck) -> bool needs { Cup, galoa.os.win.W, galoa.os.raw.Raw } {
+    t.deaf()
+    let _ = galoa.os.win.go("ole32.dll", "CoInitializeEx", [0, 0])
+    let o = galoa.os.win.create("745057c7-f353-4f2d-a7ee-58434477730e", "d8ad0f58-5494-4102-97c5-ec798e59bcf4")
+    if o == 0 { return false }
+    t.aec = o
+    t.cup = fresh(16 + ROOM + 48)
+    let v = t.cup + 16 + ROOM
+    let l = [Cup.query().raw(), Cup.count().raw(), Cup.count().raw(), Cup.set().raw(), Cup.most().raw(), Cup.get().raw()]
+    for i in 0..6u64 { store(v + i * 8, l[i], 8) }
+    store(t.cup, v, 8)
+    let s = galoa.os.win.cast(o, "886d8eeb-8cf2-4446-8d02-cdba1dbdcf99")
+    let bad = s == 0
+    if !bad {
+        bad = adjust(s, 2, 3, 0) != 0
+        let _ = adjust(s, 5, 11, 0xffff)
+        let _ = adjust(s, 9, 11, 0xffff)
+        let _ = galoa.os.win.com(s, 2, [])
+    }
+    if !bad {
+        let f = format(16000)
+        let m = galoa.os.win.guid("73647561-0000-0010-8000-00aa00389b71")
+        m.append_move(galoa.os.win.guid("00000001-0000-0010-8000-00aa00389b71"))
+        m.append_move(galoa.os.raw.zero(12))
+        m.append_move(galoa.os.win.guid("05589f81-c356-11ce-bf01-00aa0055595a"))
+        m.append_move(galoa.os.raw.zero(28))
+        galoa.os.raw.put(mut m, 32, 1, 4)
+        galoa.os.raw.put(mut m, 40, 2, 4)
+        galoa.os.raw.put(mut m, 72, 18, 4)
+        galoa.os.raw.put(mut m, 80, galoa.os.raw.at(mut f), 8)
+        bad = galoa.os.win.com(o, 9, [0, galoa.os.raw.at(mut m), 0]) & 0xffffffff != 0
+        if !bad { bad = galoa.os.win.com(o, 18, []) & 0xffffffff != 0 }
+        galoa.os.raw.keep((f, m))
+    }
+    if bad { t.deaf() }
+    !bad
+}
+fn Deck.sip(mut t: Deck) -> Option<Vec<f32>> needs { galoa.os.win.W, galoa.os.raw.Raw } {
+    if t.aec == 0 { return .None }
+    let x: Vec<f32> = []
+    loop {
+        store(t.cup + 8, 0, 4)
+        let d = galoa.os.raw.zero(40)
+        galoa.os.raw.put(mut d, 0, t.cup, 8)
+        let p = galoa.os.raw.at(mut d)
+        let r = galoa.os.win.com(t.aec, 22, [0, 1, p, p + 32]) & 0xffffffff
+        let more = galoa.os.raw.get(d, 8, 4) & 0x1000000 != 0
+        galoa.os.raw.keep(d)
+        if r >= 0x80000000 { return .None }
+        heard(galoa.os.raw.load(t.cup + 16, fetch(t.cup + 8, 4)), mut x)
+        if !more { return .Some(x) }
+    }
+}
+pub layer Live(m: std.sync.Shared<std.sync.Mutex<Deck>>): galoa.os.sound.Sound needs { Cup, galoa.os.win.W, galoa.os.raw.Raw } {
+    fn mic() -> bool { m.with_mutex { mut t => t.mic() } }
+    fn mic_read(last: bool) -> Vec<f32> { m.with_mutex { mut t => t.take(last) } }
+    fn mic_close() { m.with_mutex { mut t => t.hush() } }
+    fn echo() -> bool { m.with_mutex { mut t => t.echo() } }
+    fn echo_read() -> Option<Vec<f32>> { m.with_mutex { mut t => t.sip() } }
+    fn echo_close() { m.with_mutex { mut t => t.deaf() } }
+    fn out(rate: u64) -> bool { m.with_mutex { mut t => t.open(rate) } }
+    fn play(x: Vec<f32>) -> bool { m.with_mutex { mut t => t.play(x) } }
+    fn busy() -> bool { m.with_mutex { mut t => t.busy() } }
+    fn done() -> u64 {
+        m.with_mutex { mut t =>
+            let _ = t.busy()
+            t.done
+        }
+    }
+    fn reset() { m.with_mutex { mut t => t.done = 0 } }
+    fn stop() { m.with_mutex { mut t => t.stop() } }
+    fn pause(on: bool) { m.with_mutex { mut t => if t.out != 0 { let _ = mm(if on { "waveOutPause" } else { "waveOutRestart" }, [t.out]) } } }
+    fn out_close() { m.with_mutex { mut t => t.close() } }
+}

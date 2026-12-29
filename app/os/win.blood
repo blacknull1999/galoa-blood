@@ -1,0 +1,599 @@
+namespace galoa.os.win
+
+const WAKE: u32 = 0x8001
+const ACTIVE: u32 = 0x8002
+const FRAME: u32 = 0x8003
+const CLOSE: u32 = 0x8004
+const FREE: u32 = 0x8005
+const HKCU: u64 = 0xffffffff80000001
+const ID: str = "galoa-app"
+const NAME: str = "Galoa"
+@target(os: "windows")
+pub shareable extern service W {
+    fn load(@ptr n: [u8]) -> u64 = "LoadLibraryA";
+    fn find(h: u64, @ptr n: [u8]) -> u64 = "GetProcAddress";
+    @indirect fn call(fp: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64, k: u64, l: u64) -> u64;
+    @c_symbol("galoa_win_proc") fn proc() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u64>;
+}
+@target(os: "windows")
+pub shareable extern service Q {
+    fn pass(h: u64, m: u32, w: u64, l: u64) -> u64 = "DefWindowProcW";
+    fn post(h: u64, m: u32, w: u64, l: u64) -> i32 = "PostMessageW";
+}
+@target(os: "windows")
+@c_fn("galoa_win_proc")
+fn proc(h: u64, m: u32, w: u64, l: u64) -> u64 {
+    provide { Q } {
+        if m == 0x20 && l & 0xffff == 1 { return 1 }
+        if m == 2 { return 0 }
+        let to: u32 = if m == 0x10 { CLOSE } else if m == 0x2e0 || m == 0x7e { FRAME } else if m == 0x215 { FREE } else if m == 6 { ACTIVE } else { 0 }
+        if to != 0 { let _ = Q.post(h, to, w & 0xffff, 0) }
+        if to != 0 && to != ACTIVE { return 0 }
+        Q.pass(h, m, w, l)
+    }
+}
+pub fn vt(fp: u64, a: Vec<u64>) -> u64 needs { W } {
+    let b = a.clone()
+    while b.len() < 12 { b.push(0) }
+    W.call(fp, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11])
+}
+pub fn go(lib: str, name: str, a: Vec<u64>) -> u64 needs { W } {
+    let f = W.find(W.load(galoa.os.raw.cstr(lib)), galoa.os.raw.cstr(name))
+    if f == 0 { 0 } else { vt(f, a) }
+}
+pub fn user(n: str, a: Vec<u64>) -> u64 needs { W } { go("user32.dll", n, a) }
+pub fn kernel(n: str, a: Vec<u64>) -> u64 needs { W } { go("kernel32.dll", n, a) }
+fn yes(v: u64) -> bool { v & 0xffffffff != 0 }
+fn word(v: u64) -> i32 { let x = v & 0xffff; if x >= 0x8000 { x.to_i32() - 0x10000 } else { x.to_i32() } }
+fn read(p: u64) -> str needs { galoa.os.raw.Raw } {
+    let b: Vec<u8> = []
+    let i = p
+    while p != 0 {
+        let c = galoa.os.raw.load(i, 2)
+        if c[0] == 0 && c[1] == 0 { break }
+        b.append_move(c)
+        i += 2
+    }
+    galoa.os.raw.unwide(b, 0)
+}
+pub fn guid(s: str) -> Vec<u8> {
+    let r = galoa.engine.store.raw(s.replace("-", "")) ?? []
+    if r.len() != 16 { return galoa.os.raw.zero(16) }
+    let o: Vec<u8> = []
+    for i in [3u64, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15] { o.push(r[i]) }
+    o
+}
+test "class ids" { assert guid("00021401-0000-0000-C000-000000000046")[0..5].to_vec() == [1, 0x14, 2, 0, 0] }
+
+pub struct Win { h: u64, dc: u64 = 0, bmp: u64 = 0, bits: u64 = 0, size: (i32, i32) = none(), at: (i32, i32) = none(), drag: Option<(i32, i32)> = .None, high: u32 = 0 }
+fn none() -> (i32, i32) { (0, 0) }
+fn area(p: (i32, i32)) -> (i32, i32, i32, i32) needs { W, galoa.os.raw.Raw } {
+    let at = (galoa.os.raw.wrap(p.0) & 0xffffffff) | (galoa.os.raw.wrap(p.1) & 0xffffffff) << 32
+    let b = galoa.os.raw.zero(40)
+    galoa.os.raw.put(mut b, 0, 40, 4)
+    let _ = user("GetMonitorInfoW", [user("MonitorFromPoint", [at, 2]), galoa.os.raw.at(mut b)])
+    let r = (galoa.os.raw.int(b, 20), galoa.os.raw.int(b, 24), galoa.os.raw.int(b, 28), galoa.os.raw.int(b, 32))
+    galoa.os.raw.keep(b)
+    r
+}
+fn dpi(h: u64) -> f32 needs { W } { std.num.max(user("GetDpiForWindow", [h]) & 0xffffffff, 96).to_f32() / 96.0 }
+fn pointer() -> (i32, i32) needs { W, galoa.os.raw.Raw } {
+    let b = galoa.os.raw.zero(8)
+    let _ = user("GetCursorPos", [galoa.os.raw.at(mut b)])
+    let p = (galoa.os.raw.int(b, 0), galoa.os.raw.int(b, 4))
+    galoa.os.raw.keep(b)
+    p
+}
+fn Win.place(mut t: Win) needs { W, galoa.os.raw.Raw } {
+    let a = area(t.at)
+    let m = (galoa.ui.app.M * dpi(t.h)).round().to_i32()
+    let x = galoa.os.stage.fit(t.at.0, t.size.0, a.0 - m, a.2 + m)
+    let y = galoa.os.stage.fit(t.at.1, t.size.1, a.1 - m, a.3 + m)
+    if t.drag is .None { t.at = (x, y) }
+    let b = galoa.os.raw.zero(32)
+    let p = galoa.os.raw.at(mut b)
+    let l: [i32; 6] = [x, y, t.size.0, t.size.1, 0, 0]
+    for i in 0..6u64 { galoa.os.raw.put(mut b, i * 4, galoa.os.raw.wrap(l[i]) & 0xffffffff, 4) }
+    galoa.os.raw.put(mut b, 24, 0x1ff0000, 4)
+    let _ = user("UpdateLayeredWindow", [t.h, 0, p, p + 8, t.dc, p + 16, 0, p + 24, 2])
+    galoa.os.raw.keep(b)
+}
+fn Win.sheet(mut t: Win, w: i32, h: i32) needs { W, galoa.os.raw.Raw } {
+    if t.dc == 0 { t.dc = go("gdi32.dll", "CreateCompatibleDC", [0]) }
+    let b = galoa.os.raw.zero(56)
+    galoa.os.raw.put(mut b, 0, 40, 4)
+    galoa.os.raw.put(mut b, 4, w.to_u64(), 4)
+    galoa.os.raw.put(mut b, 8, galoa.os.raw.wrap(0 - h) & 0xffffffff, 4)
+    galoa.os.raw.put(mut b, 12, 1, 2)
+    galoa.os.raw.put(mut b, 14, 32, 2)
+    let p = galoa.os.raw.at(mut b)
+    let bmp = go("gdi32.dll", "CreateDIBSection", [0, p, 0, p + 48, 0, 0])
+    t.bits = galoa.os.raw.get(b, 48, 8)
+    let _ = go("gdi32.dll", "SelectObject", [t.dc, bmp])
+    if t.bmp != 0 { let _ = go("gdi32.dll", "DeleteObject", [t.bmp]) }
+    t.bmp = bmp
+    t.size = (w, h)
+    galoa.os.raw.keep(b)
+}
+pub layer View(m: std.sync.Shared<std.sync.Mutex<Win>>): galoa.os.stage.Host needs { W, galoa.os.raw.Raw } {
+    fn scale() -> f32 { m.with_mutex { mut t => dpi(t.h) } }
+    fn room() -> (i32, i32) {
+        m.with_mutex { mut t =>
+            let a = area(t.at)
+            (a.2 - a.0, a.3 - a.1)
+        }
+    }
+    fn present(px: Vec<u32>, w: i32, h: i32) {
+        m.with_mutex { mut t =>
+            if t.size != (w, h) { t.sheet(w, h) }
+            if t.bits != 0 { let _ = galoa.os.raw.Raw.paint(t.bits, px, px.len() * 4) }
+            t.place()
+        }
+    }
+    fn cursor(k: u64) { let _ = user("SetCursor", [user("LoadCursorW", [0, if k == galoa.os.stage.TEXT { 32513 } else if k == galoa.os.stage.HAND { 32649 } else { 32512 }])]) }
+    fn small() { m.with_mutex { mut t => { let _ = user("ShowWindow", [t.h, 6]) } } }
+    fn drag() {
+        m.with_mutex { mut t =>
+            let p = pointer()
+            t.drag = .Some((p.0 - t.at.0, p.1 - t.at.1))
+        }
+    }
+    fn copy(s: str) {
+        m.with_mutex { mut t =>
+            let w = galoa.os.raw.wide(s.replace("\r\n", "\n").replace("\n", "\r\n"))
+            if yes(user("OpenClipboard", [t.h])) {
+                let _ = user("EmptyClipboard", [])
+                let g = kernel("GlobalAlloc", [2, w.len()])
+                if g != 0 {
+                    let _ = galoa.os.raw.Raw.poke(kernel("GlobalLock", [g]), w, w.len())
+                    let _ = kernel("GlobalUnlock", [g])
+                    let _ = user("SetClipboardData", [13, g])
+                }
+                let _ = user("CloseClipboard", [])
+            }
+        }
+    }
+    fn paste() -> Option<str> {
+        m.with_mutex { mut t =>
+            let o: Option<str> = .None
+            if yes(user("OpenClipboard", [t.h])) {
+                let g = user("GetClipboardData", [13])
+                if g != 0 {
+                    o = .Some(read(kernel("GlobalLock", [g])).replace("\r\n", "\n"))
+                    let _ = kernel("GlobalUnlock", [g])
+                }
+                let _ = user("CloseClipboard", [])
+            }
+            o
+        }
+    }
+    fn caret(r: galoa.ui.geom.R) {
+        m.with_mutex { mut t =>
+            let c = go("imm32.dll", "ImmGetContext", [t.h])
+            if c != 0 {
+                let b = galoa.os.raw.zero(28)
+                galoa.os.raw.put(mut b, 0, 2, 4)
+                galoa.os.raw.put(mut b, 4, std.num.max(r.x, 0.0).to_u64(), 4)
+                galoa.os.raw.put(mut b, 8, std.num.max(r.y, 0.0).to_u64(), 4)
+                let _ = go("imm32.dll", "ImmSetCompositionWindow", [c, galoa.os.raw.at(mut b)])
+                let _ = go("imm32.dll", "ImmReleaseContext", [t.h, c])
+                galoa.os.raw.keep(b)
+            }
+        }
+    }
+}
+pub fn open() -> Win needs { W, galoa.os.raw.Raw } {
+    let _ = user("SetProcessDpiAwarenessContext", [galoa.os.raw.wrap(-4)])
+    let inst = kernel("GetModuleHandleW", [0])
+    let name = galoa.os.raw.wide(ID)
+    let title = galoa.os.raw.wide(NAME)
+    let c = galoa.os.raw.zero(72)
+    galoa.os.raw.put(mut c, 8, W.proc().raw(), 8)
+    galoa.os.raw.put(mut c, 24, inst, 8)
+    galoa.os.raw.put(mut c, 32, user("LoadIconW", [inst, 1]), 8)
+    galoa.os.raw.put(mut c, 64, galoa.os.raw.at(mut name), 8)
+    let _ = user("RegisterClassW", [galoa.os.raw.at(mut c)])
+    let h = user("CreateWindowExW", [0xc0000, galoa.os.raw.at(mut name), galoa.os.raw.at(mut title), 0x800a0000, 0, 0, 10, 10, 0, 0, inst, 0])
+    galoa.os.raw.keep((c, name, title))
+    Win { h }
+}
+pub fn shut(t: Win) needs { W } { let _ = user("DestroyWindow", [t.h]) }
+pub fn Win.handle(t: Win) -> u64 { t.h }
+pub layer Wire(h: u64): galoa.os.screen.Bell needs { Q } { fn ring(k: u8) { let _ = Q.post(h, WAKE, k.to_u64(), 0) } }
+fn front(h: u64) needs { W } {
+    if yes(user("IsIconic", [h])) { let _ = user("ShowWindow", [h, 9]) }
+    let _ = user("SetForegroundWindow", [h])
+}
+fn held(k: u64) -> bool needs { W } { user("GetKeyState", [k]) & 0x8000 != 0 }
+fn key(w: u64, l: u64) -> Option<galoa.os.stage.In> needs { W } {
+    let shift = held(0x10)
+    let ctrl = held(0x11) && !held(0x12)
+    if w == 0x0d { return if l >> 30 & 1 == 0 { .Some(.Key(.Enter, shift)) } else { .Some(.Move(-1.0, -1.0)) } }
+    if w == 9 { return .Some(.Key(.Tab, shift)) }
+    if w == 0x1b { return .Some(.Key(.Esc, false)) }
+    if w == 8 { return if ctrl { .Some(.Erase(.WordLeft)) } else { .Some(.Key(.Back, false)) } }
+    if w == 0x2e { return if ctrl { .Some(.Erase(.WordRight)) } else { .Some(.Key(.Delete, false)) } }
+    if ctrl && w >= 0x41 && w <= 0x5a { return .Some(.Short(w.to_u32() + 32)) }
+    let m: galoa.os.edit.Move = if w == 0x25 { if ctrl { .WordLeft } else { .Left } } else if w == 0x27 { if ctrl { .WordRight } else { .Right } } else if w == 0x26 { .Up } else if w == 0x28 { .Down } else if w == 0x24 { if ctrl { .Top } else { .Home } } else if w == 0x23 { if ctrl { .Bottom } else { .End } } else { return .None }
+    .Some(.Key(.Go(m), shift))
+}
+fn Win.char(mut t: Win, c: u32) -> Option<galoa.os.stage.In> {
+    if c >= 0xd800 && c < 0xdc00 {
+        t.high = c
+        return .None
+    }
+    let v = c
+    if c >= 0xdc00 && c < 0xe000 {
+        if t.high == 0 { return .None }
+        v = 0x10000 + ((t.high - 0xd800) << 10) + (c - 0xdc00)
+    }
+    t.high = 0
+    if v < 32 || (v >= 127 && v < 160) { .None } else { .Some(.Text(galoa.engine.util.char(v))) }
+}
+test "two halves make a letter" {
+    let t = Win { h: 0 }
+    assert t.char(0xd83d) is .None
+    match t.char(0xde00) {
+        .Some(.Text(s)) => assert s == "😀"
+        _ => assert false
+    }
+    assert t.char(8) is .None && t.char(0xde00) is .None
+}
+fn Win.free(mut t: Win) needs { W, galoa.os.raw.Raw } {
+    if t.drag is .Some(_) {
+        t.drag = .None
+        t.place()
+    }
+}
+fn Win.hear(mut t: Win, m: u32, w: u64, l: u64) -> Option<galoa.os.stage.In> needs { W, galoa.os.raw.Raw } {
+    let x = word(l).to_f32()
+    let y = word(l >> 16).to_f32()
+    match m {
+        0x200 => {
+            if t.drag is .Some(d) {
+                let p = pointer()
+                t.at = (p.0 - d.0, p.1 - d.1)
+                t.place()
+                return .None
+            }
+            let b = galoa.os.raw.zero(24)
+            galoa.os.raw.put(mut b, 0, 24, 4)
+            galoa.os.raw.put(mut b, 4, 2, 4)
+            galoa.os.raw.put(mut b, 8, t.h, 8)
+            let _ = user("TrackMouseEvent", [galoa.os.raw.at(mut b)])
+            galoa.os.raw.keep(b)
+            .Some(.Move(x, y))
+        }
+        0x201 => {
+            let _ = user("SetCapture", [t.h])
+            .Some(.Down(x, y, w & 4 != 0))
+        }
+        0x202 => {
+            t.free()
+            let _ = user("ReleaseCapture", [])
+            .Some(.Up)
+        }
+        FREE => {
+            t.free()
+            .Some(.Up)
+        }
+        0x2a3 => .Some(.Left)
+        0x20a => .Some(.Wheel(word(w >> 16).to_f32() * 0.5))
+        0x100 => key(w, l)
+        0x102 => t.char(w.to_u32())
+        ACTIVE => .Some(.Active(w != 0))
+        FRAME => .Some(.Frame)
+        CLOSE => .Some(.Quit)
+        _ => .None
+    }
+}
+pub layer Turn(m: std.sync.Shared<std.sync.Mutex<Win>>): galoa.os.screen.Loop needs { W, galoa.os.raw.Raw, galoa.os.stage.Host, galoa.host.Vars, std.sys.Clock, std.sys.Fs } { fn run(mut s: galoa.os.stage.Stage, inbox: std.sync.Channel<galoa.engine.events.Event>, out: std.sync.Channel<galoa.engine.events.Cmd>) -> (i32, i32) { run(m, mut s, inbox, out) } }
+fn run(m: std.sync.Shared<std.sync.Mutex<Win>>, mut s: galoa.os.stage.Stage, inbox: std.sync.Channel<galoa.engine.events.Event>, out: std.sync.Channel<galoa.engine.events.Cmd>) -> (i32, i32) needs { W, galoa.os.raw.Raw, galoa.os.stage.Host, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    let (w, h) = s.size()
+    let a = area((0, 0))
+    let want = s.app.spot() ?? ((a.0 + a.2 - w) / 2, (a.1 + a.3 - h) / 2)
+    let id = m.with_mutex { mut t =>
+        t.at = want
+        t.h
+    }
+    s.frame()
+    let _ = user("ShowWindow", [id, 5])
+    let _ = user("SetForegroundWindow", [id])
+    let _ = user("SetFocus", [id])
+    while !s.app.quit {
+        while !s.app.quit {
+            let b = galoa.os.raw.zero(48)
+            let p = galoa.os.raw.at(mut b)
+            if !yes(user("PeekMessageW", [p, 0, 0, 0, 1])) { break }
+            let k = galoa.os.raw.get(b, 8, 4).to_u32()
+            let v = galoa.os.raw.get(b, 16, 8)
+            if k == 0x12 { s.app.quit = true } else if k == WAKE {
+                if v == galoa.os.screen.QUIT.to_u64() { s.app.quit = true } else if v == galoa.os.screen.FRONT.to_u64() { front(id) } else { s.drain(galoa.os.screen.news(inbox)) }
+            } else {
+                let l = galoa.os.raw.get(b, 24, 8)
+                let e: Option<galoa.os.stage.In> = m.with_mutex { mut t => t.hear(k, v, l) }
+                if e is .None { let _ = user("TranslateMessage", [p]) }
+                let _ = user("DispatchMessageW", [p])
+                if e is .Some(e) { s.take(e) }
+            }
+            galoa.os.raw.keep(b)
+            galoa.os.screen.send(mut s, out)
+        }
+        if s.app.quit { break }
+        s.tick()
+        let ms: u64 = if s.wait() is .Some(n) { std.num.min(n, 1000000000000) / 1000000 + 1 } else { 0xffffffff }
+        let _ = user("MsgWaitForMultipleObjectsEx", [0, 0, ms, 0x4ff, 4])
+    }
+    m.with_mutex { mut t => t.at }
+}
+fn blob(name: str, b: Vec<u8>) -> Option<Vec<u8>> needs { W, galoa.os.raw.Raw } {
+    let d = b.clone()
+    let i = galoa.os.raw.zero(32)
+    galoa.os.raw.put(mut i, 0, d.len(), 4)
+    galoa.os.raw.put(mut i, 8, galoa.os.raw.at(mut d), 8)
+    let p = galoa.os.raw.at(mut i)
+    let ok = yes(go("crypt32.dll", name, [p, 0, 0, 0, 0, 1, p + 16]))
+    let q = galoa.os.raw.get(i, 24, 8)
+    let n = galoa.os.raw.get(i, 16, 4)
+    let o: Option<Vec<u8>> = .None
+    if ok && q != 0 {
+        o = .Some(galoa.os.raw.load(q, n))
+        let _ = galoa.os.raw.Raw.poke(q, galoa.os.raw.zero(n), n)
+        let _ = kernel("LocalFree", [q])
+    }
+    galoa.os.raw.keep((d, i))
+    o
+}
+fn folder(id: str) -> str needs { W, galoa.os.raw.Raw } {
+    let g = guid(id)
+    let o = galoa.os.raw.zero(8)
+    let ok = !yes(go("shell32.dll", "SHGetKnownFolderPath", [galoa.os.raw.at(mut g), 0, 0, galoa.os.raw.at(mut o)]))
+    let p = galoa.os.raw.get(o, 0, 8)
+    let s = read(p)
+    let _ = go("ole32.dll", "CoTaskMemFree", [p])
+    galoa.os.raw.keep((g, o))
+    if ok { s } else { "" }
+}
+fn method(o: u64, i: u64) -> u64 needs { galoa.os.raw.Raw } { galoa.os.raw.get(galoa.os.raw.load(galoa.os.raw.get(galoa.os.raw.load(o, 8), 0, 8) + i * 8, 8), 0, 8) }
+pub fn com(o: u64, i: u64, a: Vec<u64>) -> u64 needs { W, galoa.os.raw.Raw } {
+    let l: Vec<u64> = [o]
+    l.append_cloned(a)
+    vt(method(o, i), l)
+}
+pub fn create(class: str, iid: str) -> u64 needs { W, galoa.os.raw.Raw } {
+    let c = guid(class)
+    let i = guid(iid)
+    let o = galoa.os.raw.zero(8)
+    let bad = yes(go("ole32.dll", "CoCreateInstance", [galoa.os.raw.at(mut c), 0, 1, galoa.os.raw.at(mut i), galoa.os.raw.at(mut o)]))
+    let p = galoa.os.raw.get(o, 0, 8)
+    galoa.os.raw.keep((c, i, o))
+    if bad { 0 } else { p }
+}
+pub fn cast(o: u64, iid: str) -> u64 needs { W, galoa.os.raw.Raw } {
+    let i = guid(iid)
+    let q = galoa.os.raw.zero(8)
+    let bad = yes(com(o, 0, [galoa.os.raw.at(mut i), galoa.os.raw.at(mut q)]))
+    let p = galoa.os.raw.get(q, 0, 8)
+    galoa.os.raw.keep((i, q))
+    if bad { 0 } else { p }
+}
+fn shortcut(exe: str, dir: str, lnk: str) needs { W, galoa.os.raw.Raw } {
+    let _ = go("ole32.dll", "CoInitializeEx", [0, 2])
+    let l = create("00021401-0000-0000-C000-000000000046", "000214F9-0000-0000-C000-000000000046")
+    if l == 0 { return }
+    let (e, d, n, k) = (galoa.os.raw.wide(exe), galoa.os.raw.wide(dir), galoa.os.raw.wide(NAME), galoa.os.raw.wide(lnk))
+    let _ = com(l, 20, [galoa.os.raw.at(mut e)])
+    let _ = com(l, 9, [galoa.os.raw.at(mut d)])
+    let _ = com(l, 7, [galoa.os.raw.at(mut n)])
+    let p = cast(l, "0000010B-0000-0000-C000-000000000046")
+    if p != 0 {
+        let _ = com(p, 6, [galoa.os.raw.at(mut k), 1])
+        let _ = com(p, 2, [])
+    }
+    let _ = com(l, 2, [])
+    for c in [2u64, 0x2000] { let _ = go("shell32.dll", "SHChangeNotify", [c, 5, galoa.os.raw.at(mut k), 0]) }
+    galoa.os.raw.keep((e, d, n, k))
+}
+fn set(sub: str, name: str, kind: u64, v: Vec<u8>) needs { W, galoa.os.raw.Raw } {
+    let (s, n, b) = (galoa.os.raw.wide(sub), galoa.os.raw.wide(name), v.clone())
+    let _ = go("advapi32.dll", "RegSetKeyValueW", [HKCU, galoa.os.raw.at(mut s), galoa.os.raw.at(mut n), kind, galoa.os.raw.at(mut b), b.len()])
+    galoa.os.raw.keep((s, n, b))
+}
+fn light() -> bool needs { W, galoa.os.raw.Raw } {
+    let (s, n, v) = (galoa.os.raw.wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), galoa.os.raw.wide("AppsUseLightTheme"), galoa.os.raw.zero(8))
+    galoa.os.raw.put(mut v, 0, 1, 4)
+    galoa.os.raw.put(mut v, 4, 4, 4)
+    let p = galoa.os.raw.at(mut v)
+    let _ = go("advapi32.dll", "RegGetValueW", [HKCU, galoa.os.raw.at(mut s), galoa.os.raw.at(mut n), 0x10, 0, p, p + 4])
+    let r = galoa.os.raw.get(v, 0, 4) != 0
+    galoa.os.raw.keep((s, n, v))
+    r
+}
+fn running() -> u64 needs { W, galoa.os.raw.Raw } {
+    let n = galoa.os.raw.wide(ID)
+    let h = user("FindWindowW", [galoa.os.raw.at(mut n), 0])
+    galoa.os.raw.keep(n)
+    h
+}
+fn alive(name: str) -> Vec<u64> needs { W, galoa.os.raw.Raw } {
+    let o: Vec<u64> = []
+    let s = kernel("CreateToolhelp32Snapshot", [2, 0])
+    if s == 0xffffffffffffffff { return o }
+    let me = kernel("GetCurrentProcessId", []) & 0xffffffff
+    let e = galoa.os.raw.zero(568)
+    galoa.os.raw.put(mut e, 0, 568, 4)
+    let p = galoa.os.raw.at(mut e)
+    let ok = yes(kernel("Process32FirstW", [s, p]))
+    while ok {
+        let id = galoa.os.raw.get(e, 8, 4)
+        if id != me && std.text.lower(galoa.os.raw.unwide(e, 44)) == std.text.lower(name) { o.push(id) }
+        ok = yes(kernel("Process32NextW", [s, p]))
+    }
+    let _ = kernel("CloseHandle", [s])
+    galoa.os.raw.keep(e)
+    o
+}
+fn stop(name: str, ms: u64) -> bool needs { W, galoa.os.raw.Raw } {
+    for id in alive(name) {
+        let h = kernel("OpenProcess", [0x100001, 0, id])
+        if h == 0 { continue }
+        if yes(kernel("WaitForSingleObject", [h, ms])) {
+            let _ = kernel("TerminateProcess", [h, 0])
+            let _ = kernel("WaitForSingleObject", [h, 3000])
+        }
+        let _ = kernel("CloseHandle", [h])
+    }
+    alive(name).is_empty()
+}
+fn choose(put: bool, l: Vec<str>) -> Vec<str> needs { W, galoa.os.raw.Raw } {
+    let _ = go("ole32.dll", "CoInitializeEx", [0, 2])
+    let name = if put { l[0].clone() } else { "" }
+    let all: Vec<str> = []
+    if !put { for e in l { all.push("*.$e") } }
+    let ext = name[(name.rfind(".") ?? 0) + (if name.contains(".") { 1u64 } else { 0u64 })..]
+    let kind = if put { "*.$ext" } else { std.text.join(all, ";") }
+    let filter = galoa.os.raw.wide(kind)
+    filter.append_move(galoa.os.raw.wide(kind))
+    filter.push(0)
+    filter.push(0)
+    let e = galoa.os.raw.wide(ext)
+    let b = galoa.os.raw.zero(131072)
+    if put {
+        let n = galoa.os.raw.wide(name)
+        for i in 0..std.num.min(n.len(), 400) { b[i] = n[i] }
+    }
+    let c = galoa.os.raw.zero(152)
+    galoa.os.raw.put(mut c, 0, 152, 4)
+    galoa.os.raw.put(mut c, 8, running(), 8)
+    galoa.os.raw.put(mut c, 24, galoa.os.raw.at(mut filter), 8)
+    galoa.os.raw.put(mut c, 48, galoa.os.raw.at(mut b), 8)
+    galoa.os.raw.put(mut c, 56, 65536, 4)
+    if put { galoa.os.raw.put(mut c, 104, galoa.os.raw.at(mut e), 8) }
+    galoa.os.raw.put(mut c, 96, if put { 0x8080e } else { 0x81a0c }, 4)
+    let ok = yes(go("comdlg32.dll", if put { "GetSaveFileNameW" } else { "GetOpenFileNameW" }, [galoa.os.raw.at(mut c)]))
+    galoa.os.raw.keep((c, filter, e))
+    if !ok { return if yes(go("comdlg32.dll", "CommDlgExtendedError", [])) { ["bad"] } else { ["ok"] } }
+    let o: Vec<str> = ["ok"]
+    let dir = galoa.os.raw.unwide(b, 0)
+    let i = galoa.os.raw.wide(dir).len()
+    if put || galoa.os.raw.get(b, i, 2) == 0 {
+        o.push(dir)
+        return o
+    }
+    while i + 1 < b.len() {
+        let n = galoa.os.raw.unwide(b, i)
+        if n.is_empty() { break }
+        i += galoa.os.raw.wide(n).len()
+        o.push(galoa.host.join(dir, n))
+    }
+    o
+}
+fn spawn(line: str, dir: str, flags: u64) -> bool needs { W, galoa.os.raw.Raw } {
+    let (l, d, s, p) = (galoa.os.raw.wide(line), galoa.os.raw.wide(dir), galoa.os.raw.zero(104), galoa.os.raw.zero(24))
+    galoa.os.raw.put(mut s, 0, 104, 4)
+    let ok = yes(kernel("CreateProcessW", [0, galoa.os.raw.at(mut l), 0, 0, 0, flags, 0, if dir.is_empty() { 0 } else { galoa.os.raw.at(mut d) }, galoa.os.raw.at(mut s), galoa.os.raw.at(mut p)]))
+    if ok { for i in [0u64, 8] { let _ = kernel("CloseHandle", [galoa.os.raw.get(p, i, 8)]) } }
+    galoa.os.raw.keep((l, d, s, p))
+    ok
+}
+fn console() needs { W, galoa.os.raw.Raw } {
+    let had: Vec<u64> = []
+    let good = true
+    for k in [10u64, 11, 12] {
+        let h = kernel("GetStdHandle", [0x100000000 - k])
+        if h == 0 || h == 0xffffffffffffffff { good = false }
+        had.push(h)
+    }
+    if good || !yes(kernel("AttachConsole", [0xffffffff])) { return }
+    for i in 0..3u64 {
+        let k = 0x100000000 - 10 - i
+        let h = had[i]
+        if h == 0 || h == 0xffffffffffffffff {
+            let n = galoa.os.raw.wide(if i == 0 { "CONIN$$" } else { "CONOUT$$" })
+            h = kernel("CreateFileW", [galoa.os.raw.at(mut n), 0xc0000000, 3, 0, 3, 0, 0])
+            galoa.os.raw.keep(n)
+        }
+        let _ = kernel("SetStdHandle", [k, h])
+    }
+}
+fn oem(b: Vec<u8>) -> str needs { W, galoa.os.raw.Raw } {
+    let s = b.clone()
+    let o = galoa.os.raw.zero(b.len() * 2 + 2)
+    let _ = kernel("MultiByteToWideChar", [kernel("GetOEMCP", []), 0, galoa.os.raw.at(mut s), s.len(), galoa.os.raw.at(mut o), b.len()])
+    galoa.os.raw.keep(s)
+    galoa.os.raw.unwide(o, 0)
+}
+fn arg(l: Vec<str>, i: u64) -> str { if i < l.len() { l[i].clone() } else { "" } }
+fn said(b: bool) -> Vec<str> { if b { ["1"] } else { [] } }
+fn answer(what: str, l: Vec<str>) -> Vec<str> needs { W, galoa.os.raw.Raw } {
+    let a = arg(l, 0)
+    if what == "system" {
+        let c = kernel("GetUserDefaultUILanguage", []) & 0x3ff
+        return [if c == 4 { "1" } else if c == 0x19 { "2" } else if c == 0x2a { "3" } else { "0" }, if light() { "" } else { "1" }]
+    }
+    if what == "zone" {
+        let z = galoa.os.raw.zero(172)
+        let now = kernel("GetTimeZoneInformation", [galoa.os.raw.at(mut z)]) & 0xffffffff
+        let more = if now == 1 { galoa.os.raw.int(z, 84) } else if now == 2 { galoa.os.raw.int(z, 168) } else { 0 }
+        return ["${(galoa.os.raw.int(z, 0) + more) * -60}"]
+    }
+    if what == "memory" {
+        let z = galoa.os.raw.zero(8)
+        let _ = kernel("GetPhysicallyInstalledSystemMemory", [galoa.os.raw.at(mut z)])
+        return ["${galoa.os.raw.get(z, 0, 8) >> 10}"]
+    }
+    if what == "cpus" { return ["${kernel("GetActiveProcessorCount", [0xffff]) & 0xffffffff}"] }
+    if what == "pick" { return choose(false, l) }
+    if what == "save" { return choose(true, l) }
+    if what == "folder" { return [folder(a)] }
+    if what == "running" { return said(running() != 0) }
+    if what == "ask to close" { return said(yes(user("PostMessageW", [running(), 0x10, 0, 0]))) }
+    if what == "front" {
+        front(running())
+        return []
+    }
+    if what == "twice" {
+        let n = galoa.os.raw.wide(a)
+        let _ = kernel("CreateMutexW", [0, 0, galoa.os.raw.at(mut n)])
+        let r = kernel("GetLastError", []) & 0xffffffff == 183
+        galoa.os.raw.keep(n)
+        return said(r)
+    }
+    if what == "box" {
+        let (t, n) = (galoa.os.raw.wide(a), galoa.os.raw.wide(NAME))
+        let r = user("MessageBoxW", [0, galoa.os.raw.at(mut t), galoa.os.raw.at(mut n), galoa.engine.util.num(arg(l, 1)) ?? 0]) & 0xffffffff
+        galoa.os.raw.keep((t, n))
+        return ["$r"]
+    }
+    if what == "stop" { return said(stop(a, galoa.engine.util.num(arg(l, 1)) ?? 0)) }
+    if what == "alive" { return ["${alive(a).len()}"] }
+    if what == "shortcut" { shortcut(a, arg(l, 1), arg(l, 2)) }
+    if what == "text" { set(a, arg(l, 1), 1, galoa.os.raw.wide(arg(l, 2))) }
+    if what == "number" {
+        let b = galoa.os.raw.zero(4)
+        galoa.os.raw.put(mut b, 0, galoa.engine.util.num(arg(l, 2)) ?? 0, 4)
+        set(a, arg(l, 1), 4, b)
+    }
+    if what == "forget" {
+        let n = galoa.os.raw.wide(a)
+        let _ = go("advapi32.dll", "RegDeleteTreeW", [HKCU, galoa.os.raw.at(mut n)])
+        galoa.os.raw.keep(n)
+    }
+    if what == "drop" {
+        let n = galoa.os.raw.wide(a)
+        let _ = kernel("DeleteFileW", [galoa.os.raw.at(mut n)])
+        galoa.os.raw.keep(n)
+    }
+    if what == "admin" { return said(yes(go("shell32.dll", "IsUserAnAdmin", []))) }
+    if what == "let front" { let _ = user("AllowSetForegroundWindow", [0xffffffff]) }
+    if what == "spawn" { return said(spawn(a, arg(l, 1), galoa.engine.util.num(arg(l, 2)) ?? 0)) }
+    if what == "console" { console() }
+    []
+}
+pub layer Native(l: Vec<(str, str)>): galoa.host.Vars needs { W, galoa.os.raw.Raw } {
+    fn var(name: str) -> str { galoa.host.one_of(l, name) }
+    fn all() -> Vec<(str, str)> { l.clone() }
+    fn seal(b: Vec<u8>, open: bool) -> Option<Vec<u8>> { blob(if open { "CryptUnprotectData" } else { "CryptProtectData" }, b) }
+    fn os(what: str, l: Vec<str>) -> Vec<str> { answer(what, l) }
+    fn oem(b: Vec<u8>) -> str { oem(b) }
+}

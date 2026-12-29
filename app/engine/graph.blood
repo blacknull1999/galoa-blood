@@ -606,8 +606,11 @@ pub fn load(v: galoa.engine.json.V) -> Graph {
 }
 
 priv fn sample_text() -> (str, str) needs { std.sys.Fs } {
-    let dir = if (std.sys.Fs.read_text("app/tests/Sol.lean") ?? "") == "" { "tests" } else { "app/tests" }
-    (std.sys.Fs.read_text("$dir/Sol.lean") ?? "", std.sys.Fs.read_text("$dir/Sol.txt") ?? "")
+    for dir in ["tests", "app/tests", "../app/tests"] {
+        let src = std.sys.Fs.read_text("$dir/Sol.lean") ?? ""
+        if src != "" { return (src, std.sys.Fs.read_text("$dir/Sol.txt") ?? "") }
+    }
+    ("", "")
 }
 
 pub fn sample() -> Graph needs { std.sys.Fs } {

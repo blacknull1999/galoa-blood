@@ -58,32 +58,74 @@ fn finish(root: u64, code: u8) needs { galoa.engine.rig.Rig, galoa.host.Vars, st
     rest(root)
     std.sys.Process.exit(code)
 }
+enum First { Done(u8), Serve, Window }
+fn first(l: Vec<str>, lang: u64) -> First needs { galoa.host.Vars, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Stdio } {
+    if galoa.cli.wants(l) {
+        let _ = galoa.host.Vars.os("console", [])
+        return if galoa.cli.simple(l) is .Some(n) { .Done(n) } else { .Serve }
+    }
+    if galoa.os.place.handle(l, lang) { return .Done(0) }
+    if galoa.engine.update.ready() is .Some(p) { if galoa.os.shell.open_pack(p) { return .Done(0) } }
+    .Window
+}
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Signals, std.sys.Stdio } {
     let l: Vec<str> = []
     for a in std.os.args() { l.push(a.clone()) }
-    provide { galoa.host.Vars.Kept(galoa.host.vars()) } {
-        let lang = language(galoa.engine.store.load("config.json"))
-        if galoa.cli.wants(l) {
-            if galoa.cli.simple(l) is .Some(n) { return n }
-            provide { std.tasks.PoolTasks } { serve(l, lang) }
-            return 0
-        }
-        if galoa.os.place.handle(l, lang) { return 0 }
-        if galoa.engine.update.ready() is .Some(p) { if galoa.os.shell.open_pack(p) { return 0 } }
-        if std.os.target() is .Linux {
-            provide { std.Unsafe } { provide { galoa.os.x11.X, galoa.os.raw.Posix, galoa.os.raw.Raw } {
-                let .Some(w) = galoa.os.x11.open() else {
-                    let _ = galoa.os.place.say("Could not open the X11 display.", false, lang)
-                    return 0
+    if std.os.target() is .Windows {
+        provide { std.Unsafe } { provide { galoa.os.win.W, galoa.os.win.Q, galoa.os.wave.Cup, galoa.os.raw.Raw } { provide { galoa.os.win.Native(galoa.host.vars()) } {
+            galoa.os.setup.move_in()
+            let lang = language(galoa.engine.store.load("config.json"))
+            match first(l, lang) {
+                .Done(n) => return n
+                .Serve => { provide { std.tasks.PoolTasks } { serve(l, lang) } }
+                .Window => {
+                    let w = galoa.os.win.open()
+                    let h = w.handle()
+                    let m = std.sync.Shared.new_mutex(w)
+                    let d = std.sync.Shared.new_mutex(galoa.os.wave.Deck {})
+                    provide { galoa.os.win.View(m), galoa.os.win.Wire(h), galoa.os.wave.Live(d) } { provide { galoa.os.win.Turn(m), std.tasks.PoolTasks } { face() } }
+                    m.with_mutex { mut t => galoa.os.win.shut(t) }
+                    std.sync.Shared.release_mutex(move m)
+                    std.sync.Shared.release_mutex(move d)
+                    std.sys.Process.exit(0)
                 }
-                let p = galoa.os.x11.wire()
-                let m = std.sync.Shared.new_mutex(w)
-                provide { galoa.os.x11.View(m), galoa.os.x11.Wire(p[1]), galoa.os.sound.Sound.None } { provide { galoa.os.x11.Turn(m, p[0]), std.tasks.PoolTasks } { face() } }
-                m.with_mutex { mut t => galoa.os.x11.shut(t) }
-                std.sync.Shared.release_mutex(move m)
-                std.sys.Process.exit(0)
-            } }
-        }
+            }
+        } } }
+    }
+    if std.os.target() is .MacOs {
+        provide { std.Unsafe } { provide { galoa.os.mac.M, galoa.os.raw.Posix, galoa.os.raw.Raw } { provide { galoa.os.mac.Native(galoa.host.vars()) } {
+            let lang = language(galoa.engine.store.load("config.json"))
+            match first(l, lang) {
+                .Done(n) => return n
+                .Serve => { provide { std.tasks.PoolTasks } { serve(l, lang) } }
+                .Window => {
+                    let w = galoa.os.mac.open()
+                    provide { galoa.os.mac.View(w), galoa.os.mac.Wire(), galoa.os.sound.Sound.None } { provide { galoa.os.mac.Turn(w), std.tasks.PoolTasks } { face() } }
+                    std.sys.Process.exit(0)
+                }
+            }
+        } } }
+    }
+    if std.os.target() is .Linux {
+        provide { std.Unsafe } { provide { galoa.os.x11.X, galoa.os.raw.Posix, galoa.os.raw.Raw } { provide { galoa.host.Vars.Kept(galoa.host.vars()) } {
+            let lang = language(galoa.engine.store.load("config.json"))
+            match first(l, lang) {
+                .Done(n) => return n
+                .Serve => { provide { std.tasks.PoolTasks } { serve(l, lang) } }
+                .Window => {
+                    let .Some(w) = galoa.os.x11.open() else {
+                        let _ = galoa.os.place.say("Could not open the X11 display.", false, lang)
+                        return 0
+                    }
+                    let p = galoa.os.x11.wire()
+                    let m = std.sync.Shared.new_mutex(w)
+                    provide { galoa.os.x11.View(m), galoa.os.x11.Wire(p[1]), galoa.os.sound.Sound.None } { provide { galoa.os.x11.Turn(m, p[0]), std.tasks.PoolTasks } { face() } }
+                    m.with_mutex { mut t => galoa.os.x11.shut(t) }
+                    std.sync.Shared.release_mutex(move m)
+                    std.sys.Process.exit(0)
+                }
+            }
+        } } }
     }
     0
 }

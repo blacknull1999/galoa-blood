@@ -256,7 +256,7 @@ pub fn lead(l: Vec<Ai>) -> u64 {
     0
 }
 pub fn Ai.small(a: Ai) -> bool { a.model.contains("haiku") }
-fn make(r: Row, id: u64) -> Ai {
+fn make(r: Row, id: u64) -> Ai needs { galoa.host.Vars } {
     let p = r.p.clone()
     let b = p.base.clone()
     if b.is_empty() { b = if p.cli == CODEX || (p.cli == HERMES && !claude(p.model)) { "https://api.openai.com" } else { "https://api.anthropic.com" } }
@@ -264,7 +264,7 @@ fn make(r: Row, id: u64) -> Ai {
     while t.ends_with("/v1") { t = galoa.engine.util.cut_at(t, 0, t.len() - 3) }
     Ai { mine: !p.base.is_empty() || !r.key.is_empty(), tool: p.cli, model: p.model, base: t, key: if r.key.is_empty() { "" } else { galoa.engine.store.unlock(r.key) ?? "" }, id }
 }
-pub fn new(p: galoa.engine.events.Pick, key: str) -> Ai needs { galoa.engine.rig.Rig } { make(Row { p: p.clone(), key: key.clone() }, galoa.engine.rig.Rig.purse()) }
+pub fn new(p: galoa.engine.events.Pick, key: str) -> Ai needs { galoa.engine.rig.Rig, galoa.host.Vars } { make(Row { p: p.clone(), key: key.clone() }, galoa.engine.rig.Rig.purse()) }
 pub fn all(cfg: galoa.engine.json.V) -> Vec<Ai> needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Fs } {
     let o: Vec<Ai> = []
     for r in rows(cfg) { o.push(make(r, galoa.engine.rig.Rig.purse())) }
@@ -683,22 +683,26 @@ test "joins an answer sent in parts" {
 }
 fn said(a: Ai, door: str) -> str { std.text.join((codex(a, "low", door) ?? ([], [])).0, " ") }
 test "searches the internet only when asked" {
-    let a = make(row(CODEX, "", "", ""), 0)
-    assert said(a, "").contains("web_search=\"disabled\"") && said(a, "http://h").contains("web_search=\"disabled\"")
-    assert said(a, WEB).contains("web_search=\"live\"") && !said(a, WEB).contains("mcp_servers")
-    for door in ["", "http://h"] {
-        let l = claude_tools(door)
-        assert l[0] == "--tools" && l[1] == "" && !std.text.join(l, " ").contains("Web")
+    provide { galoa.host.Vars.Kept([]) } {
+        let a = make(row(CODEX, "", "", ""), 0)
+        assert said(a, "").contains("web_search=\"disabled\"") && said(a, "http://h").contains("web_search=\"disabled\"")
+        assert said(a, WEB).contains("web_search=\"live\"") && !said(a, WEB).contains("mcp_servers")
+        for door in ["", "http://h"] {
+            let l = claude_tools(door)
+            assert l[0] == "--tools" && l[1] == "" && !std.text.join(l, " ").contains("Web")
+        }
+        assert claude_tools(WEB).contains("WebSearch,WebFetch")
     }
-    assert claude_tools(WEB).contains("WebSearch,WebFetch")
 }
 test "keys stay out of the command" {
-    let k = galoa.engine.store.lock("secret-key") ?? ""
-    let c = codex(make(row(CODEX, "m", "", k), 0), "low", "") ?? ([], [])
-    let s = std.text.join(c.0, " ")
-    assert s.contains("https://api.openai.com/v1") && !s.contains("secret-key") && c.1.len() == 1 && c.1[0] == ("GALOA_KEY", "secret-key")
-    assert (try make(row(CODEX, "", "http://a.b", k), 0).own()) is .Err(_)
-    assert (try make(row(CLAUDE, "", "", ""), 0).own()) is .Ok(x) && !x
+    provide { galoa.host.Vars.Kept([]) } {
+        let k = galoa.engine.store.lock("secret-key") ?? ""
+        let c = codex(make(row(CODEX, "m", "", k), 0), "low", "") ?? ([], [])
+        let s = std.text.join(c.0, " ")
+        assert s.contains("https://api.openai.com/v1") && !s.contains("secret-key") && c.1.len() == 1 && c.1[0] == ("GALOA_KEY", "secret-key")
+        assert (try make(row(CODEX, "", "http://a.b", k), 0).own()) is .Err(_)
+        assert (try make(row(CLAUDE, "", "", ""), 0).own()) is .Ok(x) && !x
+    }
 }
 test "knows who is signed out" {
     assert signed_out("Not logged in") && signed_out("{\n  \"loggedIn\": false,") && !signed_out("Logged in using ChatGPT") && !signed_out("{\"loggedIn\": true}") && !signed_out("error: unknown command")

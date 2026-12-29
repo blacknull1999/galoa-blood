@@ -4,6 +4,7 @@ Package {
     src: "."
     entry: "galoa.main.main"
     caps: [Clock, Env, Fs, Net, Process, Random, Scheduler, Stdio]
-    ffi: Ffi { symbols: ["@indirect", "memmove", "memcpy", "pipe", "read", "write", "poll", "fcntl", "setlocale", "dlopen", "dlsym", "galoa_x11_ignore"] }
+    ffi: Ffi { symbols: ["@indirect", "memmove", "memcpy", "pipe", "read", "write", "poll", "fcntl", "setlocale", "dlopen", "dlsym", "galoa_x11_ignore", "galoa_win_proc", "LoadLibraryA", "GetProcAddress", "DefWindowProcW", "PostMessageW", "galoa_mac_yes", "galoa_mac_mouse", "galoa_mac_down", "galoa_mac_up", "galoa_mac_out", "galoa_mac_wheel", "galoa_mac_key", "galoa_mac_cmd", "galoa_mac_do", "galoa_mac_put", "galoa_mac_mark", "galoa_mac_unmark", "galoa_mac_marked", "galoa_mac_marks", "galoa_mac_range", "galoa_mac_attrs", "galoa_mac_sub", "galoa_mac_index", "galoa_mac_spot", "galoa_mac_awake", "galoa_mac_asleep", "galoa_mac_draw", "galoa_mac_quit", "galoa_mac_open", "galoa_cup_query", "galoa_cup_count", "galoa_cup_set", "galoa_cup_most", "galoa_cup_get"], windows: Link { libs: ["user32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
+    windows: Windows { icon: "assets/icon.ico", product: "Galoa", description: "Galoa" }
     deps: [Dep { name: "porism", source: .Path { path: "../porism" }, caps: [Clock, Env, Fs, Scheduler, Stdio] }]
 }

@@ -79,7 +79,7 @@ pub fn Talk.hear(mut t: Talk, wait: u64) -> Heard needs { std.sys.Process } {
     }
 }
 
-pub fn ask(cmd: std.sys.Command, input: str, limit: u64, stop: u64) -> Said needs { galoa.engine.rig.Rig, std.sys.Clock, std.sys.Process } fails { galoa.host.Bad } {
+pub fn ask(cmd: std.sys.Command, input: str, limit: u64, stop: u64) -> Said needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Process } fails { galoa.host.Bad } {
     let kid = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { e => fail galoa.host.bad("$e") }
     if !input.is_empty() { kid.write_all(std.bytes.of_str(input)) ?? () }
     kid.close_stdin()
@@ -126,5 +126,5 @@ pub fn ask(cmd: std.sys.Command, input: str, limit: u64, stop: u64) -> Said need
     }
     kid.abort()
     if !why.is_empty() { fail galoa.host.bad(why) }
-    Said { code, out: std.text.from_utf8_lossy(out.view_of()), err: std.text.from_utf8_lossy(err.view_of()) }
+    Said { code, out: galoa.host.words(out.view_of().to_vec()), err: galoa.host.words(err.view_of().to_vec()) }
 }

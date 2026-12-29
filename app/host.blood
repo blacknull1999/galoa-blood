@@ -10,14 +10,22 @@ pub fn windows() -> bool { std.os.target_os() == 2 }
 pub shareable service Vars {
     fn var(name: str) -> str;
     fn all() -> Vec<(str, str)>;
+    fn seal(b: Vec<u8>, open: bool) -> Option<Vec<u8>>;
+    fn os(what: str, l: Vec<str>) -> Vec<str>;
+    fn oem(b: Vec<u8>) -> str;
 }
 pub layer Vars.Kept(l: Vec<(str, str)>): Vars {
-    fn var(name: str) -> str {
-        for v in l { if v.0 == name || (windows() && std.text.lower(v.0) == std.text.lower(name)) { return v.1.clone() } }
-        ""
-    }
+    fn var(name: str) -> str { one_of(l, name) }
     fn all() -> Vec<(str, str)> { l.clone() }
+    fn seal(b: Vec<u8>, open: bool) -> Option<Vec<u8>> { .Some(b.clone()) }
+    fn os(what: str, l: Vec<str>) -> Vec<str> { [] }
+    fn oem(b: Vec<u8>) -> str { std.text.from_utf8_lossy(b) }
 }
+pub fn one_of(l: Vec<(str, str)>, name: str) -> str {
+    for v in l { if v.0 == name || (windows() && std.text.lower(v.0) == std.text.lower(name)) { return v.1.clone() } }
+    ""
+}
+pub fn words(b: Vec<u8>) -> str needs { Vars } { std.text.from_utf8(b) catch { _ => Vars.oem(b) } }
 pub fn vars() -> Vec<(str, str)> needs { std.sys.Env } {
     let o: Vec<(str, str)> = []
     for e in std.sys.Env.vars_bytes() { if !e.key.is_empty() { o.push((std.text.from_utf8_lossy(e.key), std.text.from_utf8_lossy(e.value))) } }
@@ -49,7 +57,7 @@ pub fn data_dir() -> str needs { Vars } {
 pub fn tool_dirs() -> Vec<str> needs { Vars } {
     let out: Vec<str> = []
     if windows() {
-        for d in [".local\\bin", "AppData\\Roaming\\npm", "AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin", "AppData\\Local\\Microsoft\\WinGet\\Links", ".bun\\bin", "AppData\\Local\\pnpm", "scoop\\shims", "AppData\\Local\\Volta\\bin"] { out.push(join(home(), d)) }
+        for d in [".local\\bin", "AppData\\Roaming\\npm", "AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin", "AppData\\Local\\Microsoft\\WinGet\\Links", ".bun\\bin", "AppData\\Local\\pnpm", "scoop\\shims", "AppData\\Local\\Volta\\bin", "AppData\\Local\\Microsoft\\WindowsApps"] { out.push(join(home(), d)) }
         return out
     }
     for d in [".local/bin", ".bun/bin", ".npm-global/bin", ".cargo/bin", ".volta/bin"] { out.push(join(home(), d)) }
@@ -76,12 +84,27 @@ priv fn absolute(d: str) -> bool {
     d.starts_with("/")
 }
 
+fn codex_app() -> Vec<str> needs { Vars, std.sys.Fs } {
+    let o: Vec<str> = []
+    if !windows() { return o }
+    let d = join(home(), "AppData\\Local\\OpenAI\\Codex\\bin")
+    let l: Vec<(u64, str)> = []
+    for e in galoa.engine.store.names(d) {
+        let p = join(d, e.name)
+        let at: Option<std.sys.Stat> = try std.sys.Fs.stat(p)
+        if at is .Some(s) { if s.kind == .Dir { l.push((s.modified.ns.to_u64(), p)) } }
+    }
+    l.sort_by({ a, b => b.0.cmp(a.0) })
+    for x in l { o.push(x.1.clone()) }
+    o
+}
 pub fn which(name: str) -> Option<str> needs { Vars, std.sys.Fs } {
     let file = if windows() && !name.ends_with(".exe") { "$name.exe" } else { name.clone() }
     if absolute(name) { return if is_file(file) { .Some(file) } else { .None } }
     let dirs: Vec<str> = []
     for d in variable("PATH").split(if windows() { ";" } else { ":" }) { if absolute(d) { dirs.push(d.clone()) } }
     dirs.append_move(tool_dirs())
+    dirs.append_move(codex_app())
     for d in dirs {
         let path = join(d, file)
         if is_file(path) { return .Some(path) }

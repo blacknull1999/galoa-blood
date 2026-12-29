@@ -1,0 +1,17 @@
+name: Install Blood
+description: Install the pinned Blood toolchain
+runs:
+  using: composite
+  steps:
+    - if: runner.os != 'Windows'
+      shell: bash
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/$BLOOD_REF/tools/install/install.sh"
+        sh "$RUNNER_TEMP/install.sh" --version "$BLOOD"
+        echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/$env:BLOOD_REF/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP\install.ps1"
+        & "$env:RUNNER_TEMP\install.ps1" -Version $env:BLOOD -InstallRoot "$env:RUNNER_TEMP\blood" -NoPathUpdate
+        "$env:RUNNER_TEMP\blood\bin" >> $env:GITHUB_PATH

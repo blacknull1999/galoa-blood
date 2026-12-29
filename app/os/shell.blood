@@ -9,7 +9,7 @@ fn out(program: str, args: Vec<str>) -> str needs { std.sys.Process } fails { ga
     let o = std.sys.Process.run_status(c) catch { _ => fail galoa.host.bad("NO_PICK") }
     o.stdout.clone()
 }
-pub fn pick(exts: Vec<str>) -> Vec<str> needs { std.sys.Process } fails { galoa.host.Bad } {
+pub fn pick(exts: Vec<str>) -> Vec<str> needs { galoa.host.Vars, std.sys.Process } fails { galoa.host.Bad } {
     if galoa.host.windows() { return galoa.os.dialog.pick(exts)? }
     let l: Vec<str> = []
     let s = ""
@@ -24,7 +24,7 @@ pub fn pick(exts: Vec<str>) -> Vec<str> needs { std.sys.Process } fails { galoa.
     for x in galoa.engine.util.lines(s) { if !x.is_empty() { o.push(x.clone()) } }
     o
 }
-pub fn save(name: str) -> Option<str> needs { std.sys.Process } fails { galoa.host.Bad } {
+pub fn save(name: str) -> Option<str> needs { galoa.host.Vars, std.sys.Process } fails { galoa.host.Bad } {
     if galoa.host.windows() { return galoa.os.dialog.save(name)? }
     let s = if mac() { out("/usr/bin/osascript", ["-e", "on run a", "-e", "return POSIX path of (choose file name default name (item 1 of a))", "-e", "end run", name.clone()])? } else { out("zenity", ["--file-selection", "--save", "--confirm-overwrite", "--filename=$name"])? }
     let t = galoa.engine.util.trim_end_of(s, "\n")
@@ -96,20 +96,20 @@ pub fn remove() needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } {
     let e = galoa.os.place.exe()
     if galoa.os.place.same(exe(), e) { let _ = launch(e, ["--uninstall", "--yes"]) }
 }
-pub fn zone() -> i64 needs { std.sys.Process } {
+pub fn zone() -> i64 needs { galoa.host.Vars, std.sys.Process } {
     if galoa.host.windows() { return galoa.os.dialog.zone() }
     let s = galoa.engine.util.trim(out("date", ["+%z"]) ?? "")
     if s.len() != 5 { return 0 }
     let n = (galoa.engine.util.num(galoa.engine.util.cut_at(s, 1, 3)) ?? 0) * 3600 + (galoa.engine.util.num(galoa.engine.util.cut_at(s, 3, 5)) ?? 0) * 60
     if s.starts_with("-") { 0 - n.to_i64() } else { n.to_i64() }
 }
-pub fn memory() -> u64 needs { std.sys.Fs, std.sys.Process } {
+pub fn memory() -> u64 needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } {
     if galoa.host.windows() { return galoa.os.dialog.memory() }
     if mac() { return (galoa.engine.util.num(galoa.engine.util.trim(out("/usr/sbin/sysctl", ["-n", "hw.memsize"]) ?? "")) ?? 0) / 1048576 }
     for l in galoa.engine.util.lines(galoa.engine.store.text("/proc/meminfo")) { if galoa.engine.util.strip(l, "MemTotal:") is .Some(x) { return (galoa.engine.util.num(galoa.engine.util.words(x)[0]) ?? 0) / 1024 } }
     0
 }
-pub fn cpus() -> u64 needs { std.sys.Fs, std.sys.Process } {
+pub fn cpus() -> u64 needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } {
     if galoa.host.windows() { return galoa.os.dialog.cpus() }
     std.num.max(1, galoa.engine.util.num(galoa.engine.util.trim(if mac() { out("/usr/sbin/sysctl", ["-n", "hw.logicalcpu"]) ?? "" } else { out("nproc", []) ?? "" })) ?? 4)
 }

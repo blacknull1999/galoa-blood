@@ -1,6 +1,24 @@
 namespace galoa.os.dialog
-pub fn pick(exts: Vec<str>) -> Vec<str> fails { galoa.host.Bad } { fail galoa.host.bad("NO_PICK") }
-pub fn save(name: str) -> Option<str> fails { galoa.host.Bad } { fail galoa.host.bad("NO_PICK") }
-pub fn zone() -> i64 { 0 }
-pub fn memory() -> u64 { 16384 }
-pub fn cpus() -> u64 { 4 }
+fn first(what: str) -> str needs { galoa.host.Vars } {
+    let o = galoa.host.Vars.os(what, [])
+    if o.is_empty() { "" } else { o[0].clone() }
+}
+fn choose(what: str, l: Vec<str>) -> Vec<str> needs { galoa.host.Vars } fails { galoa.host.Bad } {
+    let o = galoa.host.Vars.os(what, l)
+    if o.is_empty() { fail galoa.host.bad("NO_PICK") }
+    if o[0] != "ok" { fail galoa.host.bad("NO_PICK") }
+    let r: Vec<str> = []
+    for i in 1..o.len() { r.push(o[i].clone()) }
+    r
+}
+pub fn pick(exts: Vec<str>) -> Vec<str> needs { galoa.host.Vars } fails { galoa.host.Bad } { choose("pick", exts)? }
+pub fn save(name: str) -> Option<str> needs { galoa.host.Vars } fails { galoa.host.Bad } {
+    let o = choose("save", [name.clone()])?
+    if o.is_empty() { .None } else { .Some(o[0].clone()) }
+}
+pub fn zone() -> i64 needs { galoa.host.Vars } {
+    let s = first("zone")
+    if galoa.engine.util.strip(s, "-") is .Some(n) { 0 - (galoa.engine.util.num(n) ?? 0).to_i64() } else { (galoa.engine.util.num(s) ?? 0).to_i64() }
+}
+pub fn memory() -> u64 needs { galoa.host.Vars } { galoa.engine.util.num(first("memory")) ?? 0 }
+pub fn cpus() -> u64 needs { galoa.host.Vars } { std.num.max(1, galoa.engine.util.num(first("cpus")) ?? 1) }

@@ -1,0 +1,57 @@
+CÁC VẤN ĐỀ CỦA APP GALOA
+Cập nhật: 29/12/2026
+
+Phần hình học chạy ổn: bài 6 IMO 2023 đã được Lean xác nhận.
+Các lỗi nặng nằm ở bài không phải hình học và khó.
+Bài đã dùng để tìm lỗi: bài khăn ăn (gấp phẳng tờ giấy vuông để chu vi lớn tùy ý).
+
+A. NẶNG: LÀM HỎNG VIỆC GIẢI BÀI
+
+1. Tin nhầm nhãn "sai"
+   Hiện tượng: AI không làm được bổ đề nhưng trả về nhãn <false>, không có phản ví dụ.
+   App tin luôn và cấm dùng bổ đề đó, nên bài không còn đường giải.
+   Chỗ trong mã: src/engine/flow.rs, hàm refute.
+   Hướng sửa: chỉ nhận "sai" khi Lean chứng minh được phủ định, như đã làm với đề chính.
+
+2. Chia bài khi chưa có lời giải
+   Hiện tượng: AI chia thành các bổ đề hiển nhiên, phần khó còn nguyên.
+   Hướng sửa: viết lời giải bằng lời, một AI khác soát từng bước, đạt rồi mới chia.
+   Bài "tồn tại" thì phải nêu vật cụ thể trước. Chỉ dùng cho bài khó.
+   Tham khảo: https://github.com/humanfia/recursive-lean-prover-flow
+
+3. Để lọt bổ đề là đề cũ đổi lời
+   Hiện tượng: đổi "mọi số thực M" thành "mọi số tự nhiên n" là qua được.
+   Hướng sửa: một AI khác kiểm cách chia, từ chối bổ đề vẫn khó ngang đề.
+
+4. Lặp lại khi đã bí
+   Hiện tượng: 6 lượt hỏng liền, tốn khoảng 75.000 token.
+   Hướng sửa: cùng một lỗi lặp lại thì dừng nhánh đó hoặc lập lại kế hoạch.
+
+5. Hết 15 phút là mất trắng
+   Hiện tượng: Opus nghĩ lâu thì bị cắt, không giữ được phần đang làm.
+   Hướng sửa: bài khó cho thêm thời gian, lưu phần đang làm dở.
+
+B. VỪA: TỐN TOKEN HOẶC BẤT TIỆN
+
+6. Không nhớ bài đã giải
+   Gửi lại bài cũ thì app giải lại từ đầu.
+   Hướng sửa: đề trùng với bài đã xong thì đưa kết quả cũ.
+
+7. Link web còn hạn chế
+   Link đổi mỗi lần bật, hết hạn sau 24 giờ, mất khi app khởi động lại.
+   Ai có link cũng xem được mọi bài và dùng token của chủ app.
+
+C. KIỂM THỬ TRÊN GITHUB
+
+8. Windows báo đỏ ở test proves_and_draws
+   Test đòi đúng 2 dòng dựng điểm, trong khi mỗi lần chạy có thể ra chứng minh khác.
+   Đã sửa trong src/engine/geo.rs, chạy 12/12 lần đạt trên máy. Chờ GitHub xác nhận.
+
+9. macOS chưa xác nhận
+   Lần gần nhất GitHub không cấp được máy, lần chạy thật trước đó bị lỗi, chưa rõ test nào.
+   Linux đạt.
+
+THỨ TỰ SỬA ĐỀ NGHỊ
+   1, 3, 4  ->  2, 5  ->  6, 7, 9
+   Sửa xong 1 đến 5 sẽ đỡ tốn token và tăng cơ hội với bài khó,
+   nhưng không bảo đảm giải được bài khăn ăn.
