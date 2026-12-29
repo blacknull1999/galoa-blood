@@ -1,0 +1,732 @@
+namespace galoa.engine.paper
+
+@derive(Copy, Eq)
+pub enum Kind { Abstract, Definition, Theorem, Proof }
+@derive(Copy, Eq)
+pub enum Sort { Title, Head, Text, Item, Proof, Figures, Side }
+
+@derive(Eq)
+pub struct Figure {
+    pub say: str = ""
+    pub dots: Vec<galoa.engine.project.Dot> = []
+    pub marks: Vec<galoa.engine.project.Mark> = []
+}
+@derive(Eq)
+pub struct Block {
+    pub sort: Sort
+    pub kind: Kind = .Abstract
+    pub name: str = ""
+    pub text: str = ""
+    pub blocks: Vec<Block> = []
+    pub figures: Vec<Figure> = []
+    pub lines: Vec<str> = []
+}
+pub fn title(s: str) -> Block { Block { sort: .Title, text: s.clone() } }
+pub fn head(s: str) -> Block { Block { sort: .Head, text: s.clone() } }
+pub fn text(s: str) -> Block { Block { sort: .Text, text: s.clone() } }
+pub fn item(kind: Kind, name: str, s: str) -> Block { Block { sort: .Item, kind, name: name.clone(), text: s.clone() } }
+pub fn proof(name: str, move l: Vec<Block>) -> Block { Block { sort: .Proof, name: name.clone(), blocks: move l } }
+pub fn figures(move l: Vec<Figure>) -> Block { Block { sort: .Figures, figures: move l } }
+pub fn side(move f: Figure, l: Vec<str>) -> Block { Block { sort: .Side, figures: [move f], lines: l.clone() } }
+
+pub fn bare(g: galoa.engine.project.Part) -> Figure {
+    let f = Figure {}
+    for d in g.dots { if !d.new { f.dots.push(d.clone()) } }
+    for m in g.marks { if m.look < 3 { f.marks.push(m.clone()) } }
+    move f
+}
+pub fn drawn(g: galoa.engine.project.Part, say: str) -> Figure { Figure { say: say.clone(), dots: g.dots.clone(), marks: g.marks.clone() } }
+
+priv fn tenth(x: f32) -> str { galoa.engine.util.fixed(x.to_f64(), 1) }
+
+struct Seen {
+    a: f32
+    b: f32
+    c: f32
+    d: f32
+}
+priv fn Seen.see(mut s: Seen, x: f32, y: f32, r: f32) {
+    s.a = std.num.min(s.a, x - r)
+    s.b = std.num.min(s.b, y - r)
+    s.c = std.num.max(s.c, x + r)
+    s.d = std.num.max(s.d, y + r)
+}
+struct Drawn {
+    tex: str
+    tall: f32
+}
+priv fn Figure.tex(f: Figure, share: f32, part: str, tall: f32, say: str) -> Drawn {
+    let s = Seen { a: 3.40282347e38, b: 3.40282347e38, c: -3.40282347e38, d: -3.40282347e38 }
+    for m in f.marks {
+        if m.at.len() == 3 { s.see(m.at[0], m.at[1], m.at[2]) } else { for i in 0..m.at.len() / 2 { s.see(m.at[2 * i], m.at[2 * i + 1], 0.0) } }
+    }
+    for d in f.dots { s.see(d.x, d.y, 0.0) }
+    let k: f32 = std.num.min(std.num.min((WIDE * share - 24.0) / std.num.max(s.c - s.a, 1.0), tall / std.num.max(s.d - s.b, 1.0)), 1.0)
+    let o = std.text.Builder.new()
+    o.push_str("\\begin{gmfigure}{$part}{$say}\n")
+    for m in f.marks {
+        let pen = pen_name(m.look)
+        if m.at.len() == 3 {
+            o.push_str("\\draw[$pen] ${spot(s, k, m.at[0], m.at[1])} circle (${tenth(m.at[2] * k)});\n")
+            continue
+        }
+        let l: Vec<str> = []
+        for i in 0..m.at.len() / 2 { l.push(spot(s, k, m.at[2 * i], m.at[2 * i + 1])) }
+        o.push_str("\\draw[$pen] ${std.text.join(l, " -- ")}${if m.at.len() == 6 { " -- cycle" } else { "" }};\n")
+    }
+    for d in f.dots { o.push_str("\\node[gmdot] at ${spot(s, k, d.x, d.y)} {};\n") }
+    for d in f.dots { o.push_str("\\node[gmname] at ${spot(s, k, d.x + (d.tx - d.x) * 0.72 / k, d.y + (d.ty - d.y) * 0.72 / k)} {$$${math(d.name)}$$};\n") }
+    o.push_str("\\end{gmfigure}\n")
+    Drawn { tex: o.to_str(), tall: (s.d - s.b) * k + 24.0 }
+}
+priv fn spot(s: Seen, k: f32, x: f32, y: f32) -> str { "(${tenth((x - s.a) * k)},${tenth((s.d - y) * k)})" }
+
+pub fn pen_name(look: u8) -> str { ["gmline", "gmthin", "gmdash", "gmextra", "gmgoal", "gmstep", "gmdot"][std.num.min(look, 6).to_u64()].clone() }
+pub fn pen_color(look: u8) -> u32 { [0x1a1a1au32, 0x9a9a9a, 0x9a9a9a, 0xc27a12, 0x2f8f57, 0x2f6fe0, 0x1a1a1a][std.num.min(look, 6).to_u64()] }
+pub fn pen_width(look: u8) -> f32 { [0.8f32, 0.5, 0.5, 0.8, 1.6, 1.4, 0.0][std.num.min(look, 6).to_u64()] }
+priv fn pen_size(look: u8) -> str { ["0.8", "0.5", "0.5", "0.8", "1.6", "1.4", "0"][std.num.min(look, 6).to_u64()].clone() }
+
+priv fn hex_wide(n: u64, wide: u64) -> str {
+    let o = ""
+    let i = wide
+    while i > 0 {
+        i -= 1
+        let d = (n >> (4 * i).to_u32()) & 15
+        o.push(porism.text.cut("0123456789ABCDEF", d, d + 1))
+    }
+    o
+}
+
+priv fn pens() -> str {
+    let o = std.text.Builder.new()
+    o.push_str("\\usepackage{tikz}\n")
+    for i in 0..7 {
+        let look = i.to_u8()
+        let n = pen_name(look)
+        o.push_str("\\definecolor{$n}{HTML}{${hex_wide(pen_color(look).to_u64(), 6)}}\n")
+        let style = if n == "gmdot" { "circle,fill=$n,inner sep=0pt,minimum size=3.6pt" } else { "draw=$n,line width=${pen_size(look)}pt${if n == "gmdash" { ",dash pattern=on 3pt off 3pt" } else { "" }}" }
+        o.push_str("\\tikzset{$n/.style={$style}}\n")
+    }
+    o.push_str("\\tikzset{gmname/.style={inner sep=0pt,font=\\small}}\n\\newenvironment{gmfigures}{\\par\\nobreak\\vskip6pt\\begingroup\\centering\\noindent\\ignorespaces}{\\par\\endgroup\\vskip8pt}\n\\newenvironment{gmfigure}[2]{\\def\\gmsay{#2}\\begin{minipage}[t]{#1\\linewidth}\\centering\\begin{tikzpicture}[x=1pt,y=1pt,baseline/.expanded=\\gmbase]}{\\end{tikzpicture}\\par\\smallskip{\\small\\gmsay\\par}\\end{minipage}}\n\\newcommand{\\gmbase}{0pt}\n\\newenvironment{gmside}{\\par\\smallskip\\noindent\\renewcommand{\\gmbase}{(current bounding box.north)}}{\\par\\smallskip}\n\\newenvironment{gmleft}[1]{\\begin{minipage}[t]{#1\\linewidth}\\setlength{\\parindent}{1cm}\\setlength{\\parskip}{3pt}}{\\end{minipage}\\hfill}\n")
+    o.to_str()
+}
+
+pub fn plain(s: str) -> str {
+    let o = std.text.Builder.new()
+    let at: u64 = 0
+    while true {
+        let .Some(i) = galoa.engine.util.find(s, "[[", at) else { break }
+        let .Some(j) = galoa.engine.util.find(s, "]]", i) else { break }
+        o.push_str(porism.text.cut(s, at, i))
+        let x = porism.text.cut(s, i + 2, std.num.max(j, i + 2))
+        o.push_str(match porism.text.split_once(x, "|") { .Some(p) => p.1.clone(), .None => x.clone() })
+        at = j + 2
+    }
+    o.push_str(porism.text.cut(s, at, s.len()))
+    o.to_str()
+}
+
+pub fn famous(w: str) -> bool { galoa.engine.util.among(w, "gcd sin cos tan log ln max min lim det exp sup inf deg dim ker arg") }
+
+pub fn flat(s: str) -> str {
+    let c = galoa.engine.util.chars(s)
+    let o = std.text.Builder.new()
+    let i: u64 = 0
+    while i < c.len() {
+        if c[i] != '_' && c[i] != '^' {
+            o.push_str(galoa.engine.util.char(c[i]))
+            i += 1
+            continue
+        }
+        let down = c[i] == '_'
+        i += 1
+        let k = i + 1
+        if galoa.engine.util.at(c, i) == '{' { while k < c.len() && c[k] != '}' { k += 1 } } else { k = c.len() }
+        if k >= c.len() {
+            o.push_str(if down { "_" } else { "^" })
+            continue
+        }
+        let t = ""
+        let all = true
+        for j in i + 1..k {
+            let x = if down { galoa.engine.signs.to_down(c[j]) } else { galoa.engine.signs.to_up(c[j]) }
+            if x == 0 { all = false } else { t.push(galoa.engine.util.char(x)) }
+        }
+        if all { o.push_str(t) } else {
+            o.push_str(if down { "_" } else { "^" })
+            o.push_str(galoa.engine.util.text(c, i + 1, k))
+        }
+        i = k + 1
+    }
+    o.to_str()
+}
+
+pub fn sign_at(c: Vec<u32>, from: u64, signs: Vec<(u32, str)>) -> (u32, u64) {
+    let best: (u32, u64) = (0, 0)
+    for x in signs {
+        let s = x.1
+        let n = s.len()
+        if n < best.1 || !s.starts_with("\\") || from + n > c.len() { continue }
+        let same = true
+        for i in 0..n { if c[from + i] != s.byte(i).to_u32() { same = false } }
+        if !same || (galoa.engine.util.letter(s.byte(n - 1).to_u32()) && galoa.engine.util.letter(galoa.engine.util.at(c, from + n))) { continue }
+        best = (x.0, n)
+    }
+    best
+}
+priv fn signed(c: u32) -> bool { !galoa.engine.signs.sign(c).is_empty() }
+priv fn up(c: u32) -> bool { galoa.engine.signs.up(c) != 0 }
+priv fn down(c: u32) -> bool { galoa.engine.signs.down(c) != 0 }
+
+priv fn safe(s: str) -> str {
+    let o = std.text.Builder.new()
+    for c in galoa.engine.util.chars(s) {
+        if c == '\\' { o.push_str("\\textbackslash{}") }
+        else if c == '{' || c == '}' || c == '$' || c == '&' || c == '%' || c == '#' || c == '_' { o.push_str("\\${galoa.engine.util.char(c)}") }
+        else if c == '^' { o.push_str("\\^{}") }
+        else if c == '~' { o.push_str("\\~{}") }
+        else if c == '<' { o.push_str("\\textless{}") }
+        else if c == '>' { o.push_str("\\textgreater{}") }
+        else if c == '|' { o.push_str("\\textbar{}") }
+        else { o.push_str(galoa.engine.util.char(c)) }
+    }
+    o.to_str()
+}
+priv fn close(c: Vec<u32>, i: u64) -> Option<u64> {
+    let a = c[i]
+    let b: u32 = if a == '{' { '}' } else { ')' }
+    let n: i64 = 0
+    for k in i..c.len() {
+        if c[k] == a { n += 1 } else if c[k] == b { n -= 1 }
+        if n == 0 { return .Some(k) }
+    }
+    .None
+}
+priv fn product(w: str) -> bool {
+    for i in 0..w.len() { if w.byte(i) >= 0x80 { return false } }
+    if w.len() == 1 { return true }
+    if w.len() == 2 { return !galoa.engine.util.among(w, "if or is in of to so by an as at we th va it on no be do st nd rd hs ta vi la co de ba my us he go up") }
+    w.len() == 3 && w.byte(0) + 1 == w.byte(1) && w.byte(1) + 1 == w.byte(2)
+}
+priv fn last_not_space(c: Vec<u32>, to: u64) -> Option<u64> {
+    let i = to
+    while i > 0 {
+        i -= 1
+        if c[i] != ' ' { return .Some(i) }
+    }
+    .None
+}
+priv fn next_not_space(c: Vec<u32>, from: u64) -> Option<u64> {
+    for i in from..c.len() { if c[i] != ' ' { return .Some(i) } }
+    .None
+}
+priv fn tied(c: Vec<u32>, i: u64, n: u64) -> bool {
+    if n != 2 || !galoa.engine.util.lower(c[i]) || !galoa.engine.util.lower(c[i + 1]) { return false }
+    if last_not_space(c, i) is .Some(k) { if c[k] == '=' || c[k] == '+' { return true } }
+    i > 1 && c[i - 1] == '(' && galoa.engine.util.at(c, i + n) == ')' && galoa.engine.util.lower(c[i - 2])
+}
+priv fn run(c: Vec<u32>, from: u64, what: u32) -> u64 {
+    let n: u64 = 0
+    while from + n < c.len() && (if what == 'a' { galoa.engine.util.letter(c[from + n]) } else if what == '0' { galoa.engine.util.digit(c[from + n]) } else { c[from + n] == what }) { n += 1 }
+    n
+}
+priv fn spot_at(c: Vec<u32>, i: u64) -> u32 { if i < c.len() { c[i] } else { ' ' } }
+priv fn minus(c: Vec<u32>, k: u64) -> bool { spot_at(c, k) == '-' && spot_at(c, k + 1) == ' ' && k > 0 && c[k - 1] == ' ' }
+priv fn near(x: u32) -> bool { x == '=' || x == '<' || x == '>' || x == '+' || (signed(x) && x != 0x2026) }
+priv fn var(c: Vec<u32>, i: u64) -> u64 {
+    let n = run(c, i, 'a')
+    let digits: u64 = 0
+    while digits < i && galoa.engine.util.digit(c[i - digits - 1]) { digits += 1 }
+    let before: u32 = if i > digits { c[i - digits - 1] } else { ' ' }
+    let prime = run(c, i + n, '\'')
+    let after = spot_at(c, i + n + prime)
+    if n == 0 || n > 3 || galoa.engine.util.alnum(before) { return 0 }
+    if (before == '_' || before == '.' || before == '\'' || before == 0x2019 || before == '\\') && !(before == '.' && digits == 0 && i > 1 && c[i - 2] == ' ') { return 0 }
+    if galoa.engine.util.alnum(after) && !up(after) && !down(after) { return 0 }
+    if after == 0x2019 || ((after == '.' || after == '_') && galoa.engine.util.alnum(spot_at(c, i + n + prime + 1))) { return 0 }
+    let w = galoa.engine.util.text(c, i, i + n)
+    let next = next_not_space(c, i + n + prime)
+    let last = last_not_space(c, i - digits)
+    let by = (next is .Some(k) && (near(c[k]) || minus(c, k))) || (last is .Some(j) && (near(c[j]) || minus(c, j)))
+    let raised = up(after) || down(after) || ((after == '^' || after == '_') && spot_at(c, i + n + prime + 1) == '{')
+    let ok = if digits > 0 { product(w) && w != "D" } else if n > 1 { tied(c, i, n) || ((by || raised) && (product(w) || (w == "de" && by))) } else if w == "a" || w == "A" || w == "I" {
+        let k = next ?? c.len()
+        let e = k
+        while e < c.len() && galoa.engine.util.alphabetic(c[e]) { e += 1 }
+        let word = galoa.engine.util.text(c, k, e)
+        let ascii = word.len() == e - k
+        let x = spot_at(c, k)
+        by || raised || (w != "I" && (x == ',' || x == '.' || x == ')' || x == ';' || x == ':' || k >= c.len() || !ascii || galoa.engine.util.among(word, "and or is be are divides") || x == '/'))
+    } else { true }
+    if ok { n + prime } else { 0 }
+}
+
+priv fn kept(s: str, star: bool) -> Vec<u32> {
+    let o: Vec<u32> = []
+    for c in galoa.engine.util.chars(s) { if c != '`' && (star || c != '*') { o.push(c) } }
+    o
+}
+priv fn flush(mut o: std.text.Builder, w: str) { if !w.is_empty() { o.push_str("\\text{${safe(w)}}") } }
+
+pub fn math(s: str) -> str { maths(kept(s, false)) }
+priv fn wordlike(x: u32) -> bool { galoa.engine.util.alphabetic(x) && !signed(x) && !up(x) && !down(x) }
+priv fn maths(c: Vec<u32>) -> str {
+    let o = std.text.Builder.new()
+    let some = false
+    let i: u64 = 0
+    let word = ""
+    while i < c.len() {
+        let x = c[i]
+        if wordlike(x) {
+            let n: u64 = 0
+            while i + n < c.len() && wordlike(c[i + n]) { n += 1 }
+            let w = galoa.engine.util.text(c, i, i + n)
+            i += n
+            if famous(w) {
+                flush(mut o, word)
+                word = ""
+                o.push_str("\\$w ")
+                some = true
+            } else if product(w) || w == "de" || tied(c, i - n, n) {
+                flush(mut o, word)
+                word = ""
+                o.push_str(w)
+                some = true
+            } else {
+                if word.is_empty() && some { word.push(" ") }
+                word.push(w)
+                if galoa.engine.util.at(c, i) == ' ' { word.push(" ") }
+            }
+            continue
+        }
+        if x == ' ' {
+            i += 1
+            continue
+        }
+        flush(mut o, word)
+        word = ""
+        i += 1
+        some = true
+        if x == '^' || x == '_' {
+            let inner: Vec<u32> = []
+            let to = i
+            if i < c.len() {
+                to = i + 1
+                if c[i] == '{' {
+                    if close(c, i) is .Some(k) {
+                        for j in i + 1..k { inner.push(c[j]) }
+                        to = k + 1
+                    }
+                } else { inner.push(c[i]) }
+            }
+            o.push_str("${galoa.engine.util.char(x)}{${maths(inner)}}")
+            i = to
+            continue
+        }
+        if x == 0x221a {
+            while galoa.engine.util.at(c, i) == ' ' { i += 1 }
+            let to = if i >= c.len() { i } else if c[i] == '(' { match close(c, i) { .Some(k) => k + 1, .None => i + 1 } } else if galoa.engine.util.digit(c[i]) { i + run(c, i, '0') } else { i + 1 }
+            let a = i
+            let b = to
+            if b > a + 1 && c[a] == '(' && c[b - 1] == ')' {
+                a += 1
+                b -= 1
+            }
+            let inner: Vec<u32> = []
+            for j in a..b { inner.push(c[j]) }
+            o.push_str("\\sqrt{${maths(inner)}}")
+            i = to
+            continue
+        }
+        if up(x) || down(x) {
+            let high = up(x)
+            o.push_str(if high { "^{" } else { "_{" })
+            o.push_str(galoa.engine.util.char(if high { galoa.engine.signs.up(x) } else { galoa.engine.signs.down(x) }))
+            while i < c.len() && (if high { up(c[i]) } else { down(c[i]) }) {
+                o.push_str(galoa.engine.util.char(if high { galoa.engine.signs.up(c[i]) } else { galoa.engine.signs.down(c[i]) }))
+                i += 1
+            }
+            o.push_str("}")
+            continue
+        }
+        let t = galoa.engine.signs.sign(x)
+        if !t.is_empty() {
+            o.push_str(t)
+            if t.starts_with("\\") && !t.ends_with("}") { o.push_str(" ") }
+        } else if x == '{' || x == '}' || x == '%' || x == '#' || x == '&' || x == '$' { o.push_str("\\${galoa.engine.util.char(x)}") }
+        else if x == '\\' { o.push_str("\\setminus ") }
+        else if x < 128 { o.push_str(galoa.engine.util.char(x)) }
+        else { o.push_str("\\text{${galoa.engine.util.char(x)}}") }
+    }
+    flush(mut o, word)
+    galoa.engine.util.trim(o.to_str())
+}
+
+priv fn tail(c: u32) -> bool { (up(c) && (galoa.engine.util.numeric(c) || !galoa.engine.util.alphabetic(c))) || (down(c) && c != 0x1d62) || c == '\'' }
+priv fn one(c: Vec<u32>, i: u64) -> Option<u64> {
+    if i >= c.len() { return .None }
+    let x = c[i]
+    let k: u64 = 0
+    if x == '(' {
+        let .Some(e) = close(c, i) else { return .None }
+        k = e + 1
+    } else if x == 0x221a {
+        if galoa.engine.util.at(c, i + 1) == '(' {
+            let .Some(e) = close(c, i + 1) else { return .None }
+            k = e + 1
+        } else { k = i + 1 + std.num.max(run(c, i + 1, '0'), 1) }
+    } else if galoa.engine.util.digit(x) { k = i + run(c, i, '0') } else if galoa.engine.util.lower(x) { k = i + 1 } else { return .None }
+    while k < c.len() {
+        if tail(c[k]) || up(c[k]) || down(c[k]) { k += 1 } else if (c[k] == '^' || c[k] == '_') && galoa.engine.util.at(c, k + 1) == '{' {
+            let .Some(e) = close(c, k + 1) else { return .None }
+            k = e + 1
+        } else { break }
+    }
+    .Some(k)
+}
+priv fn within(c: Vec<u32>, a0: u64, b0: u64) -> str {
+    let a = a0
+    let b = b0
+    if c[a] == '(' && close(c, a) == .Some(b - 1) {
+        a += 1
+        b -= 1
+    }
+    over(galoa.engine.util.text(c, a, b))
+}
+pub fn over(s: str) -> str {
+    let raw = kept(s, false)
+    let c: Vec<u32> = []
+    for i in 0..raw.len() {
+        if raw[i] == ' ' {
+            if last_not_space(raw, i) is .Some(k) { if raw[k] == '/' { continue } }
+            if next_not_space(raw, i) is .Some(k) { if raw[k] == '/' { continue } }
+        }
+        c.push(raw[i])
+    }
+    let o = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < c.len() {
+        let start = i == 0 || (!galoa.engine.util.alnum(c[i - 1]) && !tail(c[i - 1]) && c[i - 1] != '/' && c[i - 1] != '}' && c[i - 1] != ')')
+        let k = i
+        if start {
+            while one(c, k) is .Some(e) { k = e }
+        }
+        if k > i && galoa.engine.util.at(c, k) == '/' {
+            if one(c, k + 1) is .Some(e) {
+                let next = spot_at(c, e)
+                if !(galoa.engine.util.alnum(next) || next == '(' || next == '/' || next == 0x221a) {
+                    o.push(math(galoa.engine.util.text(c, from, i)))
+                    if !o.is_empty() { o.push(" ") }
+                    o.push("\\frac{${within(c, i, k)}}{${within(c, k + 1, e)}}")
+                    from = e
+                    i = e
+                    continue
+                }
+            }
+        }
+        i += 1
+    }
+    let rest = math(galoa.engine.util.text(c, from, c.len()))
+    if !o.is_empty() && !rest.is_empty() { o.push(" ") }
+    galoa.engine.util.trim("$o$rest")
+}
+
+const WORD: u8 = 0
+const MATH: u8 = 1
+const MID: u8 = 2
+
+struct Bit {
+    kind: u8
+    text: str
+}
+priv fn put(mut l: Vec<Bit>, kind: u8, s: str) {
+    if !l.is_empty() && l[l.len() - 1].kind == kind {
+        l[l.len() - 1].text.push(s)
+        return
+    }
+    l.push(Bit { kind, text: s.clone() })
+}
+priv fn add(mut l: Vec<Bit>, maths: bool, s: str) { if !s.is_empty() { put(mut l, if maths { MATH } else { WORD }, s) } }
+priv fn op(c: u32) -> bool { c == '=' || c == '+' || c == '-' || c == '<' || c == '>' || c == '/' }
+priv fn edge(c: u32) -> bool { op(c) || (c != 0 && c != 0x221a && signed(c) && !galoa.engine.signs.sign(c).starts_with("\\mathbb") && !galoa.engine.util.alphabetic(c)) }
+priv fn far(l: Vec<Bit>, i: u64, n0: i64) -> bool {
+    let n = n0
+    for k in i + 1..l.len() {
+        if l[k].kind == WORD { break }
+        for c in galoa.engine.util.chars(l[k].text) {
+            if c == '(' { n += 1 } else if c == ')' { n -= 1 } else if c == ',' && l[k].kind == MID { return n <= 0 }
+            if n <= 0 { return true }
+        }
+    }
+    n <= 0
+}
+priv fn longword(w: str) -> bool {
+    let c = galoa.engine.util.chars(w)
+    let i: u64 = 0
+    while i < c.len() {
+        let k = i
+        while k < c.len() && galoa.engine.util.alphabetic(c[k]) { k += 1 }
+        if k - i > 2 {
+            let t = galoa.engine.util.text(c, i, k)
+            if !famous(t) && !product(t) { return true }
+        }
+        i = k + 1
+    }
+    false
+}
+pub fn words(s: str) -> str {
+    let c = kept(s, true)
+    let l: Vec<Bit> = []
+    let i: u64 = 0
+    while i < c.len() {
+        let x = c[i]
+        if x == '*' {
+            if i > 0 && galoa.engine.util.alphabetic(c[i - 1]) {
+                put(mut l, MATH, "^{∗}")
+                i += 1
+                continue
+            }
+            let k = i + 1
+            while k < c.len() && c[k] != '*' { k += 1 }
+            if k < c.len() && k > i + 1 && c[i + 1] != ' ' {
+                let w = galoa.engine.util.text(c, i + 1, k)
+                if longword(w) { put(mut l, WORD, "\u{2}$w\u{3}") } else { put(mut l, MATH, w) }
+                i = k + 1
+                continue
+            }
+            i += 1
+            continue
+        }
+        if (x == '^' || x == '_') && galoa.engine.util.at(c, i + 1) == '{' {
+            if close(c, i + 1) is .Some(k) {
+                put(mut l, MATH, galoa.engine.util.text(c, i, k + 1))
+                i = k + 1
+                continue
+            }
+        }
+        if x == 0x221a {
+            let y = galoa.engine.util.at(c, i + 1)
+            let to = if y == '(' { match close(c, i + 1) { .Some(k) => k + 1, .None => i + 2 } } else { i + 1 + run(c, i + 1, '0') }
+            put(mut l, MATH, galoa.engine.util.text(c, i, to))
+            i = to
+            continue
+        }
+        if x != 0x2026 && (signed(x) || up(x) || down(x)) {
+            put(mut l, MATH, galoa.engine.util.char(x))
+            i += 1
+            continue
+        }
+        if galoa.engine.util.digit(x) || x == ' ' || x == '=' || x == '+' || x == '-' || x == '<' || x == '>' || x == '/' || x == '(' || x == ')' || x == '|' || x == ',' || x == '[' || x == ']' {
+            put(mut l, MID, galoa.engine.util.char(x))
+            i += 1
+            continue
+        }
+        let n = var(c, i)
+        if n > 0 {
+            put(mut l, MATH, galoa.engine.util.text(c, i, i + n))
+            i += n
+            continue
+        }
+        let n = std.num.max(run(c, i, 'a'), 1)
+        put(mut l, WORD, galoa.engine.util.text(c, i, i + n))
+        i += n
+    }
+    let o: Vec<Bit> = []
+    let deep: i64 = 0
+    for i in 0..l.len() {
+        let kind = l[i].kind
+        let s = l[i].text.clone()
+        if kind == WORD { deep = 0 }
+        if kind != MID {
+            add(mut o, kind == MATH, s)
+            continue
+        }
+        let left = i > 0 && l[i - 1].kind == MATH
+        let right = i + 1 < l.len() && l[i + 1].kind == MATH
+        let v = galoa.engine.util.chars(s)
+        let n = deep
+        let good = true
+        for x in v {
+            if x == '(' { n += 1 } else if x == ')' { n -= 1 }
+            if n < 0 || x == ',' || x == '[' || x == ']' || x == '|' { good = false }
+        }
+        if left && right && good && far(l, i, n) {
+            deep = n
+            add(mut o, true, s)
+            continue
+        }
+        let a: u64 = 0
+        let b = v.len()
+        if left {
+            let t = galoa.engine.util.chars(galoa.engine.util.trim(l[i - 1].text))
+            if !t.is_empty() && edge(t[t.len() - 1]) {
+                let d = run(v, 0, ' ')
+                let k = d + run(v, d, '0')
+                if k > d { a = k }
+            }
+        }
+        if right {
+            let t = galoa.engine.util.chars(galoa.engine.util.trim(l[i + 1].text))
+            if !t.is_empty() && edge(t[0]) {
+                let d = b
+                while d > a && v[d - 1] == ' ' { d -= 1 }
+                if d > a && galoa.engine.util.digit(v[d - 1]) { b = d }
+            }
+        }
+        if left {
+            while deep > 0 && galoa.engine.util.at(v, a) == ')' {
+                a += 1
+                deep -= 1
+            }
+            let j = a
+            while true {
+                let k = j
+                while k < b && v[k] == ' ' { k += 1 }
+                if k < b && op(v[k]) { k += 1 } else { break }
+                while k < b && v[k] == ' ' { k += 1 }
+                let d = k
+                while k < b && galoa.engine.util.digit(v[k]) { k += 1 }
+                if k == d { break }
+                j = k
+                a = k
+            }
+        }
+        if right {
+            while b > a && galoa.engine.util.digit(v[b - 1]) { b -= 1 }
+            let k = b
+            while k > a && v[k - 1] == ' ' { k -= 1 }
+            if k > a && op(v[k - 1]) {
+                k -= 1
+                while k > a && v[k - 1] == ' ' { k -= 1 }
+                let d = k
+                while k > a && galoa.engine.util.digit(v[k - 1]) { k -= 1 }
+                if k < d { b = k }
+            }
+        }
+        deep = 0
+        if right {
+            while b > a && v[b - 1] == '(' && far(l, i, deep + 1) {
+                b -= 1
+                deep += 1
+                while b > a && galoa.engine.util.digit(v[b - 1]) { b -= 1 }
+            }
+        }
+        add(mut o, true, galoa.engine.util.text(v, 0, a))
+        add(mut o, false, galoa.engine.util.text(v, a, b))
+        add(mut o, true, galoa.engine.util.text(v, b, v.len()))
+    }
+    let out = std.text.Builder.new()
+    for x in o {
+        if x.kind != MATH {
+            out.push_str(safe(x.text).replace("\u{2}", "\\emph{").replace("\u{3}", "}"))
+            continue
+        }
+        let c = galoa.engine.util.chars(x.text)
+        let a: u64 = 0
+        while a < c.len() && galoa.engine.util.space(c[a]) { a += 1 }
+        let b = c.len()
+        while b > a && galoa.engine.util.space(c[b - 1]) { b -= 1 }
+        if a > 0 { out.push_str(" ") }
+        out.push_str("$$${math(galoa.engine.util.text(c, a, b))}$$")
+        if b < c.len() { out.push_str(" ") }
+    }
+    out.to_str()
+}
+
+priv fn body(s: str) -> str {
+    let o: Vec<str> = []
+    for l in std.text.lines(s) {
+        let t = galoa.engine.util.trim(l)
+        o.push(match galoa.engine.util.strip(t, ":: ") {
+            .Some(f) => "\\begin{equation}\n${over(f)}\n\\end{equation}"
+            .None => if t.is_empty() { "" } else { "${words(t)}\n" }
+        })
+    }
+    std.text.join(o, "\n").replace("\n\n\\begin{equation}", "\n\\begin{equation}")
+}
+priv fn line(s: str) -> str { words(galoa.engine.util.squash(s)) }
+priv fn bodies(l: Vec<str>, from: u64, to: u64) -> str {
+    let o: Vec<str> = []
+    for i in from..to { o.push(body(l[i])) }
+    std.text.join(o, "\n")
+}
+priv fn rows(s: str, long: u64) -> u64 { (galoa.engine.util.count(s) + 5 + long - 1) / long }
+priv fn beside(f: Figure, l: Vec<str>, left: str, share: f32, part: str, long: u64, most: f32, many: u64) -> Option<str> {
+    let d = f.tex(share, part, most, line(f.say))
+    let n: u64 = 0
+    let y: f32 = 0.0
+    let wrapped: u64 = 0
+    while n < l.len() && y < d.tall - 8.0 {
+        let r = rows(l[n], long)
+        y += r.to_f32() * 15.6 + 3.0
+        if r > 1 { wrapped += 1 }
+        n += 1
+    }
+    if !(y > d.tall * 0.6 && wrapped * 2 <= n * many) { return .None }
+    .Some("\n\\begin{gmside}\n\\begin{gmleft}{$left}\n${bodies(l, 0, n)}\\end{gmleft}\n${d.tex}\\end{gmside}\n\n${bodies(l, n, l.len())}\n")
+}
+priv fn block(b: Block) -> str {
+    match b.sort {
+        .Proof => {
+            let l: Vec<str> = []
+            for x in b.blocks { l.push(block(x)) }
+            let t = std.text.join(l, "\n")
+            let e = t.len()
+            while e > 0 && porism.text.is_space(t.byte(e - 1)) { e -= 1 }
+            "\n\\begin{gmproof}{${line(b.name)}}\n${porism.text.cut(t, 0, e)}\n\\end{gmproof}\n"
+        }
+        .Title => "\\gmtitle{${line(b.text)}}\n"
+        .Head => "\n\\section{${line(b.text)}}\n"
+        .Text => "${body(b.text)}\n"
+        .Item => {
+            let e = match b.kind { .Abstract => "gmabstract", .Definition => "gmdefinition", .Theorem => "gmtheorem", .Proof => "gmproof" }
+            "\n\\begin{$e}{${line(b.name)}}\n${galoa.engine.util.trim(body(b.text))}\n\\end{$e}\n"
+        }
+        .Figures => {
+            let n = std.num.clamp(b.figures.len(), 1, 3) - 1
+            let l: Vec<str> = []
+            for f in b.figures {
+                let d = f.tex([0.6f32, 0.48, 0.31][n], ["0.6", "0.48", "0.31"][n].clone(), [215.0f32, 170.0, 150.0][n], line(f.say))
+                l.push(d.tex.clone())
+            }
+            "\n\\begin{gmfigures}\n${galoa.engine.util.concat(l)}\\end{gmfigures}\n"
+        }
+        .Side => {
+            let f = b.figures[0].clone()
+            if beside(f, b.lines, "0.5", 0.48, "0.48", 41, 190.0, 0) is .Some(s) { return s }
+            if beside(f, b.lines, "0.62", 0.36, "0.36", 47, 170.0, 1) is .Some(s) { return s }
+            "\n\\begin{gmfigures}\n${f.tex(0.6, "0.6", 215.0, line(f.say)).tex}\\end{gmfigures}\n\n${bodies(b.lines, 0, b.lines.len())}\n"
+        }
+    }
+}
+pub fn tex(l: Vec<Block>, lang: u64) -> str {
+    let fonts = if lang == 1 { ["Microsoft YaHei", "Songti SC", "Noto Serif CJK SC", "WenQuanYi Micro Hei"] } else { ["Times New Roman", "Liberation Serif", "Noto Serif", "DejaVu Serif"] }
+    let pick = ""
+    for i in 0..4 { pick = "\\IfFontExistsTF{${fonts[3 - i]}}{\\setmainfont{${fonts[3 - i]}}}{$pick}" }
+    if lang == 1 { pick = "$pick\n\\XeTeXlinebreaklocale \"zh\"\n\\XeTeXlinebreakskip=0pt plus 1pt" }
+    let parts: Vec<str> = []
+    let drawn = false
+    for b in l {
+        parts.push(block(b))
+        if b.sort == .Figures || b.sort == .Side || b.sort == .Proof { drawn = true }
+    }
+    let o = galoa.engine.util.concat(parts)
+    if drawn { o = o.replace("{equation}", "{equation*}") }
+    let k = std.num.min(lang, 3)
+    galoa.engine.form.template().replace("@FIGURES@\n", if drawn { pens() } else { "" }).replace("@ENC@", ["T1", "T1", "T2A", "T5"][k]).replace("@FONTS@", pick).replace("@BABEL@", ["", "", "\\IfFileExists{russian.ldf}{\\usepackage[russian,shorthands=off]{babel}}{}", "\\IfFileExists{vietnamese.ldf}{\\usepackage[vietnamese]{babel}}{}"][k]).replace("@BODY@", galoa.engine.util.trim(o))
+}
+pub const TALL: f32 = 842.0
+pub const BROAD: f32 = 595.0
+pub const WIDE: f32 = 481.6
+
+test "drops links and flattens small marks" {
+    assert plain("a [[X.y|số]] b [[z]] [[hỏng") == "a số b z [[hỏng"
+    for x in [("(AA_{1}A_{2}), x^{10}", "(AA₁A₂), x¹⁰"), ("a_{qr} b_1 ^{", "a_qr b_1 ^{"), ("_", "_"), ("đường _{n+1}", "đường ₙ₊₁")] { assert flat(x.0) == x.1 }
+}
+test "finds the maths" {
+    for x in [("Cho *n* là số", "Cho $$n$$ là số"), ("Đoạn [y, z*] cắt A tại z* ở đây", "Đoạn [$$y$$, $$z^{\\ast}$$] cắt $$A$$ tại $$z^{\\ast}$$ ở đây"), ("*a* + *b* = 2(*k* + *l*), nên", "$$a+b=2(k+l)$$, nên"), ("nếu x^{2} ≤ √2 thì 100% đúng", "nếu $$x^{2}\\le \\sqrt{2}$$ thì 100\\% đúng"), ("từ này *rất chẵn* nhé", "từ này \\emph{rất chẵn} nhé"), ("năm 2024 (hai) a_b", "năm 2024 (hai) a\\_b"), ("d = (2k + 1)² + 2b² − 2(2k + 1)b", "$$d=(2k+1)^{2}+2b^{2}-2(2k+1)b$$"), ("the 2nd p-adic case, x' = 3", "the 2nd $$p$$-adic case, $$x'=3$$")] { assert words(x.0) == x.1 }
+    for x in [("1 / (a^{3}(b + c)) = 2", "\\frac{1}{a^{3}(b+c)} =2"), ("1/(a³(b + c)) + (x+1)/2 ≥ 3/2", "\\frac{1}{a^{3}(b+c)}+ \\frac{x+1}{2}\\ge \\frac{3}{2}"), ("x²/(y+z)", "\\frac{x^{2}}{y+z}")] { assert over(x.0) == x.1 }
+    for x in [("x²³ + a₁₀ = √(a+b)", "x^{23}+a_{10}=\\sqrt{a+b}"), ("gcd(a, b) = 1 với mọi n", "\\gcd (a,b)=1\\text{ với mọi }n")] { assert math(x.0) == x.1 }
+}
+test "odd text is no crash" { for s in ["", "^{", "√", "√(", "*", "**", "a^{b", "_{", "👨‍👩‍👧 \\ $$ {", "((", "*a* (", ") *a*"] { let _ = "${math(s)}${words(s)}${tex([text(s), title(s)], 3)}" } }

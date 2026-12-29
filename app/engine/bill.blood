@@ -1,0 +1,60 @@
+namespace galoa.engine.bill
+
+@derive(Copy, Eq)
+pub struct Used {
+    pub fresh: u64 = 0
+    pub wrote: u64 = 0
+    pub cached: u64 = 0
+    pub out: u64 = 0
+}
+
+pub fn Used.all(u: Used) -> u64 { u.fresh + u.wrote + u.cached + u.out }
+pub fn Used.plus(a: Used, b: Used) -> Used { Used { fresh: a.fresh + b.fresh, wrote: a.wrote + b.wrote, cached: a.cached + b.cached, out: a.out + b.out } }
+pub fn Used.say(u: Used) -> str { if u.all() == 0 { "0 tokens" } else { "${u.all()} tokens (${u.fresh} input, ${u.wrote} cache write, ${u.cached} cache read, ${u.out} output)" } }
+pub fn Used.dump(u: Used) -> galoa.engine.json.V { galoa.engine.json.obj().num_("input", u.fresh).num_("cache_write", u.wrote).num_("cache_read", u.cached).num_("output", u.out) }
+pub fn positive(v: galoa.engine.json.V, k: str) -> u64 {
+    let n = v.f(k) ?? 0.0
+    if n > 0.0 { n.to_u64() } else { 0 }
+}
+pub fn load(v: galoa.engine.json.V) -> Used { Used { fresh: positive(v, "input"), wrote: positive(v, "cache_write"), cached: positive(v, "cache_read"), out: positive(v, "output") } }
+pub fn usage(v: galoa.engine.json.V) -> Used {
+    let input = positive(v, "input_tokens")
+    let part = std.num.min(positive(v, "cached_input_tokens"), input)
+    Used { fresh: input - part, wrote: positive(v, "cache_creation_input_tokens"), cached: positive(v, "cache_read_input_tokens") + part, out: positive(v, "output_tokens") }
+}
+
+@derive(Copy, Eq)
+pub struct Bill {
+    pub tokens: u64 = 0
+    pub used: Used = Used {}
+    pub cost: f64 = 0.0
+    pub unpriced: u64 = 0
+}
+
+pub fn of(used: Used, cost: Option<f64>) -> Bill {
+    let n = used.all()
+    Bill { tokens: n, used, cost: cost ?? 0.0, unpriced: if cost is .Some(_) { 0 } else { n } }
+}
+pub fn Bill.add(mut b: Bill, o: Bill) {
+    b.tokens += o.tokens
+    b.used = b.used.plus(o.used)
+    b.cost += o.cost
+    b.unpriced += o.unpriced
+}
+pub fn Bill.say(b: Bill) -> str {
+    if b.tokens == 0 { return "0 tokens" }
+    let part = if b.unpriced > 0 && b.cost > 0.0 { " · no price for ${b.unpriced} of them" } else { "" }
+    let head = if b.used.all() == b.tokens { b.used.say() } else { "${b.tokens} tokens" }
+    let price = if b.cost > 0.0 { "about $$${galoa.engine.util.fixed(b.cost, 4)}" } else { "price unknown" }
+    "$head · $price$part"
+}
+
+test "adds up what a problem costs" {
+    let b = Bill {}
+    assert b.say() == "0 tokens"
+    b.add(of(Used { fresh: 100, wrote: 200, cached: 800, out: 100 }, .Some(0.03)))
+    assert b.say() == "1200 tokens (100 input, 200 cache write, 800 cache read, 100 output) · about $$0.0300"
+    b.add(of(Used { fresh: 300 }, .None))
+    assert b.say() == "1500 tokens (400 input, 200 cache write, 800 cache read, 100 output) · about $$0.0300 · no price for 300 of them"
+    assert Bill { tokens: 7, unpriced: 7 }.say() == "7 tokens · price unknown"
+}

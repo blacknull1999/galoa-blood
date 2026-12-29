@@ -1,0 +1,21 @@
+namespace galoa.engine.hash
+
+pub fn hex_of(b: [u8]) -> str {
+    let o = std.text.Builder.new()
+    for i in 0..b.len {
+        let h = "0123456789abcdef"
+        let hi = (b[i] >> 4).to_u64()
+        let lo = (b[i] & 15).to_u64()
+        o.push_str(porism.text.cut(h, hi, hi + 1))
+        o.push_str(porism.text.cut(h, lo, lo + 1))
+    }
+    o.to_str()
+}
+
+pub fn sha(b: [u8]) -> str {
+    let d = std.crypto.sha256(b)
+    hex_of(d)
+}
+pub fn sha_text(s: str) -> str { sha(std.bytes.of_str(s)) }
+
+test "hashes text and bytes" { assert sha_text("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" }

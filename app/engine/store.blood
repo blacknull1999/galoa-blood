@@ -1,0 +1,76 @@
+namespace galoa.engine.store
+
+pub fn dir() -> str needs { std.sys.Env } { galoa.host.data_dir() }
+pub fn join(a: str, b: str) -> str { galoa.host.join(a, b) }
+pub fn at(name: str) -> str needs { std.sys.Env } { join(dir(), name) }
+
+pub fn parent(p: str) -> str {
+    let i = p.len()
+    while i > 0 && p.byte(i - 1) != '/' && !(galoa.host.windows() && p.byte(i - 1) == '\\') { i -= 1 }
+    if i > 1 { porism.text.cut(p, 0, i - 1) } else { porism.text.cut(p, 0, i) }
+}
+pub fn base(p: str) -> str {
+    let i = p.len()
+    while i > 0 && p.byte(i - 1) != '/' && p.byte(i - 1) != '\\' { i -= 1 }
+    porism.text.cut(p, i, p.len())
+}
+
+pub fn put(p: str, b: Vec<u8>) needs { std.sys.Fs } fails { galoa.host.Bad } {
+    let d = parent(p)
+    if !d.is_empty() { std.sys.Fs.make_dir_all(d) catch { e => fail galoa.host.Bad { why: std.text.show(e) } } }
+    let file = std.sys.AtomicFile.create(p, 0o600) catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
+    match try file.write_all(b) {
+        .Ok(_) => { (move file).commit() catch { e => fail galoa.host.Bad { why: std.text.show(e) } } }
+        .Err(e) => {
+            (move file).abort()
+            fail galoa.host.Bad { why: std.text.show(e) }
+        }
+    }
+}
+pub fn put_text(p: str, s: str) needs { std.sys.Fs } fails { galoa.host.Bad } { put(p, std.bytes.of_str(s))? }
+pub fn text(p: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(p) ?? "" }
+pub fn load(name: str) -> galoa.engine.json.V needs { std.sys.Env, std.sys.Fs } { galoa.engine.json.parse(text(at(name))) ?? galoa.engine.json.null() }
+pub fn save(name: str, v: galoa.engine.json.V) needs { std.sys.Env, std.sys.Fs } fails { galoa.host.Bad } { put_text(at(name), v.dump())? }
+pub fn drop_file(p: str) needs { std.sys.Fs } { std.sys.Fs.remove(p) ?? () }
+pub fn drop_tree(p: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree(p) ?? () }
+pub fn append(p: str, s: str) needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(parent(p)) ?? ()
+    let fd: Option<std.os.Fd> = try std.sys.Fs.open(p, .Append)
+    match move fd {
+        .Some(f) => {
+            std.sys.Fs.write_all(f, std.bytes.of_str(s)) ?? ()
+            std.sys.Fs.close_quiet(move f)
+        }
+        .None => ()
+    }
+}
+pub fn names(d: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
+    let l: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(d)
+    match move l {
+        .Some(v) => move v
+        .None => []
+    }
+}
+pub fn temp() -> str needs { std.sys.Env } {
+    if galoa.host.windows() {
+        let t = galoa.host.variable("TEMP")
+        return if t.is_empty() { "C:\\Windows\\Temp" } else { t }
+    }
+    let t = galoa.host.variable("TMPDIR")
+    if t.is_empty() { "/tmp" } else { t }
+}
+
+test "replaces whole files" {
+    provide { std.sys.Host } {
+        let d = join(temp(), "galoa-app-store-${std.sys.Process.pid()}")
+        let p = join(d, "a.json")
+        put_text(p, "1") catch { _ => assert false }
+        put_text(p, "2") catch { _ => assert false }
+        assert text(p) == "2" && names(d).len() == 1
+        append(p, "3")
+        append(join(d, "b"), "x")
+        assert text(p) == "23" && text(join(d, "b")) == "x"
+        drop_tree(d)
+        assert names(d).is_empty()
+    }
+}

@@ -1,0 +1,297 @@
+namespace galoa.ui.lang
+
+pub fn codes_(l: u64) -> str { match l { 1 => "zh", 2 => "ru", 3 => "vi", _ => "en" } }
+pub fn names_(l: u64) -> str { match l { 1 => "中文", 2 => "Русский", 3 => "Tiếng Việt", _ => "English" } }
+pub fn settings_(l: u64) -> str { match l { 1 => "设置", 2 => "Настройки", 3 => "Cài đặt", _ => "Settings" } }
+pub fn dark_(l: u64) -> str { match l { 1 => "深色模式", 2 => "Тёмная тема", 3 => "Giao diện tối", _ => "Dark mode" } }
+pub fn language_(l: u64) -> str { match l { 1 => "语言", 2 => "Язык", 3 => "Ngôn ngữ", _ => "Language" } }
+pub fn polish_(l: u64) -> str { match l { 1 => "AI 精简长证明", 2 => "ИИ сокращает длинные доказательства", 3 => "AI rút gọn chứng minh dài", _ => "AI shortens long proofs" } }
+pub fn online_(l: u64) -> str { match l { 1 => "AI 上网搜索", 2 => "ИИ ищет в интернете", 3 => "AI tìm trên internet", _ => "AI searches the internet" } }
+pub fn web_(l: u64) -> str { match l { 1 => "网站", 2 => "Веб-сайт", 3 => "Trang web", _ => "Website" } }
+pub fn link_(l: u64) -> str { match l { 1 => "复制链接", 2 => "Копировать ссылку", 3 => "Chép liên kết", _ => "Copy link" } }
+pub fn update_(l: u64) -> str { match l { 1 => "更新", 2 => "Обновить", 3 => "Cập nhật", _ => "Update" } }
+pub fn uninstall_(l: u64) -> str { match l { 1 => "卸载", 2 => "Удалить", 3 => "Gỡ cài đặt", _ => "Uninstall" } }
+pub fn sure_(l: u64) -> str { match l { 1 => "卸载 {} 及其数据？", 2 => "Удалить {} и данные?", 3 => "Gỡ {} và dữ liệu của app?", _ => "Uninstall {} and its data?" } }
+pub fn cancel_(l: u64) -> str { match l { 1 => "取消", 2 => "Отмена", 3 => "Huỷ", _ => "Cancel" } }
+pub fn stuck_(l: u64) -> str { match l { 1 => "{} 正在运行且无法关闭。请先关闭再试。", 2 => "{} работает и не закрывается. Закройте его и попробуйте снова.", 3 => "{} đang chạy và không tự tắt được. Hãy thoát nó rồi thử lại.", _ => "{} is running and could not be closed. Close it and try again." } }
+pub fn no_copy_(l: u64) -> str { match l { 1 => "无法写入文件：{}", 2 => "Не удалось записать файл: {}", 3 => "Không ghi được tệp: {}", _ => "Could not write the file: {}" } }
+pub fn key_(l: u64) -> str { match l { 1 => "API 密钥", 2 => "Ключ API", 3 => "Khoá API", _ => "API key" } }
+pub fn base_(l: u64) -> str { match l { 1 => "API 地址", 2 => "Адрес API", 3 => "Địa chỉ API", _ => "API address" } }
+pub fn local_(l: u64) -> str { match l { 1 => "本机", 2 => "С компьютера", 3 => "Theo máy", _ => "This computer" } }
+pub fn usual_(l: u64) -> str { match l { 1 => "默认", 2 => "По умолчанию", 3 => "Mặc định", _ => "Default" } }
+pub fn model_(l: u64) -> str { match l { 1 => "模型", 2 => "Модель", 3 => "Mô hình", _ => "Model" } }
+pub fn ai_(l: u64) -> str { "CLI" }
+pub fn agent_(l: u64) -> str { match l { 1 => "智能体 {}", 2 => "Агент {}", 3 => "Agent {}", _ => "Agent {}" } }
+pub fn less_(l: u64) -> str { match l { 1 => "删除智能体", 2 => "Удалить агента", 3 => "Xoá agent", _ => "Delete agent" } }
+pub fn more_(l: u64) -> str { match l { 1 => "添加智能体", 2 => "Добавить агента", 3 => "Thêm agent", _ => "Add agent" } }
+pub fn install_(l: u64) -> str { match l { 1 => "安装", 2 => "Установить", 3 => "Cài", _ => "Install" } }
+pub fn login_(l: u64) -> str { match l { 1 => "登录", 2 => "Войти в", 3 => "Đăng nhập", _ => "Sign in to" } }
+pub fn voice_(l: u64) -> str { match l { 1 => "语音输入", 2 => "Голосовой ввод", 3 => "Nhập bằng giọng nói", _ => "Voice input" } }
+pub fn off_(l: u64) -> str { match l { 1 => "无", 2 => "Нет", 3 => "Không", _ => "No" } }
+pub fn live_(l: u64) -> str { match l { 1 => "语音对话", 2 => "Живой разговор", 3 => "Trò chuyện trực tiếp", _ => "Live chat" } }
+pub fn reader_(l: u64) -> str { match l { 1 => "朗读声音", 2 => "Голос", 3 => "Giọng đọc", _ => "Reading voice" } }
+pub fn opening_(l: u64) -> str { match l { 1 => "正在准备…", 2 => "Подготовка…", 3 => "Đang chuẩn bị…", _ => "Getting ready…" } }
+pub fn thinking_(l: u64) -> str { match l { 1 => "正在思考…", 2 => "Думаю…", 3 => "Đang nghĩ…", _ => "Thinking…" } }
+pub fn speaking_(l: u64) -> str { match l { 1 => "正在说话…", 2 => "Говорю…", 3 => "Đang nói…", _ => "Speaking…" } }
+pub fn listening_(l: u64) -> str { match l { 1 => "正在聆听…", 2 => "Слушаю…", 3 => "Đang nghe…", _ => "Listening…" } }
+pub fn new_(l: u64) -> str { match l { 1 => "新问题", 2 => "Новая задача", 3 => "Bài mới", _ => "New problem" } }
+pub fn ask_(l: u64) -> str { match l { 1 => "要证明什么？", 2 => "Что докажем?", 3 => "Chứng minh điều gì?", _ => "What shall we prove?" } }
+pub fn add_key_(l: u64) -> str { match l { 1 => "添加 API 密钥", 2 => "Добавить ключ API", 3 => "Thêm khoá API", _ => "Add an API key" } }
+pub fn get_lean_(l: u64) -> str { match l { 1 => "下载 Lean 与 Mathlib", 2 => "Загрузить Lean и Mathlib", 3 => "Tải Lean và Mathlib", _ => "Download Lean and Mathlib" } }
+pub fn hint_(l: u64) -> str { match l { 1 => "写下问题，或粘贴 Lean 代码…", 2 => "Опишите задачу или вставьте код Lean…", 3 => "Viết đề bài, hoặc dán mã Lean…", _ => "Write a problem, or paste Lean code…" } }
+pub fn hint_key_(l: u64) -> str { match l { 1 => "粘贴密钥后按 Enter", 2 => "Вставьте ключ и нажмите Enter", 3 => "Dán khoá rồi bấm Enter", _ => "Paste the key, press Enter" } }
+pub fn hint_steer_(l: u64) -> str { match l { 1 => "给 AI 发消息…", 2 => "Написать ИИ…", 3 => "Nhắn cho AI…", _ => "Message the AI…" } }
+pub fn delete_(l: u64) -> str { match l { 1 => "删除", 2 => "Удалить", 3 => "Xoá", _ => "Delete" } }
+pub fn sure_delete_(l: u64) -> str { match l { 1 => "删除“{}”？", 2 => "Удалить «{}»?", 3 => "Xoá “{}”?", _ => "Delete “{}”?" } }
+pub fn see_(l: u64) -> str { match l { 1 => "阅读解答", 2 => "Читать решение", 3 => "Đọc lời giải", _ => "Read the solution" } }
+pub fn translate_(l: u64) -> str { match l { 1 => "翻译", 2 => "Перевести", 3 => "Dịch", _ => "Translate" } }
+pub fn translating_(l: u64) -> str { match l { 1 => "正在翻译…", 2 => "Перевожу…", 3 => "Đang dịch…", _ => "Translating…" } }
+pub fn copy_(l: u64) -> str { match l { 1 => "复制", 2 => "Копировать", 3 => "Chép", _ => "Copy" } }
+pub fn stop_(l: u64) -> str { match l { 1 => "停止", 2 => "Стоп", 3 => "Dừng", _ => "Stop" } }
+pub fn run_(l: u64) -> str { match l { 1 => "继续", 2 => "Дальше", 3 => "Chạy tiếp", _ => "Continue" } }
+pub fn question_(l: u64) -> str { match l { 1 => "问题", 2 => "Вопрос", 3 => "Cần hỏi lại", _ => "Question" } }
+pub fn form_(l: u64) -> str { match l { 1 => "请确认题目", 2 => "Подтвердите условие", 3 => "Đề chuẩn, chờ bạn chốt", _ => "The problem, for you to confirm" } }
+pub fn settle_(l: u64) -> str { match l { 1 => "确认并求解", 2 => "Подтвердить и решать", 3 => "Chốt đề", _ => "Confirm and solve" } }
+pub fn problem_(l: u64) -> str { match l { 1 => "题目", 2 => "Задача", 3 => "Đề bài", _ => "The problem" } }
+pub fn defs_(l: u64) -> str { match l { 1 => "定义", 2 => "Определения", 3 => "Các định nghĩa", _ => "Definitions" } }
+pub fn theorem_(l: u64) -> str { match l { 1 => "定理 1。", 2 => "Теорема 1.", 3 => "Định lý 1.", _ => "Theorem 1." } }
+pub fn abstract_(l: u64) -> str { match l { 1 => "摘要。", 2 => "Аннотация.", 3 => "Tóm tắt.", _ => "Abstract." } }
+pub fn definition_(l: u64) -> str { match l { 1 => "定义 {}。", 2 => "Определение {}.", 3 => "Định nghĩa {}.", _ => "Definition {}." } }
+pub fn lemma_(l: u64) -> str { match l { 1 => "引理 {}。", 2 => "Лемма {}.", 3 => "Bổ đề {}.", _ => "Lemma {}." } }
+pub fn result_(l: u64) -> str { match l { 1 => "主要结果", 2 => "Основной результат", 3 => "Kết quả chính", _ => "Main result" } }
+pub fn qed_(l: u64) -> str { match l { 1 => "证明。", 2 => "Доказательство.", 3 => "Chứng minh.", _ => "Proof." } }
+pub fn proof_(l: u64) -> str { match l { 1 => "证明", 2 => "Доказательство", 3 => "Chứng minh", _ => "The proof" } }
+pub fn steps_(l: u64) -> str { match l { 1 => "已核验的步骤", 2 => "Проверенные шаги", 3 => "Các bước đã kiểm", _ => "Verified steps" } }
+pub fn given_(l: u64) -> str { match l { 1 => "已知", 2 => "Дано", 3 => "Đề cho", _ => "Given" } }
+pub fn extra_(l: u64) -> str { match l { 1 => "辅助点", 2 => "Вспомогательные точки", 3 => "Điểm phụ", _ => "Auxiliary points" } }
+pub fn to_prove_(l: u64) -> str { match l { 1 => "求证", 2 => "Доказать", 3 => "Cần chứng minh", _ => "To prove" } }
+pub fn on_circle_(l: u64) -> str { match l { 1 => " 共圆", 2 => " на одной окружности", 3 => " cùng thuộc một đường tròn", _ => " on a circle" } }
+pub fn on_line_(l: u64) -> str { match l { 1 => " 共线", 2 => " на одной прямой", 3 => " thẳng hàng", _ => " on a line" } }
+pub fn geo_yes_(l: u64) -> str { match l { 1 => "几何求解器解出了此题，独立检查器核验了全部 {} 条已知与推理。", 2 => "Задачу решил решатель геометрии; независимая проверка подтвердила все факты и выводы: {}.", 3 => "Bộ giải hình đã giải bài này; bộ kiểm độc lập đã soát đủ {} dữ kiện và suy luận.", _ => "The geometry prover solved this problem, and an independent checker verified all {} facts and deductions." } }
+pub fn geo_ai_(l: u64) -> str { match l { 1 => "题目转写与文字由 AI（{}）完成：请将“已知”与原题对照。", 2 => "Перевод условия и текст сделал ИИ ({}): сверьте «Дано» с условием.", 3 => "Phần dịch đề và lời văn do AI viết ({}): hãy so mục “Đề cho” với đề của bạn.", _ => "The translation of the problem and the prose are by AI ({}): compare “Given” with your problem." } }
+pub fn proven_(l: u64) -> str { match l { 1 => "已证明", 2 => "Доказано", 3 => "Đã chứng minh", _ => "Proven" } }
+pub fn lemmas_(l: u64) -> str { match l { 1 => "引理", 2 => "Леммы", 3 => "Bổ đề", _ => "Lemmas" } }
+pub fn open_(l: u64) -> str { match l { 1 => "未解决", 2 => "Не решено", 3 => "Chưa giải quyết", _ => "Unsolved" } }
+pub fn waiting_(l: u64) -> str { match l { 1 => "依赖未解决项", 2 => "Ждёт других", 3 => "Còn chờ phần khác", _ => "Waiting on others" } }
+pub fn graph_(l: u64) -> str { match l { 1 => "陈述依赖图", 2 => "Граф зависимостей", 3 => "Đồ thị phụ thuộc phát biểu", _ => "Statement dependency graph" } }
+pub fn th_(l: u64) -> str { match l { 1 => "定理", 2 => "теорема", 3 => "định lý", _ => "theorem" } }
+pub fn df_(l: u64) -> str { match l { 1 => "定义", 2 => "определение", 3 => "định nghĩa", _ => "definition" } }
+pub fn mentions_(l: u64) -> str { match l { 1 => "提及", 2 => "упоминает", 3 => "nhắc tới", _ => "mentions" } }
+pub fn kernel_yes_(l: u64) -> str { match l { 1 => "Lean {} 内核接受了整个证明，没有遗留 `sorry`。", 2 => "Ядро Lean {} принимает всё доказательство. `sorry` не осталось.", 3 => "Nhân Lean {} chấp nhận toàn bộ chứng minh. Không còn `sorry`.", _ => "The Lean {} kernel accepts the whole proof. No `sorry` is left." } }
+pub fn kernel_no_(l: u64) -> str { match l { 1 => "证明尚未完成：仍有 {} 条陈述包含 `sorry`。", 2 => "Доказательство не закончено: `sorry` осталось в утверждениях: {}.", 3 => "Chứng minh chưa xong: còn {} phát biểu chứa `sorry`.", _ => "The proof is not finished: {} statement(s) still contain `sorry`." } }
+pub fn axioms_(l: u64) -> str { match l { 1 => "使用的公理：{}。", 2 => "Использованы аксиомы: {}.", 3 => "Tiên đề đã dùng: {}.", _ => "Axioms used: {}." } }
+pub fn none_(l: u64) -> str { match l { 1 => "无", 2 => "нет", 3 => "không có", _ => "none" } }
+pub fn by_ai_(l: u64) -> str { match l { 1 => "文字由 AI（{}）撰写。内核检查证明，但不检查文字，也不检查 Lean 陈述是否与题目一致。", 2 => "Текст написан ИИ ({}). Ядро проверяет доказательство, но не текст и не соответствие утверждения Lean задаче.", 3 => "Lời văn do AI ({}) viết. Nhân Lean kiểm chứng minh, không kiểm lời văn, cũng không kiểm phát biểu Lean có đúng ý đề hay không.", _ => "The prose was written by AI ({}). The kernel checks the proof, not the prose, nor whether the Lean statement matches the problem." } }
+pub fn maybe_(l: u64) -> str { match l { 1 => "请核对题目：{}", 2 => "Проверьте условие: {}", 3 => "Kiểm lại đề: {}", _ => "Check the problem statement: {}" } }
+pub fn denied_(l: u64) -> str { match l { 1 => "形式化命题为假，Lean 已证明其否定。{}", 2 => "Формальное утверждение ложно; Lean доказал его отрицание. {}", 3 => "Phát biểu này sai; Lean đã chứng minh phủ định của nó. {}", _ => "The formal statement is false; Lean has proved its negation. {}" } }
+pub fn false_(l: u64) -> str { match l { 1 => "模型认为该命题为假，但 Lean 未予验证。{}", 2 => "Модель считает это ложным; Lean этого не проверял. {}", 3 => "Mô hình cho là đề sai; Lean chưa kiểm chứng điều này. {}", _ => "The model believes this is false; Lean has not verified that. {}" } }
+pub fn tokens_(l: u64) -> str { match l { 1 => "{} 个词元", 2 => "{} токенов", 3 => "{} token", _ => "{} tokens" } }
+pub fn colour_(l: u64) -> str { match l { 1 => "着色", 2 => "Цвет", 3 => "Tô màu theo", _ => "Colour by" } }
+pub fn show_dead_(l: u64) -> str { match l { 1 => "未用与重复", 2 => "Лишние и дубли", 3 => "Thừa và trùng", _ => "Unused and duplicates" } }
+pub fn uses_(l: u64) -> str { match l { 1 => "依赖", 2 => "Использует", 3 => "Dùng", _ => "Uses" } }
+pub fn used_by_(l: u64) -> str { match l { 1 => "被使用", 2 => "Используется в", 3 => "Được dùng bởi", _ => "Used by" } }
+pub fn from_mathlib_(l: u64) -> str { match l { 1 => "来自 Mathlib 与 Lean", 2 => "Из Mathlib и Lean", 3 => "Từ Mathlib và Lean", _ => "From Mathlib and Lean" } }
+pub fn path_(l: u64) -> str { match l { 1 => "到目标的路径", 2 => "Путь от цели", 3 => "Đường từ đích", _ => "Path from the goal" } }
+pub fn below_(l: u64) -> str { match l { 1 => "全部依赖", 2 => "Всё, что нужно", 3 => "Mọi thứ nó cần", _ => "Everything it needs" } }
+pub fn above_(l: u64) -> str { match l { 1 => "受影响的全部", 2 => "Всё, что сломается", 3 => "Mọi thứ sẽ hỏng theo", _ => "Everything that breaks" } }
+pub fn lines_(l: u64) -> str { match l { 1 => "行", 2 => "строк", 3 => "dòng", _ => "lines" } }
+pub fn same_(l: u64) -> str { match l { 1 => "与 {} 重复", 2 => "Дубликат {}", 3 => "Trùng với {}", _ => "Duplicate of {}" } }
+pub fn dead_(l: u64) -> str { match l { 1 => "未使用", 2 => "Не используется", 3 => "Không dùng tới", _ => "Unused" } }
+pub fn empty_(l: u64) -> str { match l { 1 => "暂无内容", 2 => "Пока пусто", 3 => "Chưa có gì", _ => "Nothing here yet" } }
+pub fn tabs_(l: u64, i: u64) -> str {
+    match i {
+        0 => match l { 1 => "对话", 2 => "Чат", 3 => "Chat", _ => "Chat" }
+        1 => match l { 1 => "阅读", 2 => "Чтение", 3 => "Bài đọc", _ => "Reading" }
+        2 => match l { 1 => "图谱", 2 => "Карта", 3 => "Bản đồ", _ => "Map" }
+        3 => match l { 1 => "议会", 2 => "Совет", 3 => "Hội đồng", _ => "Council" }
+        4 => "Lean"
+        _ => match l { 1 => "日志", 2 => "Журнал", 3 => "Log", _ => "Log" }
+    }
+}
+pub fn stages_(l: u64, i: u64) -> str {
+    match i {
+        0 => match l { 1 => "陈述", 2 => "Условие", 3 => "Phát biểu", _ => "State" }
+        1 => match l { 1 => "求解", 2 => "Решение", 3 => "Giải", _ => "Solve" }
+        2 => match l { 1 => "引理", 2 => "Леммы", 3 => "Bổ đề", _ => "Lemmas" }
+        3 => match l { 1 => "拆分", 2 => "Разбиение", 3 => "Chia nhỏ", _ => "Split" }
+        4 => match l { 1 => "精简", 2 => "Сжатие", 3 => "Rút gọn", _ => "Shorten" }
+        _ => match l { 1 => "转述", 2 => "Изложение", 3 => "Lời văn", _ => "Explain" }
+    }
+}
+pub fn shades_(l: u64, i: u64) -> str {
+    match i {
+        0 => match l { 1 => "状态", 2 => "Статус", 3 => "Tình trạng", _ => "Status" }
+        1 => match l { 1 => "聚类", 2 => "Кластер", 3 => "Cụm", _ => "Cluster" }
+        _ => match l { 1 => "深度", 2 => "Глубина", 3 => "Độ sâu", _ => "Depth" }
+    }
+}
+pub fn task_(l: u64, i: u64) -> str {
+    match i {
+        0 => match l { 1 => "上移", 2 => "Выше", 3 => "Đưa lên trên", _ => "Move up" }
+        1 => match l { 1 => "下移", 2 => "Ниже", 3 => "Đưa xuống dưới", _ => "Move down" }
+        _ => match l { 1 => "删除", 2 => "Удалить", 3 => "Xoá", _ => "Delete" }
+    }
+}
+priv fn places(l: u64) -> Vec<(str, str)> {
+    [(" in this order", match l { 1 => " 依次排列", 2 => " в этом порядке", 3 => " theo thứ tự này", _ => " in this order" }), (" on the same side of ", match l { 1 => " 在同侧：", 2 => " по одну сторону от ", 3 => " cùng phía đối với ", _ => " on the same side of " }), (" on opposite sides of ", match l { 1 => " 在异侧：", 2 => " по разные стороны от ", 3 => " khác phía đối với ", _ => " on opposite sides of " }), (" inside ", match l { 1 => " 在内部：", 2 => " внутри ", 3 => " nằm trong ", _ => " inside " }), (" outside ", match l { 1 => " 在外部：", 2 => " вне ", 3 => " nằm ngoài ", _ => " outside " }), (" convex", match l { 1 => " 为凸多边形", 2 => " — выпуклый", 3 => " lồi", _ => " convex" })]
+}
+priv fn who_of(l: u64, s: str) -> str {
+    match s {
+        "Lead" => match l { 1 => "负责人", 2 => "Руководитель", 3 => "Trưởng nhóm", _ => "Lead" }
+        "Geometry" => match l { 1 => "几何求解器", 2 => "Решатель геометрии", 3 => "Bộ giải hình", _ => "Geometry prover" }
+        "Reader" => match l { 1 => "读取", 2 => "Чтец", 3 => "Đọc tệp", _ => "Reader" }
+        "Statement" => match l { 1 => "陈述", 2 => "Формулировка", 3 => "Phát biểu", _ => "Statement" }
+        "Planner" => match l { 1 => "求解", 2 => "Решатель", 3 => "Người giải", _ => "Solver" }
+        "Prover" => match l { 1 => "证明", 2 => "Доказывающий", 3 => "Chứng minh bổ đề", _ => "Prover" }
+        "Splitter" => match l { 1 => "拆分", 2 => "Разбиение", 3 => "Chia nhỏ", _ => "Splitter" }
+        "Grader" => match l { 1 => "核对", 2 => "Проверяющий", 3 => "Người đối chiếu đề", _ => "Reviewer" }
+        "Shortener" => match l { 1 => "精简", 2 => "Редактор", 3 => "Rút gọn", _ => "Shortener" }
+        "Writer" => match l { 1 => "转述", 2 => "Автор", 3 => "Người viết", _ => "Writer" }
+        "Lean" => "Lean"
+        _ => ""
+    }
+}
+priv fn kind_of(l: u64, s: str) -> str {
+    match s {
+        "draw" => match l { 1 => "检查图形", 2 => "проверил чертёж", 3 => "vẽ thử hình", _ => "checked the figure" }
+        "say" => match l { 1 => "思考", 2 => "думает", 3 => "nghĩ", _ => "thinks" }
+        "lean" => match l { 1 => "Lean 回复", 2 => "ответ Lean", 3 => "Lean trả lời", _ => "Lean answers" }
+        "search" => match l { 1 => "搜索", 2 => "ищет", 3 => "tìm", _ => "searches" }
+        "read" => match l { 1 => "阅读", 2 => "читает", 3 => "đọc", _ => "reads" }
+        "pass" => match l { 1 => "通过", 2 => "принято", 3 => "được nhận", _ => "accepted" }
+        "steer" => match l { 1 => "留言", 2 => "сообщение", 3 => "lời dặn", _ => "message" }
+        "shrink" => match l { 1 => "已总结", 2 => "сводка", 3 => "tóm tắt", _ => "summarised" }
+        "wrong" => match l { 1 => "认为为假", 2 => "считает ложным", 3 => "cho là sai", _ => "says it is false" }
+        "grade" => match l { 1 => "意见", 2 => "замечания", 3 => "nhận xét", _ => "remarks" }
+        "tidy" => match l { 1 => "结果", 2 => "итог", 3 => "kết quả", _ => "result" }
+        "write" => match l { 1 => "撰写", 2 => "написал", 3 => "đã viết", _ => "wrote" }
+        "marks" => match l { 1 => "评分", 2 => "оценка", 3 => "chấm", _ => "marks" }
+        _ => ""
+    }
+}
+priv fn error_of(l: u64, s: str) -> str {
+    match s {
+        "DOUBT" => match l { 1 => "AI 声称该命题为假，但 Lean 未能证实。此说法不予采信，该题只是尚未解出。", 2 => "ИИ утверждает, что условие ложно, но Lean этого не подтвердил. Это не засчитано: задача просто ещё не решена.", 3 => "AI nói đề sai nhưng Lean không xác nhận được, nên không tính; bài chỉ là chưa giải ra.", _ => "An AI claims that the statement is false, but Lean could not confirm it. This is not counted; the problem is just not solved yet." }
+        "REUSED" => match l { 1 => "此题已解过，直接使用之前的结果：", 2 => "Эта задача уже решена, взят прежний результат:", 3 => "Bài này đã giải rồi, dùng lại kết quả cũ:", _ => "This problem was solved before, so the earlier result is used:" }
+        "STALLED" => match l { 1 => "同样的失败反复出现，为节省 token，停止此次尝试。", 2 => "Одна и та же ошибка повторяется, попытка остановлена, чтобы не тратить токены.", 3 => "Cùng một lỗi cứ lặp lại, nên dừng lần thử này để đỡ tốn token.", _ => "The same failure keeps coming back, so this attempt stops here to save tokens." }
+        "LATE" => match l { 1 => "时间已到。未完成的内容已保留，智能体将从中继续。", 2 => "Время вышло. Черновик сохранён, агент продолжит с него.", 3 => "Hết giờ. Phần đang làm dở được giữ lại và agent làm tiếp từ đó.", _ => "Time ran out. The unfinished work is kept and the agent continues from it." }
+        "VERCEL" => match l { 1 => "无法更新 Vercel 固定链接，改用临时链接：", 2 => "Не удалось обновить постоянную ссылку Vercel, используется временная:", 3 => "Không cập nhật được liên kết cố định trên Vercel, nên dùng liên kết tạm:", _ => "The fixed Vercel link could not be updated, so a temporary link is used:" }
+        "NO_POINTS" => match l { 1 => "几何求解器自行未找到证明，由 AI 提示辅助点：", 2 => "Решатель геометрии сам не нашёл доказательства, ИИ подсказывает вспомогательные точки:", 3 => "Bộ giải hình tự tìm chưa ra, nhờ AI gợi ý điểm phụ:", _ => "The geometry prover found no proof by itself, so the AI suggests auxiliary points:" }
+        "NO_PROOF" => match l { 1 => "几何求解器未找到证明，转由 Lean 处理：", 2 => "Решатель геометрии не нашёл доказательства, задачу берёт Lean:", 3 => "Bộ giải hình chưa tìm ra chứng minh, bài chuyển sang Lean:", _ => "The geometry prover found no proof, so the problem goes on to Lean:" }
+        "OPEN" => match l { 1 => "仍有引理未证明。可继续重试，或在对话中给出提示。", 2 => "Некоторые леммы ещё не доказаны. Продолжите или дайте подсказку в чате.", 3 => "Còn bổ đề chưa chứng minh được. Bấm chạy tiếp để thử lại, hoặc gợi ý trong chat.", _ => "Some lemmas are still unproven. Continue to try again, or give a hint in the chat." }
+        "NO_SPEAKER" => match l { 1 => "无法打开扬声器。", 2 => "Не удалось открыть динамик.", 3 => "Không mở được loa.", _ => "The speaker could not be opened." }
+        "NO_SAVE" => match l { 1 => "无法保存到该位置。", 2 => "Не удалось сохранить файл.", 3 => "Không lưu được tệp vào chỗ đó.", _ => "The file could not be saved there." }
+        "NO_TOOL" => match l { 1 => "此电脑上未找到：", 2 => "Не найдено на этом компьютере:", 3 => "Máy chưa cài:", _ => "Not found on this computer:" }
+        "NO_TUNNEL" => match l { 1 => "未安装 cloudflared，链接只能在本机使用。安装后重新打开网站：winget install Cloudflare.cloudflared", 2 => "cloudflared не установлен, ссылка работает только на этом компьютере. Установите его и включите сайт снова: winget install Cloudflare.cloudflared", 3 => "Máy chưa có cloudflared nên liên kết chỉ mở được trên máy này. Cài rồi bật lại trang web: winget install Cloudflare.cloudflared", _ => "cloudflared is not installed, so the link works on this computer only. Install it, then turn the website on again: winget install Cloudflare.cloudflared" }
+        "BLOCKED" => match l { 1 => "网络或 VPN 阻止了 cloudflared（端口 7844），暂时没有链接。应用会继续尝试；请更换 VPN 服务器或网络。", 2 => "Сеть или VPN блокирует cloudflared (порт 7844), ссылки пока нет. Приложение продолжает попытки; смените сервер VPN или сеть.", 3 => "Mạng hoặc VPN đang chặn cloudflared (cổng 7844) nên chưa có liên kết. App vẫn đang thử lại; hãy đổi máy chủ VPN hoặc đổi mạng.", _ => "The network or a VPN is blocking cloudflared (port 7844), so there is no link yet. The app keeps trying; try another VPN server or another network." }
+        "TUNNEL" => match l { 1 => "无法打开公开链接：", 2 => "Не удалось открыть публичную ссылку:", 3 => "Không mở được liên kết ra ngoài:", _ => "The public link could not be opened:" }
+        "SLOW" => match l { 1 => "消息过于频繁，请稍等几秒。", 2 => "Слишком много сообщений. Подождите несколько секунд.", 3 => "Gửi dồn dập quá. Chờ vài giây rồi gửi lại.", _ => "Too many messages at once. Wait a few seconds." }
+        "LONG" => match l { 1 => "文字过长。", 2 => "Текст слишком длинный.", 3 => "Nội dung dài quá.", _ => "The text is too long." }
+        "NO_ATTACH" => match l { 1 => "无法打开文件：", 2 => "Не удалось открыть файл:", 3 => "Không mở được tệp:", _ => "Could not open the file:" }
+        "BAD_ATTACH" => match l { 1 => "无法读取此类文件：", 2 => "Такой файл прочитать нельзя:", 3 => "Không đọc được loại tệp này:", _ => "This kind of file cannot be read:" }
+        "BIG_ATTACH" => match l { 1 => "文件过大：", 2 => "Файл слишком большой:", 3 => "Tệp quá lớn:", _ => "The file is too large:" }
+        "NO_PDF" => match l { 1 => "Codex 无法读取 PDF。请附加图片，或更换 AI 调用方式。", 2 => "Codex не читает PDF. Приложите картинки или выберите другой способ.", 3 => "Codex không đọc được PDF. Hãy gửi ảnh, hoặc chọn cách gọi AI khác.", _ => "Codex cannot read PDF. Attach pictures, or choose another way to ask AI." }
+        "NO_PICK" => match l { 1 => "无法打开文件选择框。", 2 => "Не удалось открыть выбор файла.", 3 => "Không mở được hộp chọn tệp.", _ => "The file chooser could not be opened." }
+        "NO_MIC" => match l { 1 => "无法打开麦克风。", 2 => "Не удалось открыть микрофон.", 3 => "Không mở được micro.", _ => "The microphone could not be opened." }
+        "DEAD_MIC" => match l { 1 => "麦克风没有声音。请检查是否开启并允许应用使用。", 2 => "Микрофон молчит. Проверьте, что он включён и разрешён.", 3 => "Micro không có tiếng. Xem micro có bật và được phép dùng không.", _ => "The microphone is silent. Check that it is on and allowed for apps." }
+        "NO_WEB" => match l { 1 => "联网搜索需要 Claude Code 或 Codex，现不搜索继续。", 2 => "Для поиска в интернете нужен Claude Code или Codex; продолжаем без него.", 3 => "Tìm trên internet cần Claude Code hoặc Codex; tiếp tục mà không tìm.", _ => "Internet search needs Claude Code or Codex; going on without it." }
+        "ELSEWHERE" => match l { 1 => "此题正在应用的另一个窗口中运行。", 2 => "Эта задача выполняется в другом окне приложения.", 3 => "Bài này đang chạy ở một cửa sổ khác của app.", _ => "This problem is running in another window of the app." }
+        "NO_KEY" => match l { 1 => "请先在设置中添加 API 密钥。", 2 => "Сначала добавьте ключ API в настройках.", 3 => "Hãy thêm khoá API trong Cài đặt trước.", _ => "Add an API key in Settings first." }
+        "NO_LEAN" => match l { 1 => "此题需要 Lean，但尚未安装。请在设置中开启，然后继续。", 2 => "Для этой задачи нужен Lean, он ещё не установлен. Включите его в настройках и продолжите.", 3 => "Bài này cần Lean mà máy chưa có. Hãy bật trong Cài đặt rồi bấm làm tiếp.", _ => "This problem needs Lean, which is not installed yet. Turn it on in Settings, then continue." }
+        "NO_GIT" => match l { 1 => "下载 Mathlib 需要 Git。", 2 => "Для загрузки Mathlib нужен Git.", 3 => "Cần có Git để tải Mathlib.", _ => "Git is needed to download Mathlib." }
+        "NO_CURL" => match l { 1 => "联网需要 curl。", 2 => "Для сети нужен curl.", 3 => "Cần có curl để vào mạng.", _ => "curl is needed to go online." }
+        "STOPPED" => match l { 1 => "已停止。", 2 => "Остановлено.", 3 => "Đã dừng.", _ => "Stopped." }
+        "TIMEOUT" => match l { 1 => "超时。", 2 => "Слишком долго.", 3 => "Quá giờ.", _ => "It took too long." }
+        "REFUSED" => match l { 1 => "模型拒绝回答。", 2 => "Модель отказалась отвечать.", 3 => "Mô hình từ chối trả lời.", _ => "The model declined to answer." }
+        "CUT" => match l { 1 => "回答过长被截断。", 2 => "Ответ слишком длинный и обрезан.", 3 => "Câu trả lời quá dài nên bị cắt.", _ => "The answer was too long and got cut off." }
+        "NET" => match l { 1 => "网络问题。", 2 => "Проблема с сетью.", 3 => "Lỗi kết nối.", _ => "Connection problem." }
+        "SHAPE" => match l { 1 => "无法解析模型回答。", 2 => "Не удалось разобрать ответ модели.", 3 => "Không đọc được câu trả lời của mô hình.", _ => "The model's answer could not be read." }
+        "NO_THEOREM" => match l { 1 => "代码中没有定理。", 2 => "В коде нет теоремы.", 3 => "Mã này không có định lý nào.", _ => "There is no theorem in this code." }
+        "NO_STATEMENT" => match l { 1 => "未能写出可编译的 Lean 陈述。", 2 => "Не удалось получить компилируемое утверждение.", 3 => "Chưa viết được phát biểu Lean biên dịch được.", _ => "No Lean statement that compiles was found." }
+        "CRASH" => match l { 1 => "应用内部出错。", 2 => "Внутренняя ошибка.", 3 => "Có lỗi bên trong app.", _ => "Something broke inside the app." }
+        "NO_LOCK" => match l { 1 => "无法安全保存密钥。", 2 => "Не удалось сохранить ключ.", 3 => "Không cất được khoá an toàn.", _ => "The key could not be stored safely." }
+        "BAD_URL" => match l { 1 => "地址无效。", 2 => "Неверный адрес.", 3 => "Địa chỉ không hợp lệ.", _ => "This address is not valid." }
+        "NO_HTTPS" => match l { 1 => "该地址不使用 https，不安全。", 2 => "Адрес без https небезопасен.", 3 => "Địa chỉ không có https nên không an toàn.", _ => "This address has no https, so it is not safe." }
+        "NO_PACK" => match l { 1 => "Lean 没有适合此电脑的版本。", 2 => "Нет сборки Lean для этого компьютера.", 3 => "Lean không có bản cho máy này.", _ => "Lean has no build for this computer." }
+        "PART" => match l { 1 => "下载不完整，请重新开启以继续。", 2 => "Загрузка не завершена. Включите снова.", 3 => "Tải chưa đủ. Bật lại để tải tiếp.", _ => "The download is incomplete. Turn it on again to continue." }
+        "BAD_FILE" => match l { 1 => "下载的文件已损坏，请重试。", 2 => "Файл повреждён. Попробуйте снова.", 3 => "Tệp tải về bị hỏng. Hãy thử lại.", _ => "The downloaded file is damaged. Try again." }
+        _ => ""
+    }
+}
+priv fn rule_of(l: u64, s: str) -> str {
+    match s {
+        "made" => match l { 1 => "由作图", 2 => "по построению", 3 => "cách dựng điểm phụ", _ => "by construction" }
+        "given" => match l { 1 => "已知", 2 => "дано", 3 => "đề cho", _ => "given" }
+        "goal" => match l { 1 => "得证", 2 => "доказано", 3 => "điều phải chứng minh", _ => "proved" }
+        "line" => match l { 1 => "过一点的平行线", 2 => "параллели через одну точку", 3 => "hai đường song song qua một điểm", _ => "parallels through one point" }
+        "circle" => match l { 1 => "圆周角定理", 2 => "вписанные углы", 3 => "góc nội tiếp", _ => "inscribed angles" }
+        "isosceles" => match l { 1 => "等腰三角形", 2 => "равнобедренный треугольник", 3 => "tam giác cân", _ => "isosceles triangle" }
+        "base-angles" => match l { 1 => "等角对等边", 2 => "равные углы — равные стороны", 3 => "hai góc bằng nhau nên tam giác cân", _ => "equal base angles, equal sides" }
+        "centre" => match l { 1 => "圆心角定理", 2 => "центральный угол", 3 => "góc ở tâm", _ => "angle at the centre" }
+        "on-circle" => match l { 1 => "圆心角定理的逆定理", 2 => "центральный угол, обратная", 3 => "góc ở tâm, chiều đảo", _ => "angle at the centre, converse" }
+        "perpendicular-bisector" => match l { 1 => "垂直平分线", 2 => "серединный перпендикуляр", 3 => "đường trung trực", _ => "perpendicular bisector" }
+        "median" => match l { 1 => "斜边中点", 2 => "середина гипотенузы", 3 => "trung điểm cạnh huyền", _ => "midpoint of the hypotenuse" }
+        "AA" => match l { 1 => "相似三角形（两角）", 2 => "подобие по двум углам", 3 => "tam giác đồng dạng góc–góc", _ => "similar triangles, two angles" }
+        "SAS" => match l { 1 => "相似三角形（两边夹角）", 2 => "подобие по двум сторонам и углу", 3 => "tam giác đồng dạng cạnh–góc–cạnh", _ => "similar triangles, two sides and the angle" }
+        "SSS" => match l { 1 => "相似三角形（三边）", 2 => "подобие по трём сторонам", 3 => "tam giác đồng dạng cạnh–cạnh–cạnh", _ => "similar triangles, three sides" }
+        "bisector" => match l { 1 => "角平分线定理", 2 => "теорема о биссектрисе", 3 => "tính chất đường phân giác", _ => "angle bisector theorem" }
+        "bisector-converse" => match l { 1 => "角平分线定理的逆定理", 2 => "теорема о биссектрисе, обратная", 3 => "đường phân giác, chiều đảo", _ => "angle bisector theorem, converse" }
+        "split" => match l { 1 => "直线上的线段比", 2 => "отношения на прямой", 3 => "tỉ số đoạn thẳng trên một đường", _ => "ratios on a line" }
+        "thales" => match l { 1 => "平行线分线段成比例", 2 => "теорема Фалеса", 3 => "định lý Thales", _ => "Thales' theorem" }
+        "thales-converse" => match l { 1 => "平行线分线段成比例的逆定理", 2 => "теорема Фалеса, обратная", 3 => "định lý Thales đảo", _ => "Thales' theorem, converse" }
+        "between" => match l { 1 => "点在两点之间", 2 => "точка между двумя другими", 3 => "điểm nằm giữa hai điểm", _ => "a point between two others" }
+        "straight" => match l { 1 => "三角不等式取等", 2 => "равенство в неравенстве треугольника", 3 => "dấu bằng của bất đẳng thức tam giác", _ => "equality in the triangle inequality" }
+        "scale" => match l { 1 => "有理比", 2 => "рациональное отношение", 3 => "tỉ số hữu tỉ", _ => "a rational ratio" }
+        "pythagoras" => match l { 1 => "勾股定理", 2 => "теорема Пифагора", 3 => "định lý Pythagoras", _ => "Pythagoras' theorem" }
+        "pythagoras-converse" => match l { 1 => "勾股定理的逆定理", 2 => "теорема Пифагора, обратная", 3 => "định lý Pythagoras đảo", _ => "Pythagoras' theorem, converse" }
+        "stewart" => match l { 1 => "斯图尔特定理", 2 => "теорема Стюарта", 3 => "định lý Stewart", _ => "Stewart's theorem" }
+        "stewart-converse" => match l { 1 => "斯图尔特定理的逆定理", 2 => "теорема Стюарта, обратная", 3 => "định lý Stewart đảo", _ => "Stewart's theorem, converse" }
+        "power" => match l { 1 => "圆幂定理", 2 => "степень точки", 3 => "phương tích của điểm", _ => "power of a point" }
+        "power-converse" => match l { 1 => "圆幂定理的逆定理", 2 => "степень точки, обратная", 3 => "phương tích, chiều đảo", _ => "power of a point, converse" }
+        "sines" => match l { 1 => "正弦定理（沿环）", 2 => "теорема синусов по циклу", 3 => "định lý sin theo vòng", _ => "law of sines around a cycle" }
+        "arcsine" => match l { 1 => "正弦相等则角相等", 2 => "равные синусы — равные углы", 3 => "sin bằng nhau nên góc bằng nhau", _ => "equal sines, equal angles" }
+        "same-point" => match l { 1 => "两曲线在此仅交一次", 2 => "линии пересекаются здесь один раз", 3 => "hai đường chỉ cắt nhau tại đây", _ => "two curves cross once here" }
+        "ceva" => match l { 1 => "角元塞瓦定理", 2 => "теорема Чевы в синусах", 3 => "định lý Ceva dạng sin", _ => "trigonometric Ceva" }
+        _ => ""
+    }
+}
+
+pub fn with(s: str, v: str) -> str { s.replace("{}", v) }
+pub fn reader(l: u64, k: str) -> str {
+    let a = k.clone()
+    let b = ""
+    if porism.text.split_once(k, " ") is .Some(p) {
+        a = p.0.clone()
+        b = p.1.clone()
+    }
+    let first = if a == "Nam" { match l { 1 => "男", 2 => "мужской", 3 => "nam", _ => "male" } } else { match l { 1 => "女", 2 => "женский", 3 => "nữ", _ => "female" } }
+    let last = if b == "Bắc" { match l { 1 => "北部", 2 => "север", 3 => "miền Bắc", _ => "North" } } else if b == "Trung" { match l { 1 => "中部", 2 => "центр", 3 => "miền Trung", _ => "Central" } } else { match l { 1 => "南部", 2 => "юг", 3 => "miền Nam", _ => "South" } }
+    "$first, $last"
+}
+priv fn or(a: str, b: str) -> str { if a.is_empty() { b.clone() } else { a.clone() } }
+pub fn rule(l: u64, s: str) -> str { or(rule_of(l, s), s) }
+pub fn kind(l: u64, s: str) -> str { or(kind_of(l, s), s) }
+pub fn claim(l: u64, s: str) -> str {
+    let o = s.replace(" on a line", on_line_(l)).replace(" on a circle", on_circle_(l)).replace(" and ", "; ")
+    for x in places(l) { o = o.replace(x.0, x.1) }
+    o
+}
+pub fn who(l: u64, s: str) -> str {
+    match porism.text.split_once(s, " · ") {
+        .Some(p) => if p.1.is_empty() { or(who_of(l, p.0), p.0) } else { "${or(who_of(l, p.0), p.0)} · ${p.1}" }
+        .None => or(who_of(l, s), s)
+    }
+}
+pub fn error(l: u64, s: str) -> str {
+    let a = s.clone()
+    let b = ""
+    if porism.text.split_once(s, "|") is .Some(p) {
+        a = p.0.clone()
+        b = p.1.clone()
+    }
+    let e = error_of(l, a)
+    if e.is_empty() { s.clone() } else if b.is_empty() { e } else { "$e $b" }
+}
+pub fn asks(l: u64, i: u64) -> str { match i { 0 => hint_(l), 1 => hint_key_(l), 2 => base_(l), _ => hint_steer_(l) } }
+
+test "explains errors" { assert error(0, "NET|GitHub 500").ends_with("GitHub 500") && error(0, "Responses: 401 x") == "Responses: 401 x" && who(0, "Prover · h1") == "Prover · h1" && who(3, "Prover · h1") == "Chứng minh bổ đề · h1" }

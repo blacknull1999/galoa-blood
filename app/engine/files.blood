@@ -1,0 +1,130 @@
+namespace galoa.engine.files
+
+pub fn words_list() -> Vec<str> { ["lean", "tex", "md", "txt", "csv", "json", "bib"] }
+pub fn media_list() -> Vec<(str, str)> { [("png", "image/png"), ("jpg", "image/jpeg"), ("jpeg", "image/jpeg"), ("webp", "image/webp"), ("gif", "image/gif"), ("pdf", "application/pdf")] }
+pub fn all() -> Vec<str> {
+    let o: Vec<str> = []
+    for m in media_list() { o.push(m.0.clone()) }
+    for w in words_list() { o.push(w.clone()) }
+    o
+}
+pub fn name(p: str) -> str { galoa.engine.store.base(p) }
+priv fn extension(p: str) -> str {
+    match galoa.engine.util.rsplit_once(name(p), ".") {
+        .Some(x) => if x.0.is_empty() { "" } else { galoa.engine.util.lowercase(x.1) }
+        .None => ""
+    }
+}
+pub fn mime(p: str) -> str {
+    let e = extension(p)
+    for m in media_list() { if m.0 == e { return m.1.clone() } }
+    ""
+}
+pub fn fits(p: str) needs { std.sys.Fs } fails { galoa.host.Bad } {
+    if !galoa.host.is_file(p) { fail galoa.host.Bad { why: "NO_ATTACH|${name(p)}" } }
+    let picture = !mime(p).is_empty()
+    if galoa.host.file_size(p) > (if picture { 15000000 } else { 200000 }) { fail galoa.host.Bad { why: "BIG_ATTACH|${name(p)}" } }
+    if !picture { let _ = words(p)? }
+}
+pub fn words(p: str) -> str needs { std.sys.Fs } fails { galoa.host.Bad } {
+    let b = std.sys.Fs.read(p) catch { _ => fail galoa.host.Bad { why: "NO_ATTACH|${name(p)}" } }
+    let t: Option<str> = try std.bytes.to_str(b)
+    let .Some(s) = t else { fail galoa.host.Bad { why: "BAD_ATTACH|${name(p)}" } }
+    if b.contains(0) { fail galoa.host.Bad { why: "BAD_ATTACH|${name(p)}" } }
+    while s.starts_with("\u{feff}") { s = galoa.engine.util.from(s, 3) }
+    galoa.engine.util.trim(s.replace("\r\n", "\n"))
+}
+priv fn begins(b: Vec<u8>, at: u64, w: Vec<u8>) -> bool {
+    if b.len() < at + w.len() { return false }
+    for i in 0..w.len() { if b[at + i] != w[i] { return false } }
+    true
+}
+priv fn true_kind(ext: str, b: Vec<u8>) -> bool {
+    match ext {
+        "png" => begins(b, 0, [0x89, 'P', 'N', 'G', 13, 10, 0x1a, 10])
+        "jpg" => begins(b, 0, [0xff, 0xd8, 0xff])
+        "jpeg" => begins(b, 0, [0xff, 0xd8, 0xff])
+        "gif" => begins(b, 0, ['G', 'I', 'F', '8', '7', 'a']) || begins(b, 0, ['G', 'I', 'F', '8', '9', 'a'])
+        "webp" => begins(b, 0, ['R', 'I', 'F', 'F']) && begins(b, 8, ['W', 'E', 'B', 'P'])
+        "pdf" => begins(b, 0, ['%', 'P', 'D', 'F', '-'])
+        _ => true
+    }
+}
+pub fn keep(dir: str, given: str, b: Vec<u8>) -> str needs { std.sys.Fs } fails { galoa.host.Bad } {
+    let n = ""
+    for c in galoa.engine.util.chars(name(given)) { if !galoa.engine.util.control(c) && c != '<' && c != '>' && c != ':' && c != '"' && c != '|' && c != '?' && c != '*' { n.push(galoa.engine.util.char(c)) } }
+    let .Some(x) = galoa.engine.util.rsplit_once(n, ".") else { fail galoa.host.Bad { why: "BAD_ATTACH|$n" } }
+    let stem = galoa.engine.util.first(galoa.engine.util.trim_of(x.0, ". "), 80)
+    let ext = galoa.engine.util.lowercase(x.1)
+    if !all().contains(ext) || !true_kind(ext, b) { fail galoa.host.Bad { why: "BAD_ATTACH|$n" } }
+    let u = galoa.engine.util.raise(galoa.engine.util.trim(match galoa.engine.util.split_once(stem, ".") { .Some(p) => p.0.clone(), .None => stem.clone() }))
+    let odd = u.is_empty() || u == "CON" || u == "PRN" || u == "AUX" || u == "NUL" || ((u.starts_with("COM") || u.starts_with("LPT")) && galoa.engine.util.count(u) == 4)
+    std.sys.Fs.make_dir_all(dir) catch { _ => fail galoa.host.Bad { why: "NO_SAVE" } }
+    let p = galoa.host.join(dir, "${if odd { "file" } else { stem }}.$ext")
+    std.sys.Fs.write(p, b) catch { _ => fail galoa.host.Bad { why: "NO_SAVE" } }
+    fits(p) catch { e => {
+        galoa.engine.store.drop_file(p)
+        fail e
+    } }
+    p
+}
+pub fn join(text: str, files: Vec<str>) -> (str, Vec<str>) needs { std.sys.Fs } fails { galoa.host.Bad } {
+    let media: Vec<str> = []
+    let o = galoa.engine.util.trim(text)
+    for f in files {
+        if !mime(f).is_empty() {
+            media.push(f.clone())
+            continue
+        }
+        let s = words(f)?
+        o = if o.is_empty() { s } else { "$o\n\n[${name(f)}]\n$s" }
+    }
+    (o, media)
+}
+
+pub struct Media {
+    pub path: str
+    pub mime: str
+    pub data: str
+}
+pub fn open(p: str) -> Media needs { std.sys.Fs } fails { galoa.host.Bad } {
+    fits(p)?
+    let m = mime(p)
+    if m.is_empty() { fail galoa.host.Bad { why: "BAD_ATTACH|${name(p)}" } }
+    let b = std.sys.Fs.read(p) catch { _ => fail galoa.host.Bad { why: "NO_ATTACH|${name(p)}" } }
+    Media { path: p.clone(), mime: m, data: std.enc.base64_str(b, .Standard) }
+}
+pub fn Media.pdf(m: Media) -> bool { m.mime == "application/pdf" }
+pub fn Media.block(m: Media) -> galoa.engine.json.V {
+    let source = galoa.engine.json.obj().str_("type", "base64").str_("media_type", m.mime).str_("data", m.data)
+    galoa.engine.json.obj().str_("type", if m.pdf() { "document" } else { "image" }).with("source", move source)
+}
+
+test "keeps only safe files" {
+    provide { std.sys.Host } {
+        let d = galoa.host.join(galoa.engine.store.temp(), "galoa-app-web-${std.sys.Process.pid()}")
+        let bad: Vec<(str, str)> = [("a.exe", "MZ"), ("a.png", "MZ"), ("a.pdf", "<html>"), ("no-extension", "x"), ("a.txt", "\0\u{1}"), ("a.webp", "RIFF0000AVI "), ("a.html", "<p>"), ("", "")]
+        for x in bad { assert (try keep(d, x.0, std.bytes.of_str(x.1))) is .Err(_) }
+        let good: Vec<(str, str, str)> = [("../../đề bài.md", "xin", "đề bài.md"), ("C:\\x\\CON.txt", "a", "file.txt"), ("..txt", "a", "file.txt"), ("Đề.PDF", "%PDF-1.7", "Đề.pdf"), ("a:b?.lean", "x", "ab.lean")]
+        for x in good {
+            let p: Option<str> = try keep(d, x.0, std.bytes.of_str(x.1))
+            assert p == .Some(galoa.host.join(d, x.2))
+            assert galoa.host.is_file(galoa.host.join(d, x.2))
+        }
+        galoa.engine.store.drop_tree(d)
+    }
+}
+test "joins and refuses" {
+    provide { std.sys.Host } {
+        let d = galoa.host.join(galoa.engine.store.temp(), "galoa-app-kem-${std.sys.Process.pid()}")
+        let t = galoa.host.join(d, "đề.txt")
+        let p = galoa.host.join(d, "b.PDF")
+        galoa.engine.store.put_text(t, "xin\r\nchào") catch { _ => assert false }
+        galoa.engine.store.put_text(p, "%PDF") catch { _ => assert false }
+        let r: Option<(str, Vec<str>)> = try join("hỏi", [t.clone(), p.clone()])
+        assert r is .Some(x) && x.0 == "hỏi\n\n[đề.txt]\nxin\nchào" && x.1.len() == 1 && x.1[0] == p
+        let m: Option<Media> = try open(p)
+        assert m is .Some(q) && q.block().dump().contains("application/pdf") && q.data.starts_with("JVBE")
+        galoa.engine.store.drop_tree(d)
+    }
+}

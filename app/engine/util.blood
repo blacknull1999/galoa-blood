@@ -250,3 +250,10 @@ test "cuts and finds" {
     assert rsplit_once("a.b.c", ".") == .Some(("a.b", "c")) && find("xaxa", "xa", 1) == .Some(2)
     assert lowercase("ĐƯỜNG Я Ω") == "đường я ω" && trim("  a\n") == "a" && hex(255) == "ff"
 }
+
+pub fn raise(s: str) -> str {
+    let o = std.text.Builder.new()
+    for c in chars(s) { o.push_str(char(if lower(c) { c - 32 } else { c })) }
+    o.to_str()
+}
+pub fn among(w: str, l: str) -> bool { !w.is_empty() && !w.contains(" ") && " $l ".contains(" $w ") }

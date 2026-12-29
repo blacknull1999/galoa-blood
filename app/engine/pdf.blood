@@ -1,0 +1,347 @@
+namespace galoa.engine.pdf
+
+@derive(Copy)
+pub struct Mark {
+    pub face: u8
+    pub id: u16
+    pub size: f32
+    pub x: f32
+    pub y: f32
+    pub grey: bool = false
+    pub bold: bool = false
+}
+pub struct Page {
+    pub marks: Vec<Mark> = []
+    pub boxes: Vec<[f32; 4]> = []
+    pub lines: Vec<galoa.engine.project.Mark> = []
+}
+pub struct Source {
+    pub face: u8
+    pub d: Vec<u8>
+    pub at: u64
+    pub chars: Map<u16, u32>
+}
+pub struct Small {
+    pub file: Vec<u8> = []
+    pub to: Map<u16, u16> = Map.new()
+    pub wide: Vec<f32> = []
+    pub sizes: Vec<f32> = []
+}
+
+fn n16(d: Vec<u8>, i: u64) -> u64 { if i + 2 <= d.len() { d[i].to_u64() << 8 | d[i + 1].to_u64() } else { 0 } }
+fn n32(d: Vec<u8>, i: u64) -> u64 { if i + 4 <= d.len() { d[i].to_u64() << 24 | d[i + 1].to_u64() << 16 | d[i + 2].to_u64() << 8 | d[i + 3].to_u64() } else { 0 } }
+fn i16_(d: Vec<u8>, i: u64) -> f32 {
+    let v = n16(d, i).to_i64()
+    (if v >= 32768 { v - 65536 } else { v }).to_f32()
+}
+fn p16(mut o: Vec<u8>, v: u64) {
+    o.push(((v >> 8) & 255).to_u8())
+    o.push((v & 255).to_u8())
+}
+fn p32(mut o: Vec<u8>, v: u64) {
+    p16(mut o, (v >> 16) & 0xffff)
+    p16(mut o, v & 0xffff)
+}
+fn s16(mut o: Vec<u8>, i: u64, v: u64) {
+    o[i] = ((v >> 8) & 255).to_u8()
+    o[i + 1] = (v & 255).to_u8()
+}
+fn text(mut o: Vec<u8>, s: str) { for i in 0..s.len() { o.push(s.byte(i)) } }
+fn part(d: Vec<u8>, a: u64, b: u64) -> Vec<u8> {
+    let o: Vec<u8> = []
+    if a <= b && b <= d.len() { for i in a..b { o.push(d[i]) } }
+    move o
+}
+fn table(d: Vec<u8>, at: u64, tag: str) -> Option<Vec<u8>> {
+    for i in 0..n16(d, at + 4) {
+        let e = at + 12 + i * 16
+        if e + 4 > d.len() { break }
+        let same = true
+        for k in 0..4 { if d[e + k] != tag.byte(k) { same = false } }
+        if !same { continue }
+        let a = n32(d, e + 8)
+        let b = a + n32(d, e + 12)
+        return if b <= d.len() { .Some(part(d, a, b)) } else { .None }
+    }
+    .None
+}
+
+struct Named {
+    tag: str
+    b: Vec<u8>
+}
+
+pub fn shrink(s: Source) -> Option<Small> {
+    let .Some(head) = table(s.d, s.at, "head") else { return .None }
+    let .Some(hhea) = table(s.d, s.at, "hhea") else { return .None }
+    let .Some(maxp) = table(s.d, s.at, "maxp") else { return .None }
+    let .Some(hmtx) = table(s.d, s.at, "hmtx") else { return .None }
+    let .Some(loca) = table(s.d, s.at, "loca") else { return .None }
+    let .Some(glyf) = table(s.d, s.at, "glyf") else { return .None }
+    let long = n16(head, 50) != 0
+    let keys: Vec<u16> = []
+    s.chars.for_each { k, _ => if k > 0 { keys.push(k) } }
+    keys.sort()
+    let ids: Vec<u16> = [0u16]
+    ids.append_move(move keys)
+    let to: Map<u16, u16> = Map.new()
+    for i in 0..ids.len() { to.insert(ids[i], i.to_u16()) }
+    let out: Vec<u8> = []
+    let place: Vec<u64> = []
+    let i: u64 = 0
+    while i < ids.len() {
+        place.push(out.len())
+        let g = ids[i].to_u64()
+        i += 1
+        let a = if long { n32(loca, g * 4) } else { n16(loca, g * 2) * 2 }
+        let e = if long { n32(loca, g * 4 + 4) } else { n16(loca, g * 2 + 2) * 2 }
+        let b = part(glyf, a, e)
+        if b.len() > 10 && i16_(b, 0) < 0.0 {
+            let p: u64 = 10
+            while p + 4 <= b.len() {
+                let f = n16(b, p)
+                let sub = n16(b, p + 2).to_u16()
+                let known = to.lookup(sub)
+                let new: u16 = match known {
+                    .Some(x) => x
+                    .None => ids.len().to_u16()
+                }
+                if new.to_u64() == ids.len() {
+                    ids.push(sub)
+                    to.insert(sub, new)
+                }
+                s16(mut b, p + 2, new.to_u64())
+                p += 4 + (if f & 1 != 0 { 4 } else { 2 }) + (if f & 8 != 0 { 2 } else if f & 0x40 != 0 { 4 } else if f & 0x80 != 0 { 8 } else { 0 })
+                if f & 0x20 == 0 { break }
+            }
+        }
+        out.append_move(move b)
+        while out.len() % 4 != 0 { out.push(0) }
+    }
+    place.push(out.len())
+    let em = std.num.max(n16(head, 18).to_f32(), 1.0)
+    let most = std.num.max(n16(hhea, 34), 1)
+    let wide: Vec<f32> = []
+    let rows: Vec<u8> = []
+    for g0 in ids {
+        let g = g0.to_u64()
+        let w = n16(hmtx, std.num.min(g, most - 1) * 4)
+        wide.push(w.to_f32() * 1000.0 / em)
+        p16(mut rows, w)
+        p16(mut rows, if g < most { n16(hmtx, g * 4 + 2) } else { n16(hmtx, most * 4 + (g - most) * 2) })
+    }
+    if head.len() < 54 || hhea.len() < 36 || maxp.len() < 6 { return .None }
+    let sizes: Vec<f32> = []
+    for k in [36u64, 38, 40, 42] { sizes.push(i16_(head, k) * 1000.0 / em) }
+    for k in [4u64, 6] { sizes.push(i16_(hhea, k) * 1000.0 / em) }
+    for k in 8..12 { head[k] = 0 }
+    s16(mut head, 50, 1)
+    s16(mut hhea, 34, ids.len())
+    s16(mut maxp, 4, ids.len())
+    let spots: Vec<u8> = []
+    for p in place { p32(mut spots, p) }
+    let all: Vec<Named> = [Named { tag: "cvt ", b: table(s.d, s.at, "cvt ") ?? [] }, Named { tag: "fpgm", b: table(s.d, s.at, "fpgm") ?? [] }, Named { tag: "glyf", b: move out }, Named { tag: "head", b: move head }, Named { tag: "hhea", b: move hhea }, Named { tag: "hmtx", b: move rows }, Named { tag: "loca", b: move spots }, Named { tag: "maxp", b: move maxp }, Named { tag: "prep", b: table(s.d, s.at, "prep") ?? [] }]
+    all.retain({ t => !t.b.is_empty() })
+    let k = all.len()
+    let lg: u64 = 0
+    while (2u64 << lg.to_u32()) <= k { lg += 1 }
+    let p = 1u64 << lg.to_u32()
+    let f: Vec<u8> = [0u8, 1, 0, 0]
+    for v in [k, p * 16, lg, k * 16 - p * 16] { p16(mut f, v) }
+    let at = 12 + k * 16
+    for t in mut all {
+        let size = t.b.len()
+        while t.b.len() % 4 != 0 { t.b.push(0) }
+        let sum: u64 = 0
+        for q in 0..t.b.len() / 4 { sum = (sum + n32(t.b, q * 4)) & 0xffffffff }
+        text(mut f, t.tag)
+        p32(mut f, sum)
+        p32(mut f, at)
+        p32(mut f, size)
+        at += t.b.len()
+    }
+    for t in all { f.append_cloned(t.b) }
+    .Some(Small { file: move f, to: move to, wide: move wide, sizes: move sizes })
+}
+
+priv fn hex4(n: u64) -> str {
+    let o = ""
+    for i in 0..4 {
+        let d = (n >> (12 - 4 * i).to_u32()) & 15
+        o.push(porism.text.cut("0123456789ABCDEF", d, d + 1))
+    }
+    o
+}
+priv fn utf16(s: str) -> str {
+    let o = std.text.Builder.new()
+    for c in galoa.engine.util.chars(s) {
+        if c < 0x10000 { o.push_str(hex4(c.to_u64())) } else {
+            let v = c - 0x10000
+            o.push_str(hex4((0xd800 + (v >> 10)).to_u64()))
+            o.push_str(hex4((0xdc00 + (v & 0x3ff)).to_u64()))
+        }
+    }
+    o.to_str()
+}
+priv fn n(x: f32, places: u32) -> str { galoa.engine.util.fixed(x.to_f64(), places) }
+priv fn stream(b: Vec<u8>, more: str) -> Vec<u8> {
+    let o: Vec<u8> = []
+    text(mut o, "<</Length ${b.len()}$more>>stream\n")
+    o.append_cloned(b)
+    text(mut o, "\nendstream")
+    move o
+}
+priv fn made(s: str) -> Vec<u8> {
+    let o: Vec<u8> = []
+    text(mut o, s)
+    move o
+}
+const TOP: f32 = 842.0
+
+priv fn show(p: Page, faces: Vec<u8>, small: Vec<Small>, blanks: Vec<Option<u16>>) -> Option<str> {
+    let s = std.text.Builder.new()
+    s.push_str("0.1 G 0.1 g 0.6 w\n")
+    for b in p.boxes { s.push_str("${n(b[0], 2)} ${n(TOP - b[1] - b[3], 2)} ${n(b[2], 2)} ${n(b[3], 2)} re ${if b[3] < 2.0 { "f" } else { "S" }}\n") }
+    for m in p.lines {
+        let c = galoa.engine.paper.pen_color(m.look)
+        let l: Vec<str> = []
+        for i in [16u32, 8, 0] { l.push(n(((c >> i) & 255).to_f32() / 255.0, 3)) }
+        let c = std.text.join(l, " ")
+        let w = galoa.engine.paper.pen_width(m.look)
+        s.push_str("q $c RG $c rg ${if w == 0.0 { "0" } else { n(w, 1) }} w 1 J 1 j ${if m.look == 2 { "[3 3] 0 d 0 J " } else { "" }}")
+        if m.at.len() == 3 {
+            let x = m.at[0]
+            let v = TOP - m.at[1]
+            let r = m.at[2]
+            let q: f32 = r * 0.5523
+            s.push_str("${n(x + r, 2)} ${n(v, 2)} m ")
+            for t in [(1.0f32, 0.0f32), (0.0f32, 1.0f32), (-1.0f32, 0.0f32), (0.0f32, -1.0f32)] {
+                let (a, b) = t
+                s.push_str("${n(x + a * r - b * q, 2)} ${n(v + b * r + a * q, 2)} ${n(x - b * r + a * q, 2)} ${n(v + a * r + b * q, 2)} ${n(x - b * r, 2)} ${n(v + a * r, 2)} c ")
+            }
+        } else {
+            for i in 0..m.at.len() / 2 { s.push_str("${n(m.at[2 * i], 2)} ${n(TOP - m.at[2 * i + 1], 2)} ${if i == 0 { "m" } else { "l" }} ") }
+            if m.at.len() == 6 { s.push_str("h ") }
+        }
+        s.push_str(if m.look > 5 { "f Q\n" } else { "S Q\n" })
+    }
+    let k: u64 = 0
+    while k < p.marks.len() {
+        let a = p.marks[k]
+        let i: u64 = 0
+        while i < faces.len() && faces[i] != a.face { i += 1 }
+        if i >= faces.len() { return .None }
+        let g = if a.grey { "0.4" } else { "0.1" }
+        s.push_str("BT $g g $g G ${if a.bold { "2" } else { "0" }} Tr ${n(a.size * 0.028, 2)} w /F$i ${n(a.size, 2)} Tf 1 0 0 1 ${n(a.x, 2)} ${n(TOP - a.y, 2)} Tm[")
+        let x = a.x
+        while k < p.marks.len() {
+            let m = p.marks[k]
+            if !(m.face == a.face && m.size == a.size && m.y == a.y && m.grey == a.grey && m.bold == a.bold && m.x >= x - 1.0) { break }
+            let .Some(g) = small[i].to.lookup(m.id) else { return .None }
+            x += space(mut s, small[i], blanks[i], a.size, x, m.x)
+            let gap = (x - m.x) * 1000.0 / a.size
+            if gap.abs() >= 1.0 {
+                s.push_str(n(gap, 0))
+                x = m.x
+            }
+            s.push_str("<${hex4(g.to_u64())}>")
+            x += small[i].wide[g.to_u64()] * a.size / 1000.0
+            k += 1
+        }
+        if k < p.marks.len() {
+            let m = p.marks[k]
+            if (m.y - a.y).abs() < a.size * 0.5 && m.x > x { let _ = space(mut s, small[i], blanks[i], a.size, x, m.x) }
+        }
+        s.push_str("]TJ ET\n")
+    }
+    .Some(s.to_str())
+}
+priv fn space(mut s: std.text.Builder, f: Small, blank: Option<u16>, size: f32, x: f32, to: f32) -> f32 {
+    let .Some(g) = blank else { return 0.0 }
+    if !(to - x > size * 0.12) { return 0.0 }
+    s.push_str("<${hex4(g.to_u64())}>")
+    f.wide[g.to_u64()] * size / 1000.0
+}
+
+pub fn pdf(title: str, pages: Vec<Page>, fonts: Vec<Source>) -> Option<Vec<u8>> {
+    let faces: Vec<u8> = []
+    for p in pages { for m in p.marks { if !faces.contains(m.face) { faces.push(m.face) } } }
+    faces.sort()
+    let small: Vec<Small> = []
+    let blanks: Vec<Option<u16>> = []
+    let maps: Vec<str> = []
+    for f in faces {
+        let found = false
+        for s in fonts {
+            if s.face != f { continue }
+            let got = shrink(s)
+            let .Some(t) = move got else { return .None }
+            let l: Vec<(u16, u32)> = []
+            let blank: Option<u16> = .None
+            for (g, c) in s.chars.entries() {
+                let .Some(x) = t.to.lookup(g) else { continue }
+                l.push((x, c))
+                if c == ' ' { blank = .Some(x) }
+            }
+            l.sort_by({ a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } })
+            let m = std.text.Builder.new()
+            m.push_str("/CIDInit/ProcSet findresource begin 12 dict begin begincmap/CMapName/G def/CMapType 2 def 1 begincodespacerange<0000><FFFF>endcodespacerange\n")
+            let i: u64 = 0
+            while i < l.len() {
+                let e = std.num.min(i + 100, l.len())
+                m.push_str("${e - i} beginbfchar\n")
+                for j in i..e { m.push_str("<${hex4(l[j].0.to_u64())}><${utf16(galoa.engine.util.char(l[j].1))}>\n") }
+                m.push_str("endbfchar\n")
+                i = e
+            }
+            m.push_str("endcmap end end")
+            maps.push(m.to_str())
+            blanks.push(blank)
+            small.push(move t)
+            found = true
+            break
+        }
+        if !found { return .None }
+    }
+    let first = 4 + faces.len() * 5
+    let kids = ""
+    for i in 0..pages.len() { kids.push("${first + i * 2} 0 R ") }
+    let o: Vec<Vec<u8>> = [made("<</Type/Catalog/Pages 2 0 R>>"), made("<</Type/Pages/Count ${pages.len()}/Kids[$kids]>>"), made("<</Title<FEFF${utf16(title)}>/Producer(Galoa)>>")]
+    for i in 0..faces.len() {
+        let k = 4 + i * 5
+        let name = "ABCDE${galoa.engine.util.char(('A' + (i % 26).to_u8()).to_u32())}+Galoa${faces[i]}"
+        let v: Vec<str> = []
+        for x in small[i].sizes { v.push("${x.round().to_i32()}") }
+        o.push(made("<</Type/Font/Subtype/Type0/BaseFont/$name/Encoding/Identity-H/DescendantFonts[${k + 1} 0 R]/ToUnicode ${k + 4} 0 R>>"))
+        let w = std.text.Builder.new()
+        for x in small[i].wide { w.push_str("${n(x, 0)} ") }
+        o.push(made("<</Type/Font/Subtype/CIDFontType2/BaseFont/$name/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/CIDToGIDMap/Identity/FontDescriptor ${k + 2} 0 R/W[0[${w.to_str()}]]>>"))
+        o.push(made("<</Type/FontDescriptor/FontName/$name/Flags 4/FontBBox[${v[0]} ${v[1]} ${v[2]} ${v[3]}]/ItalicAngle 0/Ascent ${v[4]}/Descent ${v[5]}/CapHeight 700/StemV 80/FontFile2 ${k + 3} 0 R>>"))
+        o.push(stream(small[i].file, "/Length1 ${small[i].file.len()}"))
+        o.push(stream(made(maps[i]), ""))
+    }
+    let all = ""
+    for i in 0..faces.len() { all.push("/F$i ${4 + i * 5} 0 R") }
+    for i in 0..pages.len() {
+        let .Some(s) = show(pages[i], faces, small, blanks) else { return .None }
+        o.push(made("<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<<$all>>>>/Contents ${first + i * 2 + 1} 0 R>>"))
+        o.push(stream(made(s), ""))
+    }
+    let f = made("%PDF-1.7\n%")
+    for x in [0xe2u8, 0xe3, 0xcf, 0xd3, 10] { f.push(x) }
+    let at: Vec<u64> = []
+    for i in 0..o.len() {
+        at.push(f.len())
+        text(mut f, "${i + 1} 0 obj\n")
+        f.append_cloned(o[i])
+        text(mut f, "\nendobj\n")
+    }
+    let end = f.len()
+    text(mut f, "xref\n0 ${o.len() + 1}\n0000000000 65535 f \n")
+    for a in at {
+        let d = "$a"
+        text(mut f, "${"0".repeat(10 - d.len())}$d 00000 n \n")
+    }
+    text(mut f, "trailer<</Size ${o.len() + 1}/Root 1 0 R/Info 3 0 R>>\nstartxref\n$end\n%%EOF\n")
+    .Some(move f)
+}

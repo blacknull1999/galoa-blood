@@ -1,0 +1,1083 @@
+namespace galoa.ui.tex
+
+const UP: u64 = 5
+const BOLD: u64 = 6
+const LEAN: u64 = 7
+const MATH: u64 = 8
+const SIZE: f32 = 13.0
+const SIDE: f32 = 56.7
+const TALL: f32 = 842.0
+const BROAD: f32 = 595.0
+const WIDE: f32 = 595.0 - 56.7 * 2.0
+const END: f32 = 842.0 - 56.7
+
+@derive(Copy, Eq)
+enum Class { Ord, Op, Bin, Rel, Open, Close, Punct, Inner }
+@derive(Copy, Eq)
+enum Sort { Sign, Name, Text, Root, Over, Group }
+
+struct Node {
+    sort: Sort
+    c: u32 = 0
+    class: Class = .Ord
+    name: str = ""
+    a: Vec<Node> = []
+    b: Vec<Node> = []
+    up: Vec<Node> = []
+    down: Vec<Node> = []
+}
+struct Bit {
+    c: u32 = 0
+    lean: bool = false
+    maths: bool = false
+    nodes: Vec<Node> = []
+}
+struct Name {
+    x: f32
+    y: f32
+    n: Vec<Node>
+}
+struct Figure {
+    share: f32 = 0.0
+    say: Vec<Bit> = []
+    lines: Vec<galoa.engine.project.Mark> = []
+    names: Vec<Name> = []
+}
+@derive(Copy, Eq)
+enum Env { Body, Abstract, Definition, Theorem, Proof }
+@derive(Copy, Eq)
+enum Shape { Title, Head, Para, Show, Figures, Side }
+struct Part {
+    shape: Shape
+    label: Vec<Bit> = []
+    bits: Vec<Bit> = []
+    env: Env = .Body
+    indent: bool = false
+    last: bool = false
+    nodes: Vec<Node> = []
+    figures: Vec<Figure> = []
+    left: f32 = 0.0
+    paras: Vec<Vec<Bit>> = []
+}
+
+priv fn among(c: u32, l: str) -> bool { l.contains(galoa.engine.util.char(c)) }
+priv fn class(c: u32) -> Class {
+    if among(c, "=<>:≤≥≠≡≢≈∼≅∈∉∋⊂⊆⊃⊇→←↔⇒⇐⇔↦⟹⟺∣∤∥⊥∴∵") { .Rel }
+    else if among(c, "+−·⋅×÷±∓∘∗⊕⊗∪∩∖∧∨") { .Bin }
+    else if among(c, "∑∏∫") { .Op }
+    else if among(c, "([{⌊⌈⟨") { .Open }
+    else if among(c, ")]}⌋⌉⟩") { .Close }
+    else if c == ',' || c == ';' { .Punct }
+    else if c == 0x22ef || c == 0x2026 { .Inner }
+    else { .Ord }
+}
+
+struct Read {
+    c: Vec<u32>
+    i: u64 = 0
+}
+priv fn Read.eat(mut r: Read, s: str) -> bool {
+    for k in 0..s.len() { if r.i + k >= r.c.len() || r.c[r.i + k] != s.byte(k).to_u32() { return false } }
+    r.i += s.len()
+    true
+}
+priv fn part(c: Vec<u32>, a: u64, b: u64) -> Vec<u32> {
+    let o: Vec<u32> = []
+    for i in a..std.num.max(a, b) { o.push(c[i]) }
+    move o
+}
+priv fn Read.group(mut r: Read) -> Option<Vec<u32>> {
+    if !r.eat("{") { return .None }
+    let from = r.i
+    let n: u64 = 1
+    while n > 0 {
+        if r.i >= r.c.len() { return .None }
+        let x = r.c[r.i]
+        if x == '\\' { r.i += 1 } else if x == '{' { n += 1 } else if x == '}' { n -= 1 }
+        r.i += 1
+    }
+    if r.i > r.c.len() + 1 { return .None }
+    .Some(part(r.c, from, r.i - 1))
+}
+priv fn Read.name(mut r: Read) -> str {
+    let a = r.i
+    while r.i < r.c.len() && galoa.engine.util.letter(r.c[r.i]) { r.i += 1 }
+    galoa.engine.util.text(r.c, a, r.i)
+}
+priv fn Read.space(mut r: Read) { while r.i < r.c.len() && r.c[r.i] == ' ' { r.i += 1 } }
+
+struct Book { signs: Vec<(u32, str)> }
+
+priv fn sign(c: u32) -> Node { Node { sort: .Sign, c, class: class(c) } }
+priv fn Book.inner(k: Book, mut r: Read) -> Option<Vec<Node>> {
+    let .Some(g) = r.group() else { return .None }
+    k.math(g)
+}
+priv fn Book.math(k: Book, c: Vec<u32>) -> Option<Vec<Node>> {
+    let r = Read { c: c.clone() }
+    let o: Vec<Node> = []
+    while r.i < c.len() {
+        let x = c[r.i]
+        if x == ' ' || x == '\n' {
+            r.i += 1
+            continue
+        }
+        if x == '^' || x == '_' {
+            r.i += 1
+            let g: Vec<u32> = []
+            if r.i >= c.len() { return .None }
+            if c[r.i] == '{' {
+                let .Some(y) = r.group() else { return .None }
+                g = y
+            } else {
+                g.push(c[r.i])
+                r.i += 1
+            }
+            if o.is_empty() { o.push(Node { sort: .Group }) }
+            let got = k.math(g)
+            let .Some(l) = move got else { return .None }
+            if x == '^' { o[o.len() - 1].up.append_move(move l) } else { o[o.len() - 1].down.append_move(move l) }
+            continue
+        }
+        if x == '\'' {
+            r.i += 1
+            if o.is_empty() { o.push(Node { sort: .Group }) }
+            o[o.len() - 1].up.push(Node { sort: .Sign, c: 0x2032 })
+            continue
+        }
+        if x == '{' {
+            let got = k.inner(mut r)
+            let .Some(l) = move got else { return .None }
+            o.push(Node { sort: .Group, a: move l })
+            continue
+        }
+        if x != '\\' {
+            r.i += 1
+            o.push(sign(if x == '-' { 0x2212 } else { x }))
+            continue
+        }
+        let (y, n) = galoa.engine.paper.sign_at(c, r.i, k.signs)
+        if y != 0 {
+            r.i += n
+            o.push(sign(y))
+            continue
+        }
+        r.i += 1
+        let w = r.name()
+        if w.is_empty() {
+            if r.i >= c.len() { return .None }
+            o.push(sign(c[r.i]))
+            r.i += 1
+        } else if w == "text" {
+            let .Some(g) = r.group() else { return .None }
+            let .Some(t) = k.plain(g) else { return .None }
+            o.push(Node { sort: .Text, name: t })
+        } else if w == "sqrt" {
+            let got = k.inner(mut r)
+            let .Some(l) = move got else { return .None }
+            o.push(Node { sort: .Root, a: move l })
+        } else if w == "frac" {
+            let got = k.inner(mut r)
+            let .Some(a) = move got else { return .None }
+            r.space()
+            let got = k.inner(mut r)
+            let .Some(b) = move got else { return .None }
+            o.push(Node { sort: .Over, a: move a, b: move b })
+        } else if galoa.engine.paper.famous(w) { o.push(Node { sort: .Name, name: w }) } else { return .None }
+    }
+    .Some(move o)
+}
+priv fn Book.plain(k: Book, c: Vec<u32>) -> Option<str> {
+    let got = k.text(c, false)
+    let .Some(l) = move got else { return .None }
+    let o = ""
+    for b in l {
+        if b.maths { return .None }
+        o.push(galoa.engine.util.char(b.c))
+    }
+    .Some(o)
+}
+priv fn Book.text(k: Book, c: Vec<u32>, lean: bool) -> Option<Vec<Bit>> {
+    let r = Read { c: c.clone() }
+    let o: Vec<Bit> = []
+    while r.i < c.len() {
+        let x = c[r.i]
+        r.i += 1
+        if x == '$' {
+            let n = r.i
+            while n < c.len() && !(c[n] == '$' && c[n - 1] != '\\') { n += 1 }
+            if n >= c.len() { return .None }
+            let got = k.math(part(c, r.i, n))
+            let .Some(l) = move got else { return .None }
+            o.push(Bit { maths: true, nodes: move l })
+            r.i = n + 1
+        } else if x == '\\' {
+            let w = r.name()
+            let y: u32 = 0
+            if w.is_empty() {
+                if r.i >= c.len() { return .None }
+                y = c[r.i]
+                r.i += 1
+                if y == '^' || y == '~' { let _ = r.eat("{}") }
+            } else if w == "emph" {
+                let .Some(g) = r.group() else { return .None }
+                let got = k.text(g, !lean)
+                let .Some(l) = move got else { return .None }
+                o.append_move(move l)
+                continue
+            } else if w == "textbackslash" { y = '\\' } else if w == "textless" { y = '<' } else if w == "textgreater" { y = '>' } else if w == "textbar" { y = '|' } else { return .None }
+            if !w.is_empty() { let _ = r.eat("{}") }
+            o.push(Bit { c: y, lean })
+        } else if x != '{' && x != '}' { o.push(Bit { c: if x == '\n' { ' ' } else { x }, lean }) }
+    }
+    .Some(move o)
+}
+priv fn number(s: str) -> Option<f32> {
+    let n: Option<f64> = try std.num.parse_f64(s)
+    match n { .Some(x) => .Some(x.to_f32()), .None => .None }
+}
+priv fn numbers(s: str) -> Vec<f32> {
+    let o: Vec<f32> = []
+    let a: u64 = 0
+    for i in 0..s.len() + 1 {
+        let ok = i < s.len() && ((s.byte(i) >= '0' && s.byte(i) <= '9') || s.byte(i) == '.' || s.byte(i) == '-')
+        if ok { continue }
+        if i > a { if number(porism.text.cut(s, a, i)) is .Some(x) { o.push(x) } }
+        a = i + 1
+    }
+    move o
+}
+
+struct Lines {
+    l: Vec<str>
+    i: u64 = 0
+}
+priv fn Lines.next(mut s: Lines) -> Option<str> {
+    if s.i >= s.l.len() { return .None }
+    s.i += 1
+    .Some(s.l[s.i - 1].clone())
+}
+priv fn Book.figure(k: Book, head: str, mut lines: Lines) -> Option<Figure> {
+    let r = Read { c: galoa.engine.util.chars(head) }
+    let .Some(g) = r.group() else { return .None }
+    let .Some(share) = number(galoa.engine.util.text(g, 0, g.len())) else { return .None }
+    let .Some(g) = r.group() else { return .None }
+    let got = k.text(g, false)
+    let .Some(say) = move got else { return .None }
+    let o = Figure { share, say: move say }
+    while lines.next() is .Some(l) {
+        if l == "\\end{gmfigure}" { return .Some(move o) }
+        let .Some(p) = porism.text.split_once(l, "[") else { return .None }
+        let .Some(q) = porism.text.split_once(p.1, "]") else { return .None }
+        let pen = q.0.clone()
+        let x = q.1.clone()
+        let name = ""
+        if porism.text.split_once(x, "{") is .Some(t) {
+            let (a, b) = t
+            x = a.clone()
+            name = b.clone()
+        }
+        let at = numbers(x)
+        if pen == "gmname" {
+            let w = galoa.engine.util.split(name, "$$")
+            if at.len() < 2 || w.len() < 2 { return .None }
+            let got = k.math(galoa.engine.util.chars(w[1]))
+            let .Some(n) = move got else { return .None }
+            o.names.push(Name { x: at[0], y: at[1], n: move n })
+            continue
+        }
+        let look: u8 = 0
+        while look < 7 && galoa.engine.paper.pen_name(look) != pen { look += 1 }
+        if look > 6 { return .None }
+        if pen == "gmdot" {
+            if at.len() < 2 { return .None }
+            at = [at[0], at[1], 1.8]
+        }
+        if at.len() != 3 && at.len() != 4 && at.len() != 6 { return .None }
+        o.lines.push(galoa.engine.project.Mark { look, at: move at })
+    }
+    .None
+}
+
+struct Page {
+    parts: Vec<Part> = []
+    para: str = ""
+    env: Env = .Body
+    label: Vec<Bit> = []
+    fresh: bool = true
+}
+priv fn Book.end(k: Book, mut p: Page, last: bool) -> bool {
+    let c = galoa.engine.util.chars(galoa.engine.util.trim(p.para))
+    p.para = ""
+    if c.is_empty() && p.label.is_empty() && !last { return true }
+    let first = !p.label.is_empty()
+    let got = k.text(c, p.env == .Theorem)
+    let .Some(l) = move got else { return false }
+    let label: Vec<Bit> = []
+    label.append_cloned(p.label)
+    p.label.clear()
+    p.parts.push(Part { shape: .Para, label: move label, bits: move l, env: p.env, indent: p.fresh && !first && p.env != .Abstract, last })
+    true
+}
+priv fn Book.braced(k: Book, s: str) -> Option<Vec<Bit>> {
+    let r = Read { c: galoa.engine.util.chars(s) }
+    let .Some(g) = r.group() else { return .None }
+    k.text(g, false)
+}
+priv fn Book.body(k: Book, s0: str) -> Option<Vec<Part>> {
+    let .Some(a) = porism.text.split_once(s0, "\\begin{document}") else { return .None }
+    let .Some(b) = porism.text.split_once(a.1, "\\end{document}") else { return .None }
+    let all: Vec<str> = []
+    for l in std.text.lines(b.0) { all.push(galoa.engine.util.trim(l)) }
+    let lines = Lines { l: all }
+    let p = Page {}
+    while lines.next() is .Some(l) {
+        if l.is_empty() {
+            if !k.end(mut p, false) { return .None }
+            p.fresh = true
+        } else if galoa.engine.util.strip(l, "\\gmtitle") is .Some(x) {
+            let got = k.braced(x)
+            let .Some(t) = move got else { return .None }
+            p.parts.push(Part { shape: .Title, bits: move t })
+        } else if galoa.engine.util.strip(l, "\\section") is .Some(x) {
+            let got = k.braced(x)
+            let .Some(t) = move got else { return .None }
+            p.parts.push(Part { shape: .Head, bits: move t })
+        } else if l == "\\begin{gmfigures}" {
+            if !k.end(mut p, false) { return .None }
+            let v: Vec<Figure> = []
+            while true {
+                let .Some(m) = lines.next() else { return .None }
+                if m == "\\end{gmfigures}" { break }
+                let .Some(x) = galoa.engine.util.strip(m, "\\begin{gmfigure}") else { return .None }
+                let got = k.figure(x, mut lines)
+                let .Some(g) = move got else { return .None }
+                v.push(move g)
+            }
+            p.parts.push(Part { shape: .Figures, figures: move v })
+            p.fresh = true
+        } else if l == "\\begin{gmside}" {
+            if !k.end(mut p, false) { return .None }
+            let .Some(m) = lines.next() else { return .None }
+            let .Some(x) = galoa.engine.util.strip(m, "\\begin{gmleft}{") else { return .None }
+            let .Some(x) = galoa.engine.util.strip_end(x, "}") else { return .None }
+            let .Some(left) = number(x) else { return .None }
+            let v: Vec<str> = [""]
+            while true {
+                let .Some(m) = lines.next() else { return .None }
+                if m == "\\end{gmleft}" { break }
+                if m.is_empty() { v.push("") } else {
+                    let n = v.len() - 1
+                    v[n].push(m)
+                    v[n].push(" ")
+                }
+            }
+            let paras: Vec<Vec<Bit>> = []
+            for t in v {
+                if t.is_empty() { continue }
+                let got = k.text(galoa.engine.util.chars(galoa.engine.util.trim(t)), false)
+                let .Some(b) = move got else { return .None }
+                paras.push(move b)
+            }
+            let .Some(m) = lines.next() else { return .None }
+            let .Some(x) = galoa.engine.util.strip(m, "\\begin{gmfigure}") else { return .None }
+            let got = k.figure(x, mut lines)
+            let .Some(g) = move got else { return .None }
+            if lines.next() != .Some("\\end{gmside}") { return .None }
+            p.parts.push(Part { shape: .Side, left, paras: move paras, figures: [move g] })
+            p.fresh = true
+        } else if l == "\\begin{equation}" || l == "\\begin{equation*}" {
+            if !k.end(mut p, false) { return .None }
+            let m = ""
+            while true {
+                let .Some(x) = lines.next() else { return .None }
+                if x.starts_with("\\end{equation") { break }
+                m.push(x)
+                m.push(" ")
+            }
+            let got = k.math(galoa.engine.util.chars(m))
+            let .Some(n) = move got else { return .None }
+            p.parts.push(Part { shape: .Show, nodes: move n, last: l == "\\begin{equation}" })
+            p.fresh = false
+        } else if galoa.engine.util.strip(l, "\\begin{gm") is .Some(x) {
+            let .Some(t) = porism.text.split_once(x, "}") else { return .None }
+            let n = t.0.clone()
+            let rest = t.1.clone()
+            p.env = if n == "abstract" { .Abstract } else if n == "definition" { .Definition } else if n == "theorem" { .Theorem } else if n == "proof" { .Proof } else { return .None }
+            let got = k.braced(rest)
+            let .Some(b) = move got else { return .None }
+            p.label = move b
+        } else if l.starts_with("\\end{gm") {
+            if !k.end(mut p, p.env == .Proof) { return .None }
+            p.env = .Body
+            p.fresh = true
+        } else {
+            p.para.push(l)
+            p.para.push(" ")
+        }
+    }
+    if !k.end(mut p, false) { return .None }
+    let Page { parts, .. } = move p
+    .Some(move parts)
+}
+
+struct Tile {
+    w: f32 = 0.0
+    h: f32 = 0.0
+    d: f32 = 0.0
+    lean: f32 = 0.0
+    marks: Vec<galoa.engine.pdf.Mark> = []
+    bars: Vec<[f32; 4]> = []
+    lines: Vec<galoa.engine.project.Mark> = []
+}
+priv fn Tile.put(mut o: Tile, t: Tile, x: f32, y: f32) {
+    o.h = std.num.max(o.h, t.h - y)
+    o.d = std.num.max(o.d, t.d + y)
+    o.w = std.num.max(o.w, x + t.w)
+    for m in t.marks { o.marks.push(galoa.engine.pdf.Mark { x: m.x + x, y: m.y + y, ..m }) }
+    for b in t.bars { o.bars.push([b[0] + x, b[1] + y, b[2], b[3]]) }
+    for l in t.lines {
+        let at: Vec<f32> = []
+        for i in 0..l.at.len() { at.push(if l.at.len() == 3 && i == 2 { l.at[i] } else if i % 2 == 0 { l.at[i] + x } else { l.at[i] + y }) }
+        o.lines.push(galoa.engine.project.Mark { look: l.look, at: move at })
+    }
+}
+priv fn Tile.seated(t: Tile) -> Tile {
+    let o = Tile {}
+    o.put(t, 0.0, -t.d)
+    o.d = 4.0
+    move o
+}
+priv fn Tile.add(mut o: Tile, t: Tile, gap: f32) {
+    let x = o.w + gap
+    o.put(t, x, 0.0)
+    o.w = x + t.w
+}
+
+const SHOW: u8 = 0
+const LINE: u8 = 1
+const SMALL: u8 = 2
+const TINY: u8 = 3
+priv fn lower(l: u8) -> u8 { if l < SMALL { SMALL } else { TINY } }
+priv fn split(l: u8) -> u8 { if l == SHOW { LINE } else { lower(l) } }
+
+struct Set {
+    f: galoa.ui.font.Fonts
+    chars: Map<u32, u32>
+    k: Vec<f32>
+}
+struct Cell {
+    gap: f32 = 0.0
+    t: Tile
+    c: Class
+}
+@derive(Copy, Eq)
+enum Is { Tile, Gap, Tie, Cut }
+struct Item {
+    is_: Is
+    t: Tile = Tile {}
+    a: f32 = 0.0
+    b: f32 = 0.0
+    c: f32 = 0.0
+}
+
+const AXIS: u64 = 1
+
+priv fn usual() -> Vec<f32> { [0.15f32, 0.25, 0.47, 0.64, 0.22, 0.38, 0.05, 0.36, 0.3, 0.12, 0.23, 0.17, 0.38, 0.03, 0.12, 0.11, 0.17, 0.6, 0.45, 0.68, 0.35, 0.69, 0.2, 0.47, 0.11, 0.6, 0.2, 0.17, 0.45, 0.62, 0.45, 0.62, 0.065, 0.13, 0.065, 0.065, 0.13, 0.4, 0.05, 0.12, 0.065, 0.065, 0.12, 0.065, 0.065, 0.08, 0.17, 0.065, 0.065] }
+priv fn scaled(s: f32, l: u8) -> f32 { s * (if l == SMALL { 0.72f32 } else if l == TINY { 0.55f32 } else { 1.0f32 }) }
+priv fn chinese(c: u32) -> bool { (c >= 0x2e80 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff00 && c <= 0xffef) || (c >= 0x20000 && c <= 0x3ffff) }
+priv fn sign_like(c: u32) -> bool { !galoa.engine.util.alnum(c) || among(c, "ℕℤℚℝℂℙ𝔽ℓ") || (c >= 0x391 && c <= 0x3a9) }
+
+priv fn Set.glyph(mut s: Set, g: galoa.ui.font.Glyph, c: u32, size: f32) -> Tile needs { std.sys.Env, std.sys.Fs } {
+    let key = g.face.to_u32() << 16 | g.id.to_u32()
+    if !s.chars.contains(key) { s.chars.insert(key, c) }
+    let b = s.f.ink(g.face, g.id)
+    let w = g.wide * size
+    Tile { w, h: std.num.max(b.b, 0.0) * size, d: std.num.max(-b.y, 0.0) * size, lean: std.num.max(b.r * size - w, 0.0), marks: [galoa.engine.pdf.Mark { face: g.face, id: g.id, size, x: 0.0, y: 0.0 }] }
+}
+priv fn Set.char(mut s: Set, c: u32, style: u64, size: f32) -> Tile needs { std.sys.Env, std.sys.Fs } {
+    let g = s.f.pick(c, style)
+    s.glyph(g, c, size)
+}
+priv fn Set.string(mut s: Set, w: str, style: u64, size: f32) -> Tile needs { std.sys.Env, std.sys.Fs } {
+    let t = Tile {}
+    for c in galoa.engine.util.chars(w) {
+        let g = s.char(c, style, size)
+        t.add(g, 0.0)
+    }
+    move t
+}
+struct Box {
+    a: f32 = 3.40282347e38
+    b: f32 = 3.40282347e38
+    c: f32 = -3.40282347e38
+    d: f32 = -3.40282347e38
+}
+priv fn Box.see(mut s: Box, x: f32, y: f32, r: f32) {
+    s.a = std.num.min(s.a, x - r)
+    s.b = std.num.min(s.b, y - r)
+    s.c = std.num.max(s.c, x + r)
+    s.d = std.num.max(s.d, y + r)
+}
+priv fn Set.figure(mut s: Set, g: Figure) -> Tile needs { std.sys.Env, std.sys.Fs } {
+    let b = Box {}
+    for m in g.lines { if m.at.len() == 3 { b.see(m.at[0], m.at[1], m.at[2]) } else { for i in 0..m.at.len() / 2 { b.see(m.at[2 * i], m.at[2 * i + 1], 0.0) } } }
+    for n in g.names { b.see(n.x, n.y, 6.0) }
+    let t = Tile { w: b.c - b.a, h: b.d - b.b }
+    for m in g.lines {
+        let at: Vec<f32> = []
+        for i in 0..m.at.len() { at.push(if m.at.len() == 3 && i == 2 { m.at[i] } else if i % 2 == 0 { m.at[i] - b.a } else { b.b - m.at[i] }) }
+        t.lines.push(galoa.engine.project.Mark { look: m.look, at: move at })
+    }
+    for n in g.names {
+        let r = s.row(n.n, 11.0, LINE)
+        t.put(r, n.x - b.a - r.w / 2.0, b.b - n.y + 11.0 * 0.33)
+    }
+    let it: Vec<Item> = []
+    s.items(g.say, UP, 11.0, mut it)
+    if it.is_empty() { return move t }
+    let l = lines(it, WIDE * g.share - 8.0, 11.0)
+    let w = t.w
+    for u in l { w = std.num.max(w, u.w) }
+    let o = Tile {}
+    o.put(t, (w - t.w) / 2.0, 0.0)
+    for k in 0..l.len() { o.put(l[k], (w - l[k].w) / 2.0, 17.0 + k.to_f32() * 13.5) }
+    o.w = w
+    move o
+}
+priv fn Set.sign(mut s: Set, c0: u32, size: f32) -> Tile needs { std.sys.Env, std.sys.Fs } {
+    let style = if galoa.engine.util.letter(c0) || (c0 >= 0x3b1 && c0 <= 0x3c9) || c0 == 0x3d5 || c0 == 0x3f5 { LEAN } else if galoa.engine.util.digit(c0) || among(c0, "()[],;.:/%&#!") || !sign_like(c0) { UP } else { MATH }
+    let c: u32 = if c0 == 0x2223 { '|' } else if c0 == 0x22c5 { 0xb7 } else { c0 }
+    let t = s.char(c, style, size)
+    if style == LEAN {
+        let x = std.num.max(-s.f.ink(t.marks[0].face, t.marks[0].id).x * size, 0.0)
+        t.marks[0].x = x
+        t.w += x
+    }
+    move t
+}
+priv fn Set.tall(mut s: Set, c: u32, size: f32, tall: f32) -> Tile needs { std.sys.Env, std.sys.Fs } {
+    let g = s.f.pick(c, MATH)
+    let best = s.glyph(g, c, size)
+    for id in s.f.bigger(g.face, g.id) {
+        if best.h + best.d >= tall { return move best }
+        let wide = s.f.advance(g.face, id)
+        best = s.glyph(galoa.ui.font.Glyph { id, wide, ..g }, c, size)
+    }
+    let have = best.h + best.d
+    if have < tall && have > 0.0 {
+        let m = best.marks[0]
+        let wide = s.f.advance(m.face, m.id)
+        best = s.glyph(galoa.ui.font.Glyph { face: m.face, id: m.id, x: 0.0, wide }, c, size * tall / have)
+    }
+    move best
+}
+priv fn Set.node(mut z: Set, n: Node, size: f32, l: u8) -> Cell needs { std.sys.Env, std.sys.Fs } {
+    let s = scaled(size, l)
+    let single = false
+    let c: Class = .Ord
+    let t = Tile {}
+    match n.sort {
+        .Sign => {
+            if n.class == .Op {
+                let u = if l == SHOW { z.tall(n.c, s, s * 1.35) } else { z.sign(n.c, s) }
+                t.put(u, 0.0, (u.h - u.d) / 2.0 - z.k[AXIS] * s)
+                t.lean = u.lean
+            } else {
+                single = true
+                t = z.sign(n.c, s)
+            }
+            c = n.class
+        }
+        .Name => {
+            t = z.string(n.name, UP, s)
+            c = .Op
+        }
+        .Text => { t = z.string(n.name, UP, s) }
+        .Group => {
+            single = n.a.len() == 1
+            t = z.row(n.a, size, l)
+        }
+        .Over => {
+            let a = z.row(n.a, size, split(l))
+            let b = z.row(n.b, size, split(l))
+            let far: u64 = if l == SHOW { 1 } else { 0 }
+            let bar = z.k[34] * s
+            let axis = z.k[AXIS] * s
+            let up = std.num.max(z.k[28 + far] * s, axis + bar / 2.0 + z.k[32 + far] * s + a.d)
+            let down = std.num.max(z.k[30 + far] * s, b.h + z.k[35 + far] * s + bar / 2.0 - axis)
+            let w = std.num.max(a.w, b.w)
+            let pad: f32 = s * 0.1
+            t.put(a, pad + (w - a.w) / 2.0, -up)
+            t.put(b, pad + (w - b.w) / 2.0, down)
+            t.bars.push([pad, -axis - bar / 2.0, w, bar])
+            t.w = w + pad * 2.0
+            c = .Inner
+        }
+        .Root => {
+            let x = z.row(n.a, size, l)
+            let bar = z.k[47] * s
+            let gap = z.k[45 + (if l == SHOW { 1u64 } else { 0u64 })] * s
+            let g = z.tall(0x221a, s, x.h + x.d + gap + bar)
+            gap += std.num.max((g.h + g.d - bar - x.h - x.d - gap) / 2.0, 0.0)
+            let top = x.h + gap + bar
+            t.put(g, 0.0, g.h - top)
+            t.put(x, g.w, 0.0)
+            t.bars.push([g.w - 0.2, -top, x.w + x.lean + 0.2, bar])
+            t.w = g.w + x.w + x.lean
+            t.h = top + bar
+        }
+    }
+    if n.up.is_empty() && n.down.is_empty() { return Cell { t: move t, c } }
+    let after = z.k[13] * s
+    let sub_down = z.k[4] * s
+    let sub_top = z.k[5] * s
+    let both = z.k[11] * s
+    let top = z.k[12] * s
+    let low = z.k[9] * s
+    let sup = z.k[7] * s
+    let up = sup
+    let down = sub_down
+    if !single {
+        up = std.num.max(t.h - z.k[10] * s, sup)
+        down = std.num.max(t.d + z.k[6] * s, sub_down)
+    }
+    let a = z.row(n.up, size, lower(l))
+    let b = z.row(n.down, size, lower(l))
+    let wide = (n.sort == .Sign && (n.c == 0x2211 || n.c == 0x220f)) || (n.sort == .Name && galoa.engine.util.among(n.name, "lim max min sup inf gcd det"))
+    if l == SHOW && wide {
+        let w = std.num.max(std.num.max(t.w, a.w), b.w)
+        let o = Tile {}
+        o.put(t, (w - t.w) / 2.0, 0.0)
+        if !n.up.is_empty() { o.put(a, (w - a.w) / 2.0, -(t.h + std.num.max(z.k[14] * s + a.d, z.k[15] * s))) }
+        if !n.down.is_empty() { o.put(b, (w - b.w) / 2.0, t.d + std.num.max(z.k[16] * s + b.h, z.k[17] * s)) }
+        o.w = w
+        return Cell { t: move o, c }
+    }
+    up = std.num.max(up, a.d + low)
+    down = std.num.max(down, b.h - sub_top)
+    if !n.up.is_empty() && !n.down.is_empty() {
+        let gap = up - a.d - (b.h - down)
+        if gap < both {
+            down += both - gap
+            let more = std.num.max(top - (up - a.d), 0.0)
+            up += more
+            down -= more
+        }
+    }
+    let w = t.w
+    let lean = t.lean
+    t.lean = 0.0
+    if !n.up.is_empty() {
+        t.put(a, w + lean, -up)
+        t.w += after
+    }
+    if !n.down.is_empty() {
+        let end = t.w
+        t.put(b, w, down)
+        t.w = std.num.max(end, w + b.w + after)
+    }
+    Cell { t: move t, c }
+}
+priv fn space(a: Class, b: Class, small: bool, stop: bool) -> f32 {
+    if (a == .Op && (b == .Ord || b == .Op)) || ((a == .Ord || a == .Close || a == .Inner) && b == .Op) { return 3.0 }
+    if (a == .Bin || b == .Bin) && !small { return 4.0 }
+    if a == .Rel && b == .Rel { return 0.0 }
+    if (a == .Rel && (b == .Close || b == .Punct)) || (a == .Open && b == .Rel) { return 0.0 }
+    if (a == .Rel || b == .Rel) && !small { return 5.0 }
+    if a == .Punct && !small { return 3.0 }
+    if a == .Inner && (stop || b == .Punct) { return 0.0 }
+    if ((a == .Inner && (b == .Ord || b == .Open || b == .Inner)) || ((a == .Ord || a == .Close) && b == .Inner)) && !small { return 3.0 }
+    0.0
+}
+priv fn Set.list(mut s: Set, v: Vec<Node>, size: f32, l: u8) -> Vec<Cell> needs { std.sys.Env, std.sys.Fs } {
+    let o: Vec<Cell> = []
+    for n in v {
+        let c = s.node(n, size, l)
+        o.push(move c)
+    }
+    for i in 0..o.len() {
+        if o[i].c == .Bin && (i == 0 || o[i - 1].c == .Bin || o[i - 1].c == .Op || o[i - 1].c == .Rel || o[i - 1].c == .Open || o[i - 1].c == .Punct) { o[i].c = .Ord }
+        if (o[i].c == .Rel || o[i].c == .Close || o[i].c == .Punct) && i > 0 && o[i - 1].c == .Bin { o[i - 1].c = .Ord }
+    }
+    if !o.is_empty() && o[o.len() - 1].c == .Bin { o[o.len() - 1].c = .Ord }
+    let mu = scaled(size, l) / 18.0
+    for i in 1..std.num.max(o.len(), 1) {
+        let b = o[i].c
+        let gap = space(o[i - 1].c, b, l >= SMALL, v[i].sort == .Sign && v[i].c == '.')
+        let lean = if v[i - 1].up.is_empty() { o[i - 1].t.lean } else { 0.0 }
+        o[i].gap = gap * mu + (if b == .Ord && v[i].sort == .Sign && galoa.engine.util.letter(v[i].c) { 0.0f32 } else { lean })
+    }
+    move o
+}
+priv fn Set.row(mut s: Set, v: Vec<Node>, size: f32, l: u8) -> Tile needs { std.sys.Env, std.sys.Fs } {
+    let t = Tile {}
+    for x in s.list(v, size, l) {
+        t.add(x.t, x.gap)
+        t.lean = x.t.lean
+    }
+    move t
+}
+priv fn flush(mut w: Tile, mut o: Vec<Item>) {
+    if w.marks.is_empty() { return }
+    o.push(Item { is_: .Tile, t: w.clone() })
+    w = Tile {}
+}
+priv fn char_at(l: Vec<Bit>, i: u64) -> u32 { if i < l.len() && !l[i].maths { l[i].c } else { 0 } }
+priv fn Set.items(mut s: Set, l: Vec<Bit>, style: u64, size: f32, mut o: Vec<Item>) needs { std.sys.Env, std.sys.Fs } {
+    let word = Tile {}
+    for i in 0..l.len() {
+        if l[i].maths {
+            let list = s.list(l[i].nodes, size, LINE)
+            for k in 0..list.len() {
+                let gap = list[k].gap
+                if k > 0 && (list[k - 1].c == .Rel || list[k - 1].c == .Bin) {
+                    let rel = list[k - 1].c == .Rel
+                    flush(mut word, mut o)
+                    o.push(Item { is_: .Cut, a: if rel { 500.0 } else { 700.0 } })
+                    o.push(Item { is_: .Gap, a: gap, b: gap * 0.5, c: if rel { 0.0 } else { gap * 0.5 } })
+                    word.add(list[k].t, 0.0)
+                } else if k > 0 && (list[k].c == .Rel || list[k].c == .Bin) {
+                    flush(mut word, mut o)
+                    o.push(Item { is_: .Tie, a: gap, b: gap * 0.5, c: if list[k].c == .Bin { gap * 0.5 } else { 0.0 } })
+                    word.add(list[k].t, 0.0)
+                } else { word.add(list[k].t, gap) }
+                word.lean = list[k].t.lean
+            }
+            let lean = word.lean
+            word.lean = 0.0
+            word.w += lean
+            continue
+        }
+        let c = l[i].c
+        let before: u32 = if i > 0 { char_at(l, i - 1) } else { 0 }
+        let next = char_at(l, i + 1)
+        if c == ' ' {
+            if !o.is_empty() && o[o.len() - 1].is_ == .Gap && o[o.len() - 1].a == 0.0 && word.marks.is_empty() {
+                let near = next != 0 && (chinese(next) || among(next, "“”‘’ "))
+                let mark = before != 0 && among(before, "，。、；：！？（）《》「」『』“”‘’")
+                if !near && !mark {
+                    o.truncate(o.len() - 1)
+                    o.push(Item { is_: .Gap, a: size * 0.25, b: size * 0.125, c: size * 0.083 })
+                }
+                continue
+            }
+            flush(mut word, mut o)
+            if !o.is_empty() && o[o.len() - 1].is_ == .Tile {
+                let more: f32 = if before != 0 && among(before, ".?!:") { 1.5 } else { 1.0 }
+                o.push(Item { is_: .Gap, a: size * 0.25, b: size * 0.125 * more, c: size * 0.083 })
+            }
+            continue
+        }
+        if galoa.engine.util.control(c) { continue }
+        let g = s.char(c, if l[i].lean && style == UP { LEAN } else { style }, size)
+        if chinese(c) {
+            if !among(c, "，。、；：！？）》」』”’") { flush(mut word, mut o) }
+            word.add(g, 0.0)
+            if !among(c, "（《「『“‘") && !(next != 0 && among(next, "，。、；：！？）》」』”’")) {
+                flush(mut word, mut o)
+                o.push(Item { is_: .Gap, a: 0.0, b: size * 0.06, c: 0.0 })
+            }
+        } else {
+            word.add(g, 0.0)
+            if (c == '-' || c == 0x2013 || c == 0x2014) && word.marks.len() > 1 {
+                flush(mut word, mut o)
+                o.push(Item { is_: .Cut, a: 50.0 })
+            }
+        }
+    }
+    flush(mut word, mut o)
+}
+@derive(Copy)
+struct Sum {
+    a: f32 = 0.0
+    b: f32 = 0.0
+    c: f32 = 0.0
+}
+priv fn Sum.add(s: Sum, i: Item) -> Sum {
+    match i.is_ {
+        .Tile => Sum { a: s.a + i.t.w, ..s }
+        .Cut => s
+        _ => Sum { a: s.a + i.a, b: s.b + i.b, c: s.c + i.c }
+    }
+}
+priv fn lines(items: Vec<Item>, w: f32, size: f32) -> Vec<Tile> {
+    let cuts = breaks(items, w, size)
+    let o: Vec<Tile> = []
+    let from: u64 = 0
+    for n in 0..cuts.len() {
+        let to = cuts[n]
+        while from < to && items[from].is_ != .Tile { from += 1 }
+        let s = Sum {}
+        for i in from..to { s = s.add(items[i]) }
+        let r: f32 = if s.a > w { (w - s.a) / std.num.max(s.c, 0.001) } else if n + 1 == cuts.len() || s.b == 0.0 { 0.0 } else { (w - s.a) / s.b }
+        let t = Tile {}
+        for i in from..to {
+            match items[i].is_ {
+                .Tile => t.add(items[i].t, 0.0)
+                .Cut => ()
+                _ => { t.w += items[i].a + (if r > 0.0 { items[i].b * r } else { items[i].c * std.num.max(r, -1.0) }) }
+            }
+        }
+        o.push(move t)
+        from = to
+    }
+    move o
+}
+@derive(Copy)
+struct Best {
+    cost: f64
+    from: u64
+}
+priv fn breaks(l: Vec<Item>, w: f32, size: f32) -> Vec<u64> {
+    let at: Vec<u64> = [0u64]
+    for i in 1..std.num.max(l.len(), 1) { if l[i].is_ == .Cut || (l[i].is_ == .Gap && l[i - 1].is_ == .Tile) { at.push(i) } }
+    if at[at.len() - 1] != l.len() { at.push(l.len()) }
+    let sum: Vec<Sum> = [Sum {}]
+    for i in l { sum.push(sum[sum.len() - 1].add(i)) }
+    let start: Vec<u64> = Vec.filled(l.len() + 1, l.len())
+    for k0 in 0..l.len() {
+        let k = l.len() - 1 - k0
+        start[k] = if l[k].is_ == .Tile { k } else { start[k + 1] }
+    }
+    let best: Vec<Best> = [Best { cost: 0.0, from: 0 }]
+    for j in 1..at.len() {
+        let b = Best { cost: 1.7976931348623157e308, from: j - 1 }
+        let last = j + 1 == at.len()
+        let fine: f64 = if at[j] < l.len() && l[at[j]].is_ == .Cut { l[at[j]].a.to_f64() } else { 0.0 }
+        let i = j
+        while i > 0 {
+            i -= 1
+            let s = std.num.min(start[at[i]], at[j])
+            let have = sum[at[j]].a - sum[s].a
+            let more = sum[at[j]].b - sum[s].b
+            let less = sum[at[j]].c - sum[s].c
+            if have - less > w + 0.01 && i + 1 < j { break }
+            let r: f32 = if have > w { (have - w) / std.num.max(less, 0.001) } else if last { 0.0 } else { (w - have) / (more + size * 0.6) }
+            let x = r.to_f64()
+            let bad = std.num.min(100.0 * (x * (x * x)), 1e7)
+            let cost = best[i].cost + (1.0 + bad) * (1.0 + bad) + fine * fine
+            if cost < b.cost { b = Best { cost, from: i } }
+        }
+        best.push(b)
+    }
+    let o: Vec<u64> = []
+    let j = at.len() - 1
+    while j > 0 {
+        o.push(at[j])
+        j = best[j].from
+    }
+    o.reverse()
+    move o
+}
+
+struct Row {
+    t: Tile
+    x: f32 = 0.0
+    gap: f32 = 0.0
+    step: f32 = 0.0
+    hold: bool = false
+    qed: bool = false
+}
+pub struct Pages {
+    pub list: Vec<galoa.engine.pdf.Page>
+    pub chars: Map<u32, u32>
+}
+priv fn hold(mut rows: Vec<Row>) { if !rows.is_empty() { rows[rows.len() - 1].hold = true } }
+
+pub fn pages(mut fonts: galoa.ui.font.Fonts, tex: str) -> Option<Pages> needs { std.sys.Env, std.sys.Fs } {
+    let book = Book { signs: galoa.engine.signs.all() }
+    let got = book.body(tex)
+    let .Some(parts) = move got else { return .None }
+    let s = Set { f: std.mem.replace(mut fonts, galoa.ui.font.Fonts.new()), chars: Map.new(), k: usual() }
+    if s.f.maths(MATH * 4) is .Some(k) { if k.len() == 49 { s.k = k.clone() } }
+    let o = s.pages(parts)
+    let Set { f, chars, .. } = move s
+    fonts = move f
+    .Some(Pages { list: move o, chars: move chars })
+}
+priv fn Set.pages(mut s: Set, parts: Vec<Part>) -> Vec<galoa.engine.pdf.Page> needs { std.sys.Env, std.sys.Fs } {
+    let rows: Vec<Row> = []
+    let head: u64 = 0
+    let eq: u64 = 0
+    for p in parts {
+        match p.shape {
+            .Title => {
+                let it: Vec<Item> = []
+                s.items(p.bits, BOLD, 18.7, mut it)
+                for t in lines(it, WIDE * 0.86, 18.7) { rows.push(Row { x: (WIDE - t.w) / 2.0, t: t.clone(), step: 23.0, hold: true }) }
+                if !rows.is_empty() { rows[rows.len() - 1].t.d += 8.0 }
+            }
+            .Head => {
+                head += 1
+                let t = s.string("$head", BOLD, 15.6)
+                let x = t.w + 15.6
+                rows.push(Row { t: move t, gap: 12.0, step: 19.0, hold: true })
+                let it: Vec<Item> = []
+                s.items(p.bits, BOLD, 15.6, mut it)
+                let l = lines(it, WIDE - x, 15.6)
+                for i in 0..l.len() { if i == 0 { rows[rows.len() - 1].t.put(l[i], x, 0.0) } else { rows.push(Row { t: l[i].clone(), x, step: 19.0, hold: true }) } }
+                rows[rows.len() - 1].t.d += 5.0
+            }
+            .Para => {
+                let size: f32 = if p.env == .Abstract { 11.7 } else { SIZE }
+                let pad: f32 = if p.env == .Abstract { 34.0 } else { 0.0 }
+                let it: Vec<Item> = []
+                if p.indent { it.push(Item { is_: .Tile, t: Tile { w: 28.3 } }) }
+                if !p.label.is_empty() {
+                    s.items(p.label, BOLD, size, mut it)
+                    it.push(Item { is_: .Gap, a: size * 0.33, b: size * 0.125, c: size * 0.08 })
+                }
+                s.items(p.bits, if p.env == .Theorem { LEAN } else { UP }, size, mut it)
+                while !it.is_empty() && (it[it.len() - 1].is_ == .Gap || it[it.len() - 1].is_ == .Cut) { it.truncate(it.len() - 1) }
+                let v: Vec<Tile> = if it.is_empty() { [] } else { lines(it, WIDE - pad * 2.0, size) }
+                let n = v.len()
+                let gap: f32 = if !p.label.is_empty() { 9.0 } else { 3.0 }
+                for i in 0..n { rows.push(Row { t: v[i].clone(), x: pad, gap: if i == 0 { gap } else { 0.0 }, step: size * 1.2, hold: n > 1 && (i == 0 || i + 2 == n) }) }
+                if p.last {
+                    let k = rows.len()
+                    if n == 0 || (k > 0 && rows[k - 1].x + rows[k - 1].t.w > WIDE - 14.0) {
+                        hold(mut rows)
+                        rows.push(Row { t: Tile {}, step: SIZE * 1.2, qed: true })
+                    } else { rows[k - 1].qed = true }
+                }
+            }
+            .Figures => {
+                hold(mut rows)
+                let t = Tile {}
+                let room = WIDE / p.figures.len().to_f32()
+                for i in 0..p.figures.len() {
+                    let g = s.figure(p.figures[i])
+                    t.put(g, room * (i.to_f32() + 0.5) - g.w / 2.0, 0.0)
+                }
+                rows.push(Row { t: t.seated(), gap: 8.0, step: SIZE * 1.2 })
+            }
+            .Side => {
+                hold(mut rows)
+                let t = Tile {}
+                let y: f32 = 0.0
+                let w = WIDE * p.left
+                for b in p.paras {
+                    let it: Vec<Item> = [Item { is_: .Tile, t: Tile { w: 28.3 } }]
+                    s.items(b, UP, SIZE, mut it)
+                    for u in lines(it, w, SIZE) {
+                        t.put(u, 0.0, y)
+                        y += SIZE * 1.2
+                    }
+                    y += 3.0
+                }
+                let share = p.figures[0].share
+                let g = s.figure(p.figures[0])
+                t.put(g, WIDE * (1.0 - share / 2.0) - g.w / 2.0, g.h - SIZE * 0.7)
+                rows.push(Row { t: t.seated(), gap: 6.0, step: SIZE * 1.2 })
+            }
+            .Show => {
+                if p.last { eq += 1 }
+                hold(mut rows)
+                let list = s.list(p.nodes, SIZE, SHOW)
+                let no = s.string(if p.last { "($eq)" } else { "" }, UP, SIZE)
+                let room = WIDE - no.w * 2.0 - 20.0
+                let l: Vec<Tile> = []
+                let t = Tile {}
+                let good = Tile {}
+                let mark: u64 = 0
+                let i: u64 = 0
+                while i < list.len() {
+                    let c = list[i].c
+                    if (c == .Rel || c == .Bin) && t.w > room * (if c == .Rel { 0.3f32 } else { 0.6f32 }) {
+                        good = t.clone()
+                        mark = i + 1
+                    }
+                    if t.w + list[i].gap + list[i].t.w > room && mark > 0 {
+                        l.push(good.clone())
+                        i = mark - 1
+                        mark = 0
+                        t = Tile {}
+                        t.add(list[i].t, 0.0)
+                        i += 1
+                        continue
+                    }
+                    t.add(list[i].t, if t.marks.is_empty() { 0.0 } else { list[i].gap })
+                    i += 1
+                }
+                l.push(move t)
+                let n = l.len()
+                for i in 0..n {
+                    let t = l[i].clone()
+                    let x = std.num.max(if n == 1 { (WIDE - t.w) / 2.0 } else if i == 0 { no.w + 10.0 } else { WIDE - no.w - 10.0 - t.w }, 0.0)
+                    if i + 1 == n {
+                        t.put(no, WIDE - no.w - x, 0.0)
+                        t.d += 5.0
+                    }
+                    rows.push(Row { t: move t, x, gap: if i == 0 { 5.0 } else { 3.0 }, step: SIZE * 1.2, hold: i + 1 < n })
+                }
+            }
+        }
+    }
+    let o: Vec<galoa.engine.pdf.Page> = []
+    let i: u64 = 0
+    while i < rows.len() {
+        let y = SIDE
+        let j = i
+        let at: Vec<f32> = []
+        while j < rows.len() {
+            let r: view Row = rows[j]
+            let b = y
+            if j == i { b = y + std.num.max(r.t.h, SIZE * 0.7) } else {
+                let p: view Row = rows[j - 1]
+                b = y + r.gap + std.num.max(r.step, p.t.d + r.t.h + 1.5) + std.num.clamp(p.t.d - 6.0, 0.0, 8.0) * (if p.t.d + r.t.h < r.step { 1.0f32 } else { 0.0f32 })
+            }
+            if b + std.num.min(r.t.d, r.step * 0.3) > END && j > i { break }
+            at.push(b)
+            y = b
+            j += 1
+        }
+        if j < rows.len() {
+            let k = j
+            while k > i && rows[k - 1].hold { k -= 1 }
+            if k > i { j = k }
+        }
+        let p = galoa.engine.pdf.Page {}
+        for k in i..j {
+            let t = Tile {}
+            t.put(rows[k].t, SIDE + rows[k].x, at[k - i])
+            p.marks.append_cloned(t.marks)
+            for b in t.bars { p.boxes.push([b[0], b[1], b[2], b[3]]) }
+            p.lines.append_cloned(t.lines)
+            if rows[k].qed { p.boxes.push([SIDE + WIDE - 7.0, at[k - i] - 7.0, 7.0, 7.0]) }
+        }
+        o.push(move p)
+        i = j
+    }
+    for i in 0..o.len() {
+        let t = s.string("${i + 1}", UP, SIZE)
+        for m in t.marks { o[i].marks.push(galoa.engine.pdf.Mark { x: m.x + (BROAD - t.w) / 2.0, y: TALL - 32.0, ..m }) }
+    }
+    let faces: Vec<u32> = []
+    for (k, _) in s.chars.entries() { if !faces.contains(k >> 16) { faces.push(k >> 16) } }
+    for f in faces {
+        let g = s.f.pick(' ', (f / 4).to_u64())
+        if g.face.to_u32() == f { s.chars.insert(f << 16 | g.id.to_u32(), ' ') }
+    }
+    move o
+}
+
+pub fn printed(mut f: galoa.ui.font.Fonts, title: str, p: Pages) -> Option<Vec<u8>> needs { std.sys.Env, std.sys.Fs } {
+    let fonts: Vec<galoa.engine.pdf.Source> = []
+    for (k, c) in p.chars.entries() {
+        let face = (k >> 16).to_u8()
+        let had = false
+        for s in mut fonts {
+            if s.face == face {
+                s.chars.insert((k & 0xffff).to_u16(), c)
+                had = true
+            }
+        }
+        if had { continue }
+        let .Some(at) = f.face_data(face) else { continue }
+        let chars: Map<u16, u32> = Map.new()
+        chars.insert((k & 0xffff).to_u16(), c)
+        fonts.push(galoa.engine.pdf.Source { face, d: f.bytes(at.0), at: at.1, chars: move chars })
+    }
+    galoa.engine.pdf.pdf(title, p.list, fonts)
+}

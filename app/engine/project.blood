@@ -1,0 +1,422 @@
+namespace galoa.engine.project
+
+pub const STAGES: u64 = 6
+pub fn steps() -> Vec<str> { ["state", "solve", "lemmas", "split", "shorten", "explain"] }
+
+@derive(Eq)
+pub struct Line { pub who: str = "", pub kind: str = "", pub text: str = "" }
+@derive(Eq)
+pub struct Card { pub name: str = "", pub title: str = "", pub text: str = "" }
+@derive(Eq)
+pub struct Mark { pub look: u8 = 0, pub at: Vec<f32> = [] }
+@derive(Eq)
+pub struct Dot { pub name: str = "", pub x: f32 = 0.0, pub y: f32 = 0.0, pub tx: f32 = 0.0, pub ty: f32 = 0.0, pub new: bool = false }
+@derive(Eq)
+pub struct Row { pub no: str = "", pub claim: str = "", pub rule: str = "", pub uses: str = "", pub marks: Vec<Mark> = [] }
+@derive(Eq)
+pub struct Part {
+    pub state: str = ""
+    pub given: Vec<str> = []
+    pub goal: str = ""
+    pub hints: Vec<str> = []
+    pub place: Vec<str> = []
+    pub at: Vec<(f64, f64)> = []
+    pub extra: Vec<(str, str)> = []
+    pub dots: Vec<Dot> = []
+    pub marks: Vec<Mark> = []
+    pub rows: Vec<Row> = []
+    pub checked: u64 = 0
+}
+@derive(Eq)
+pub struct Text {
+    pub title: str = ""
+    pub subtitle: str = ""
+    pub intro: str = ""
+    pub cards: Vec<Card> = []
+    pub proof: Vec<Card> = []
+}
+@derive(Eq)
+pub struct Told { pub lang: u64, pub text: Text }
+
+@derive(Eq)
+pub struct Project {
+    pub id: str = ""
+    pub title: str = ""
+    pub input: str = ""
+    pub lang: u64 = 0
+    pub pasted: bool = false
+    pub goal: str = ""
+    pub stage: u64 = 0
+    pub until: u64 = 0
+    pub checked: bool = false
+    pub running: bool = false
+    pub error: str = ""
+    pub note: str = ""
+    pub issues: Vec<str> = []
+    pub claim: str = ""
+    pub code: str = ""
+    pub before: u64 = 0
+    pub after: u64 = 0
+    pub graph: galoa.engine.graph.Graph = galoa.engine.graph.Graph {}
+    pub text: Text = Text {}
+    pub log: Vec<Line> = []
+    pub spent: galoa.engine.bill.Bill = galoa.engine.bill.Bill {}
+    pub model: str = ""
+    pub geometry: Option<bool> = .None
+    pub geo: Vec<Part> = []
+    pub files: Vec<str> = []
+    pub sealed: str = ""
+    pub tongue: u64 = 0
+    pub told: Vec<Told> = []
+    pub turns: Vec<(u64, str)> = []
+    pub explained: str = ""
+    pub chat: Vec<Line> = []
+    pub settled: bool = false
+    pub talking: bool = false
+}
+
+const LOG: u64 = 400
+
+pub fn root() -> str needs { std.sys.Env } { galoa.engine.store.at("projects") }
+pub fn file(id: str, name: str) -> str needs { std.sys.Env } { galoa.host.join(galoa.host.join(root(), id), name) }
+pub fn hexes(id: str) -> bool {
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { return false }
+    }
+    true
+}
+
+priv fn first_line(s: str) -> str {
+    for l in std.text.lines(s) {
+        let t = galoa.engine.util.trim(l)
+        if !t.is_empty() { return t }
+    }
+    ""
+}
+priv fn theorem_name(s: str) -> str {
+    let l = galoa.engine.util.lines(galoa.lean.plain(s))
+    for k in 0..l.len() {
+        let w = galoa.engine.util.words(l[l.len() - 1 - k])
+        for i in 0..w.len() {
+            if w[i] == "theorem" || w[i] == "lemma" {
+                if i + 1 < w.len() { return galoa.engine.util.trim_end_of(w[i + 1], ":") }
+                break
+            }
+        }
+    }
+    "Lean"
+}
+
+pub fn make(input: str, lang: u64, ms: u64) -> Project {
+    let pasted = is_lean(input)
+    let title = if pasted { theorem_name(input) } else { galoa.engine.util.cut(first_line(input), 70) }
+    Project { id: galoa.engine.util.hex(ms), title, chat: [Line { who: "user", text: input.clone() }], input: input.clone(), lang, pasted, settled: pasted, goal: "goal" }
+}
+pub fn new(input: str, lang: u64) -> Project needs { std.sys.Clock } { make(input, lang, std.sys.Clock.wall().ns.to_u64() / 1000000) }
+pub fn with(text: str, lang: u64, files: Vec<str>) -> Project needs { std.sys.Clock, std.sys.Fs } fails { galoa.host.Bad } {
+    let got = galoa.engine.files.join(text, files)?
+    let input = got.0.clone()
+    let media = got.1.clone()
+    let p = new(input, lang)
+    if (!galoa.engine.util.trim(text).is_empty() && !is_lean(text)) || !media.is_empty() { p.pasted = false }
+    if p.input.is_empty() { p.title = if media.is_empty() { "" } else { galoa.engine.files.name(media[0]) } }
+    p.settled = p.pasted
+    p.chat[0].text = shown(p.input, media)
+    p.files = media
+    move p
+}
+
+pub fn Project.stamp(p: Project) -> str { galoa.engine.hash.sha_text("${p.claim}\0${p.code}") }
+pub fn Project.version(p: Project, lang: u64) -> Option<Project> {
+    if lang == p.tongue { return .Some(p.clone()) }
+    for t in p.told {
+        if t.lang == lang {
+            let q = p.clone()
+            if !t.text.title.is_empty() { q.title = t.text.title.clone() }
+            q.text = t.text.clone()
+            q.tongue = lang
+            return .Some(move q)
+        }
+    }
+    .None
+}
+pub fn Project.keep(mut p: Project, lang: u64, move t: Text) {
+    p.told.retain({ x => x.lang != lang })
+    p.told.push(Told { lang, text: move t })
+}
+priv fn english(move p: Project) -> Project {
+    if p.tongue == 0 { return move p }
+    for i in 0..p.told.len() {
+        if p.told[i].lang == 0 {
+            let new = p.told[i].text.clone()
+            p.told.retain({ x => x.lang != 0 })
+            let old = p.text.clone()
+            let was = p.tongue
+            p.text = move new
+            p.keep(was, move old)
+            p.tongue = 0
+            if !p.text.title.is_empty() { p.title = p.text.title.clone() }
+            return move p
+        }
+    }
+    move p
+}
+pub fn open(id: str) -> Option<Project> needs { std.sys.Env, std.sys.Fs } {
+    if !hexes(id) { return .None }
+    let .Some(v) = galoa.engine.json.parse(galoa.engine.store.text(file(id, "project.json"))) else { return .None }
+    let p = load(v)
+    p.id = id.clone()
+    .Some(move p)
+}
+pub fn Project.same_problem(a: Project, b: Project) -> bool { a.pasted == b.pasted && !galoa.engine.util.trim(a.input).is_empty() && a.files.is_empty() && b.files.is_empty() && galoa.engine.util.squash(a.input) == galoa.engine.util.squash(b.input) }
+pub fn Project.twin(p: Project) -> Option<Project> needs { std.sys.Env, std.sys.Fs } {
+    for o in all() { if o.id != p.id && o.stage >= STAGES && o.error.is_empty() && o.note.is_empty() && o.solved() && p.same_problem(o) { return .Some(o.clone()) } }
+    .None
+}
+pub fn Project.adopt(mut p: Project, o: Project) {
+    p.title = o.title.clone()
+    p.goal = o.goal.clone()
+    p.stage = o.stage
+    p.checked = o.checked
+    p.issues = o.issues.clone()
+    p.claim = o.claim.clone()
+    p.code = o.code.clone()
+    p.before = o.before
+    p.after = o.after
+    p.graph = o.graph.clone()
+    p.text = o.text.clone()
+    p.geometry = o.geometry
+    p.geo = o.geo.clone()
+    p.sealed = o.sealed.clone()
+    p.told = o.told.clone()
+    p.explained = o.explained.clone()
+    p.tongue = o.tongue
+}
+pub fn Project.solved(p: Project) -> bool {
+    if p.geo.is_empty() { return p.graph.solved() }
+    for g in p.geo { if g.checked == 0 { return false } }
+    true
+}
+pub fn Project.path(p: Project) -> Vec<u64> { if p.geo.is_empty() && p.geometry != .Some(true) { [0u64, 1, 2, 3, 4, 5] } else { [0u64, 1, 5] } }
+pub fn Project.dir(p: Project) -> str needs { std.sys.Env } { galoa.host.join(root(), p.id) }
+pub fn Project.say(mut p: Project, who: str, kind: str, text: str) {
+    p.log.push(Line { who: who.clone(), kind: kind.clone(), text: galoa.engine.util.cut(text, 6000) })
+    if p.log.len() > LOG {
+        let l: Vec<Line> = []
+        for i in LOG / 4..p.log.len() { l.push(p.log[i].clone()) }
+        p.log = move l
+    }
+}
+pub fn Project.save(p: Project) needs { std.sys.Env, std.sys.Fs } fails { galoa.host.Bad } { galoa.engine.store.put_text(file(p.id, "project.json"), p.dump().dump())? }
+pub fn Project.delete(p: Project) needs { std.sys.Env, std.sys.Fs } { if !p.id.is_empty() && hexes(p.id) { galoa.engine.store.drop_tree(p.dir()) } }
+pub fn all() -> Vec<Project> needs { std.sys.Env, std.sys.Fs } {
+    let ids: Vec<str> = []
+    for e in galoa.engine.store.names(root()) { ids.push(e.name.clone()) }
+    ids.sort_by({ a, b => if a.len() == b.len() { b.cmp(a) } else { b.len().cmp(a.len()) } })
+    let o: Vec<Project> = []
+    for id in ids {
+        let p = open(id)
+        match move p {
+            .Some(x) => o.push(move x)
+            .None => ()
+        }
+    }
+    move o
+}
+
+priv fn dump_cards(l: Vec<Card>) -> galoa.engine.json.V {
+    let o: Vec<galoa.engine.json.V> = []
+    for c in l { o.push(galoa.engine.json.obj().str_("name", c.name).str_("title", c.title).str_("text", c.text)) }
+    galoa.engine.json.arr(move o)
+}
+priv fn dump_lines(l: Vec<Line>) -> galoa.engine.json.V {
+    let o: Vec<galoa.engine.json.V> = []
+    for c in l { o.push(galoa.engine.json.strs([c.who.clone(), c.kind.clone(), c.text.clone()])) }
+    galoa.engine.json.arr(move o)
+}
+priv fn dump_text(t: Text) -> galoa.engine.json.V { galoa.engine.json.obj().str_("title", t.title).str_("subtitle", t.subtitle).str_("intro", t.intro).with("cards", dump_cards(t.cards)).with("proof", dump_cards(t.proof)) }
+priv fn dump_nums(l: Vec<f32>) -> galoa.engine.json.V {
+    let o: Vec<galoa.engine.json.V> = []
+    for x in l { o.push(galoa.engine.json.num((x.to_f64() * 10.0).round() / 10.0)) }
+    galoa.engine.json.arr(move o)
+}
+priv fn dump_marks(l: Vec<Mark>) -> galoa.engine.json.V {
+    let o: Vec<galoa.engine.json.V> = []
+    for m in l { o.push(galoa.engine.json.arr([galoa.engine.json.count(m.look.to_u64()), dump_nums(m.at)])) }
+    galoa.engine.json.arr(move o)
+}
+priv fn dump_part(g: Part) -> galoa.engine.json.V {
+    let at: Vec<galoa.engine.json.V> = []
+    for a in g.at { at.push(galoa.engine.json.arr([galoa.engine.json.num(a.0), galoa.engine.json.num(a.1)])) }
+    let extra: Vec<galoa.engine.json.V> = []
+    for e in g.extra { extra.push(galoa.engine.json.strs([e.0.clone(), e.1.clone()])) }
+    let dots: Vec<galoa.engine.json.V> = []
+    for d in g.dots { dots.push(galoa.engine.json.arr([galoa.engine.json.str_(d.name), dump_nums([d.x, d.y]), dump_nums([d.tx, d.ty]), galoa.engine.json.bool_(d.new)])) }
+    let rows: Vec<galoa.engine.json.V> = []
+    for r in g.rows { rows.push(galoa.engine.json.arr([galoa.engine.json.str_(r.no), galoa.engine.json.str_(r.claim), galoa.engine.json.str_(r.rule), galoa.engine.json.str_(r.uses), dump_marks(r.marks)])) }
+    galoa.engine.json.obj().str_("state", g.state).with("given", galoa.engine.json.strs(g.given)).str_("goal", g.goal).with("hints", galoa.engine.json.strs(g.hints)).with("place", galoa.engine.json.strs(g.place)).with("at", galoa.engine.json.arr(move at)).with("extra", galoa.engine.json.arr(move extra)).with("dots", galoa.engine.json.arr(move dots)).with("marks", dump_marks(g.marks)).with("rows", galoa.engine.json.arr(move rows)).num_("checked", g.checked)
+}
+pub fn Project.dump(p: Project) -> galoa.engine.json.V {
+    let told: Vec<galoa.engine.json.V> = []
+    for t in p.told { told.push(galoa.engine.json.arr([galoa.engine.json.count(t.lang), dump_text(t.text)])) }
+    let geo: Vec<galoa.engine.json.V> = []
+    for g in p.geo { geo.push(dump_part(g)) }
+    let geometry = match p.geometry { .Some(b) => galoa.engine.json.bool_(b), .None => galoa.engine.json.null() }
+    galoa.engine.json.obj()
+        .str_("title", p.title).str_("input", p.input).num_("lang", p.lang).bool_("pasted", p.pasted).str_("goal", p.goal).num_("stage", p.stage).str_("error", p.error).str_("note", p.note).with("issues", galoa.engine.json.strs(p.issues))
+        .str_("claim", p.claim).str_("code", p.code).num_("before", p.before).num_("after", p.after).num_("spent", p.spent.tokens).with("used", p.spent.used.dump()).with("cost", galoa.engine.json.num(p.spent.cost)).num_("unpriced", p.spent.unpriced).str_("model", p.model).with("graph", p.graph.dump())
+        .with("text", dump_text(p.text)).with("files", galoa.engine.json.strs(p.files)).str_("sealed", p.sealed).str_("explained", p.explained).num_("tongue", p.tongue).with("told", galoa.engine.json.arr(move told))
+        .with("log", dump_lines(p.log)).with("chat", dump_lines(p.chat)).bool_("settled", p.settled).with("geometry", move geometry).with("geo", galoa.engine.json.arr(move geo)).num_("until", p.until).bool_("checked", p.checked)
+}
+
+priv fn list(v: galoa.engine.json.V) -> Vec<galoa.engine.json.V> { if v.is_ == .Arr { v.items.clone() } else { [] } }
+priv fn at(v: galoa.engine.json.V, i: u64) -> str { v.item(i).str() }
+priv fn load_cards(v: galoa.engine.json.V) -> Vec<Card> {
+    let o: Vec<Card> = []
+    for c in list(v) { o.push(Card { name: c.s("name"), title: c.s("title"), text: c.s("text") }) }
+    move o
+}
+priv fn load_text(t: galoa.engine.json.V) -> Text { Text { title: t.s("title"), subtitle: t.s("subtitle"), intro: t.s("intro"), cards: load_cards(t.get("cards")), proof: load_cards(t.get("proof")) } }
+priv fn load_lines(v: galoa.engine.json.V) -> Vec<Line> {
+    let o: Vec<Line> = []
+    for l in list(v) { o.push(Line { who: at(l, 0), kind: at(l, 1), text: at(l, 2) }) }
+    move o
+}
+priv fn load_nums(v: galoa.engine.json.V) -> Vec<f32> {
+    let o: Vec<f32> = []
+    for x in list(v) { o.push((x.num() ?? 0.0).to_f32()) }
+    move o
+}
+priv fn load_two(v: galoa.engine.json.V) -> (f32, f32) {
+    let l = load_nums(v)
+    if l.len() == 2 { (l[0], l[1]) } else { (0.0, 0.0) }
+}
+priv fn load_marks(v: galoa.engine.json.V) -> Vec<Mark> {
+    let o: Vec<Mark> = []
+    for m in list(v) {
+        if m.len() < 2 { continue }
+        let .Some(n) = m.item(0).num() else { continue }
+        let a = load_nums(m.item(1))
+        if a.len() == 3 || a.len() == 4 || a.len() == 6 { o.push(Mark { look: std.num.clamp(n, 0.0, 255.0).to_u8(), at: move a }) }
+    }
+    move o
+}
+priv fn load_part(g: galoa.engine.json.V) -> Part {
+    let p = Part { state: g.s("state"), given: g.get("given").texts(), goal: g.s("goal"), hints: g.get("hints").texts(), place: g.get("place").texts(), marks: load_marks(g.get("marks")), checked: g.u("checked") }
+    for a in list(g.get("at")) { p.at.push((a.item(0).num() ?? 0.0, a.item(1).num() ?? 0.0)) }
+    for e in list(g.get("extra")) { p.extra.push((at(e, 0), at(e, 1))) }
+    for d in list(g.get("dots")) {
+        let (x, y) = load_two(d.item(1))
+        let (tx, ty) = load_two(d.item(2))
+        p.dots.push(Dot { name: at(d, 0), x, y, tx, ty, new: d.item(3).yes() })
+    }
+    for r in list(g.get("rows")) { p.rows.push(Row { no: at(r, 0), claim: at(r, 1), rule: at(r, 2), uses: at(r, 3), marks: load_marks(r.item(4)) }) }
+    move p
+}
+pub fn load(v: galoa.engine.json.V) -> Project {
+    let old = !v.has("chat")
+    let geometry = v.get("geometry")
+    let cost = v.f("cost") ?? 0.0
+    let p = Project {
+        title: v.s("title"), input: v.s("input"), lang: std.num.min(v.u("lang"), 3), pasted: v.b("pasted"), goal: if v.s("goal").is_empty() { "goal" } else { v.s("goal") }, stage: std.num.min(v.u("stage"), STAGES),
+        error: v.s("error"), note: v.s("note"), issues: v.get("issues").texts(), claim: v.s("claim"), code: v.s("code"), before: v.u("before"), after: v.u("after"),
+        spent: galoa.engine.bill.Bill { tokens: v.u("spent"), used: galoa.engine.bill.load(v.get("used")), cost: if cost > 0.0 { cost } else { 0.0 }, unpriced: if v.has("unpriced") { v.u("unpriced") } else { v.u("spent") } },
+        model: v.s("model"), graph: galoa.engine.graph.load(v.get("graph")), text: load_text(v.get("text")), files: v.get("files").texts(), sealed: v.s("sealed"), explained: v.s("explained"),
+        tongue: std.num.min(if v.has("tongue") { v.u("tongue") } else { v.u("lang") }, 3), log: load_lines(v.get("log")),
+        chat: if old { [Line { who: "user", text: v.s("input") }] } else { load_lines(v.get("chat")) }, settled: old || v.b("settled"),
+        geometry: if geometry.is_ == .Bool { .Some(geometry.yes()) } else { .None }, until: v.u("until"), checked: v.b("checked"),
+    }
+    for x in list(v.get("told")) {
+        if x.len() < 2 { continue }
+        if x.item(0).num() is .Some(n) { p.told.push(Told { lang: std.num.clamp(n, 0.0, 3.0).to_u64(), text: load_text(x.item(1)) }) }
+    }
+    for g in list(v.get("geo")) { p.geo.push(load_part(g)) }
+    english(move p)
+}
+
+pub fn shown(s: str, media: Vec<str>) -> str {
+    let o: Vec<str> = []
+    if !s.is_empty() { o.push(s.clone()) }
+    for f in media { o.push("[${galoa.engine.files.name(f)}]") }
+    std.text.join(o, "\n")
+}
+pub fn is_lean(s: str) -> bool {
+    let p = galoa.lean.plain(s)
+    if !p.contains(":=") { return false }
+    for l in std.text.lines(p) {
+        let w = galoa.engine.util.words(l)
+        for i in 0..std.num.min(w.len(), 3) { if w[i] == "theorem" || w[i] == "lemma" { return true } }
+    }
+    false
+}
+pub fn links(s: str) -> Vec<(str, str)> {
+    let o: Vec<(str, str)> = []
+    let at: u64 = 0
+    while true {
+        let .Some(i) = galoa.engine.util.find(s, "[[", at) else { break }
+        let .Some(j) = galoa.engine.util.find(s, "]]", i + 2) else { break }
+        let x = porism.text.cut(s, i + 2, j)
+        match porism.text.split_once(x, "|") {
+            .Some(p) => o.push((p.0.clone(), p.1.clone()))
+            .None => o.push((x.clone(), x.clone()))
+        }
+        at = j + 2
+    }
+    o
+}
+
+test "keeps everything" {
+    provide { std.sys.Host } {
+        let p = make("Prove that the sum of two even numbers is even", 3, 255)
+        assert !p.pasted && p.id == "ff"
+        p.graph = galoa.engine.graph.sample()
+        p.text.cards.push(Card { name: "goal", title: "T", text: "[[Even'|even]]" })
+        p.say("Direct", "say", "hello")
+        p.stage = 4
+        p.until = 5
+        p.checked = true
+        p.note = "n"
+        p.before = 9
+        p.files = ["a.png"]
+        p.sealed = "x"
+        p.told = [Told { lang: 0, text: p.text.clone() }]
+        let m = Mark { look: 4, at: [1.5, 2.0, 3.0] }
+        p.geometry = .Some(true)
+        p.geo = [Part { state: "s", given: ["g"], goal: "x", hints: ["h"], place: ["order a b c"], at: [(0.1, -2.5e-7)], extra: [("X", "y")], dots: [Dot { name: "A", x: 1.0, y: 2.5, tx: 3.0, ty: 4.0, new: true }], marks: [m.clone()], rows: [Row { no: "1", claim: "c", rule: "AA", uses: "2", marks: [m.clone()] }], checked: 7 }]
+        assert p.solved() && p.path().len() == 3
+        let q = load(galoa.engine.json.parse(p.dump().dump()) ?? galoa.engine.json.null())
+        q.id = p.id.clone()
+        assert q == p
+        for s in ["null", "{}", "{\"stage\":99,\"log\":[1,[2]],\"text\":{\"cards\":[{}]},\"graph\":[],\"geo\":[1,{\"dots\":[[1]],\"marks\":[[0,[1]],3],\"rows\":[[],{}]}]}"] { assert load(galoa.engine.json.parse(s) ?? galoa.engine.json.null()).stage <= STAGES }
+    }
+}
+priv fn old(told: str) -> Project { load(galoa.engine.json.parse("{\"lang\":3,\"title\":\"T\",\"text\":{\"title\":\"T\"},\"told\":$told}") ?? galoa.engine.json.null()) }
+test "keeps translations beside the english text" {
+    let p = Project { lang: 3, title: "Sum" }
+    p.text.title = "Sum"
+    assert p.version(3) is .None
+    p.keep(3, Text { title: "Total" })
+    p.keep(3, Text { title: "T" })
+    let q = p.version(3) ?? Project {}
+    assert p.told.len() == 1 && q.title == "T" && q.text.title == "T" && q.tongue == 3 && p.text.title == "Sum"
+    assert old("[]").tongue == 3 && old("[]").text.title == "T"
+    let q = old("[[0,{\"title\":\"Sum\"}]]")
+    assert q.tongue == 0 && q.title == "Sum" && (q.version(3) ?? Project {}).title == "T" && load(q.dump()).told == q.told
+}
+test "reuses a solved problem" {
+    let a = make("Prove that  1 = 1.\n", 0, 1)
+    a.stage = STAGES
+    a.code = "d"
+    a.after = 7
+    a.text.title = "One"
+    let b = make("Prove that 1 = 1.", 0, 11)
+    assert b.same_problem(a) && !b.same_problem(make("Prove that 1 = 2.", 0, 1)) && !Project {}.same_problem(Project {})
+    b.adopt(a)
+    assert b.id == "b" && b.stage == STAGES && b.code == "d" && b.after == 7 && b.text.title == "One" && b.chat.len() == 1
+}
+test "knows lean" {
+    assert is_lean("theorem a : 1 = 1 := rfl") && is_lean("import Mathlib\n@[simp] lemma b : x := y") && !is_lean("Let a := 3. Prove the theorem") && !is_lean("-- theorem a := b")
+    assert make("theorem a : 1 = 1 := rfl", 0, 1).title == "a"
+    assert links("x [[a|one]] y [[b]] [[broken") == [("a", "one"), ("b", "b")]
+}
