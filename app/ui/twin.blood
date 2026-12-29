@@ -1,0 +1,71 @@
+namespace galoa.ui.twin
+
+pub struct Twin { pub lang: u64, pub sheet: Vec<galoa.ui.sheet.Sheet> = [], pub fault: str = "" }
+pub fn key(id: str, pdf: bool, l: u64) -> str { "$id/$pdf/$l" }
+pub fn galoa.ui.app.App.on_twin(a: galoa.ui.app.App, x: f32) -> bool { !a.twin.is_empty() && x >= a.w / 2.0 }
+pub fn galoa.ui.app.App.page(a: galoa.ui.app.App, twin: bool) -> Option<(str, Vec<u8>)> {
+    if twin {
+        for t in a.twin { for s in t.sheet { return .Some((s.name.clone(), s.bytes.clone())) } }
+        return .None
+    }
+    for s in a.view { return .Some((s.name.clone(), s.bytes.clone())) }
+    .None
+}
+fn one(move s: Option<galoa.ui.sheet.Sheet>) -> Vec<galoa.ui.sheet.Sheet> { if move s is .Some(x) { [move x] } else { [] } }
+pub fn galoa.ui.app.App.sheet_of(mut a: galoa.ui.app.App, p: galoa.engine.project.Project, pdf: bool, l: u64) -> Vec<galoa.ui.sheet.Sheet> needs { std.sys.Env, std.sys.Fs } {
+    if a.site {
+        let name = galoa.ui.paper.name(p, if pdf { "pdf" } else { "tex" })
+        let got = a.sheets.lookup(key(p.id, pdf, l))
+        let .Some(b) = move got else { return [] }
+        let second = !a.view.is_empty() && !a.twin.is_empty()
+        return one(galoa.ui.sheet.unpack(mut a.ui.c.fonts, name, pdf, b, second))
+    }
+    let got = p.version(l)
+    let .Some(q) = move got else { return [] }
+    one(galoa.ui.sheet.new(mut a.ui.c.fonts, q, pdf, l))
+}
+pub fn galoa.ui.app.App.turn(mut a: galoa.ui.app.App) needs { std.sys.Env, std.sys.Fs } {
+    let .Some(i) = a.cur() else { return }
+    a.up.remove("twin")
+    a.twin = [Twin { lang: a.into }]
+    a.match_twin()
+    if a.twin[0].sheet.is_empty() { a.out.push(.Tell(a.list[i].id.clone(), a.into)) }
+}
+pub fn galoa.ui.app.App.match_twin(mut a: galoa.ui.app.App) needs { std.sys.Env, std.sys.Fs } {
+    let .Some(i) = a.cur() else { return }
+    if a.view.is_empty() || a.twin.is_empty() || !a.twin[0].sheet.is_empty() { return }
+    let pdf = a.view[0].pdf
+    let l = a.twin[0].lang
+    let p = a.list[i].clone()
+    let have = if a.site { a.sheets.contains(key(p.id, pdf, l)) } else { p.version(l) is .Some(_) }
+    let s: Vec<galoa.ui.sheet.Sheet> = if have { a.sheet_of(p, pdf, l) } else { [] }
+    let fault = ""
+    if have && s.is_empty() { fault = "CRASH" } else { for t in p.turns { if t.0 == l && fault.is_empty() { fault = t.1.clone() } } }
+    a.twin[0].sheet = move s
+    a.twin[0].fault = fault
+}
+pub fn galoa.ui.app.App.translator(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: f32, y: f32) -> f32 needs { std.sys.Env, std.sys.Fs } {
+    let from = u.pill(r, y, galoa.ui.lang.translate_(u.l), true, galoa.ui.act.go(.Turn))
+    let l = u.c.lay(galoa.ui.lang.names_(a.into), galoa.ui.geom.med(13), 120.0, 1)
+    let q = galoa.ui.geom.rc(from - l.w - 44.0, y, l.w + 38.0, 28.0)
+    u.c.fill(q, 14.0, u.th.off)
+    if u.over(q) { u.c.fill(q, 14.0, u.th.hover) }
+    u.c.draw(l, q.x + 13.0, q.y + (28.0 - l.h) / 2.0, u.th.ink)
+    u.c.icon("pick", 14.0, galoa.ui.geom.rc(q.r - 24.0, q.y, 16.0, 28.0), u.th.dim)
+    u.zone(q, galoa.ui.act.on(.Open, "into"))
+    a.from = galoa.ui.geom.R { x: q.r - 230.0, ..q }
+    q.x
+}
+pub fn galoa.ui.app.App.waiting(a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, b: galoa.ui.geom.R, fault: str) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    u.icon("x", galoa.ui.geom.rc(b.r - 42.0, b.y + 8.0, 32.0, 32.0), th.dim, galoa.ui.act.go(.Drop))
+    u.c.fill(galoa.ui.geom.rc(b.x, b.y + 48.0, b.w(), 1.0), 0.0, th.line)
+    let l = if fault.is_empty() { u.c.lay(galoa.ui.lang.translating_(u.l), galoa.ui.geom.text(15), b.w() - 48.0, 1) } else { u.c.lay(galoa.ui.lang.error(u.l, fault), galoa.ui.geom.text(14), b.w() - 48.0, 6) }
+    u.c.draw(l, b.x + (b.w() - l.w) / 2.0, b.y + (b.h() - l.h) / 2.0, if fault.is_empty() { th.dim } else { th.red })
+}
+pub fn galoa.ui.app.App.tongues(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, all: galoa.ui.geom.R) needs { std.sys.Env, std.sys.Fs } {
+    u.live = a.open == "into" && a.sure == .No
+    let k = u.go("into", u.live)
+    a.roll = u.menu(all, a.from, k, galoa.ui.app.all_names(), a.into, a.roll, .Into)
+    u.live = a.sure == .No && a.open.is_empty()
+}

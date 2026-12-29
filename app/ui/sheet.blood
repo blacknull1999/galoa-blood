@@ -1,0 +1,433 @@
+namespace galoa.ui.sheet
+
+@derive(Copy)
+struct Sign { c: u32, face: u8, id: u16, size: f32, x: f32, y: f32, wide: f32, grey: bool, bold: bool, pre: u8 }
+struct Side { from: u64, to: u64, boxes: Vec<[f32; 4]> = [], lines: Vec<galoa.engine.project.Mark> = [], h: f32 }
+pub struct Sheet {
+    pub pdf: bool
+    pub name: str
+    pub bytes: Vec<u8> = []
+    pub big: bool = false
+    signs: Vec<Sign> = []
+    sides: Vec<Side> = []
+    wide: f32 = galoa.engine.paper.BROAD
+    pick: (u64, u64) = picked()
+    at: (f32, f32, f32) = placed()
+}
+fn picked() -> (u64, u64) { (0, 0) }
+fn placed() -> (f32, f32, f32) { (0.0, 0.0, 1.0) }
+const GAP: f32 = 14.0
+const SMALL: f32 = 10.0
+const SECOND: u8 = 48
+fn pre_text(i: u8) -> str { match i { 1 => " ", 2 => "\n", 3 => "\n\n", _ => "" } }
+
+pub fn new(mut f: galoa.ui.font.Fonts, p: galoa.engine.project.Project, pdf: bool, l: u64) -> Option<Sheet> needs { std.sys.Env, std.sys.Fs } {
+    let o = Sheet { pdf, name: galoa.ui.paper.name(p, if pdf { "pdf" } else { "tex" }) }
+    let blocks = galoa.ui.paper.blocks(p, l)
+    let s = galoa.engine.paper.tex(blocks, l)
+    if pdf { if !o.pages(mut f, galoa.ui.paper.title_of(blocks), s) { return .None } } else {
+        o.rows(mut f, s)
+        o.bytes = std.bytes.of_str(s)
+    }
+    .Some(move o)
+}
+fn Sheet.pages(mut o: Sheet, mut f: galoa.ui.font.Fonts, title: str, s: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let got = galoa.ui.tex.pages(mut f, s)
+    let .Some(all) = move got else { return false }
+    for p in all.list {
+        let from = o.signs.len()
+        for m in p.marks {
+            let wide = f.advance(m.face, m.id) * m.size
+            let pre: u8 = 0
+            if o.signs.len() == from { if from > 0 { pre = 2 } } else {
+                let q = o.signs[o.signs.len() - 1]
+                pre = if (m.y - q.y).abs() > std.num.max(q.size, m.size) * 0.95 || m.x < q.x { 2 } else if m.x - q.x - q.wide > std.num.max(m.size, q.size) * 0.16 { 1 } else { 0 }
+            }
+            let c = all.chars.lookup(m.face.to_u32() << 16 | m.id.to_u32()) ?? '?'
+            o.signs.push(Sign { c, face: m.face, id: m.id, size: m.size, x: m.x, y: m.y, wide, grey: m.grey, bold: m.bold, pre })
+        }
+        o.sides.push(Side { from, to: o.signs.len(), boxes: p.boxes.clone(), lines: p.lines.clone(), h: galoa.engine.paper.TALL })
+    }
+    let b = galoa.ui.tex.printed(mut f, title, all)
+    let .Some(d) = move b else { return false }
+    o.bytes = move d
+    true
+}
+fn Sheet.rows(mut o: Sheet, mut f: galoa.ui.font.Fonts, s: str) needs { std.sys.Env, std.sys.Fs } {
+    let side: f32 = 28.0
+    let step = SMALL * 1.5
+    let y = side + SMALL
+    let pre: u8 = 0
+    for l in galoa.engine.util.lines(s) {
+        let x = side
+        let grey = galoa.engine.util.trim(l).starts_with("%")
+        for c0 in galoa.engine.util.chars(l) {
+            let c: u32 = if c0 == '\t' { ' ' } else { c0 }
+            if galoa.engine.util.control(c) { continue }
+            let g = f.pick(c, 4)
+            let w = g.wide * SMALL
+            if x + w > galoa.engine.paper.BROAD - side {
+                x = side + SMALL
+                y += step
+            }
+            o.signs.push(Sign { c, face: g.face, id: g.id, size: SMALL, x, y, wide: w, grey, bold: false, pre })
+            x += w
+            pre = 0
+        }
+        y += step
+        pre = if pre == 0 { 2 } else { 3 }
+    }
+    o.sides.push(Side { from: 0, to: o.signs.len(), h: y + side })
+}
+fn int(mut o: Vec<u8>, n: u64) { for i in 0..4u64 { o.push((n >> (i * 8) & 255).to_u8()) } }
+fn real(mut o: Vec<u8>, v: f32) { int(mut o, v.to_bits().to_u64()) }
+pub fn Sheet.pack(s: Sheet, mut f: galoa.ui.font.Fonts) -> Option<Vec<u8>> needs { std.sys.Env, std.sys.Fs } {
+    let used: Vec<Map<u16, u32>> = []
+    for _ in 0..256 { used.push(Map.new()) }
+    for g in s.signs { used[g.face.to_u64()].insert(g.id, g.c) }
+    let faces: Vec<u8> = []
+    let small: Vec<galoa.engine.pdf.Small> = []
+    for k in 0..256u64 {
+        if used[k].len() == 0 { continue }
+        let face = k.to_u8()
+        let .Some(at) = f.face_data(face) else { return .None }
+        let got = galoa.engine.pdf.shrink(galoa.engine.pdf.Source { face, d: f.bytes(at.0), at: at.1, chars: used[k].clone() })
+        let .Some(d) = move got else { return .None }
+        faces.push(face)
+        small.push(move d)
+    }
+    let o: Vec<u8> = []
+    int(mut o, small.len())
+    for d in small {
+        int(mut o, d.file.len())
+        o.append_cloned(d.file)
+    }
+    int(mut o, s.signs.len())
+    for g in s.signs {
+        let k: u64 = 0
+        while faces[k] != g.face { k += 1 }
+        int(mut o, g.c.to_u64())
+        real(mut o, g.size)
+        real(mut o, g.x)
+        real(mut o, g.y)
+        real(mut o, g.wide)
+        let .Some(id) = small[k].to.lookup(g.id) else { return .None }
+        o.push((id & 255).to_u8())
+        o.push((id >> 8).to_u8())
+        o.push(k.to_u8())
+        o.push((if g.grey { 1u8 } else { 0u8 }) | (if g.bold { 2u8 } else { 0u8 }) | g.pre << 2)
+    }
+    int(mut o, s.sides.len())
+    for p in s.sides {
+        int(mut o, p.to)
+        int(mut o, p.boxes.len())
+        for b in p.boxes { for v in b { real(mut o, v) } }
+        real(mut o, p.h)
+        int(mut o, p.lines.len())
+        for m in p.lines {
+            int(mut o, m.look.to_u64())
+            int(mut o, m.at.len())
+            for v in m.at { real(mut o, v) }
+        }
+    }
+    o.append_cloned(s.bytes)
+    .Some(move o)
+}
+struct In { b: Vec<u8>, at: u64 = 0, bad: bool = false }
+fn In.cut(mut r: In, n: u64) -> Vec<u8> {
+    if r.bad || r.at + n > r.b.len() {
+        r.bad = true
+        return []
+    }
+    r.at += n
+    r.b.slice(r.at - n, r.at)
+}
+fn In.int(mut r: In) -> u64 {
+    if r.bad || r.at + 4 > r.b.len() {
+        r.bad = true
+        return 0
+    }
+    r.at += 4
+    r.b[r.at - 4].to_u64() | r.b[r.at - 3].to_u64() << 8 | r.b[r.at - 2].to_u64() << 16 | r.b[r.at - 1].to_u64() << 24
+}
+fn In.real(mut r: In) -> f32 { f32.from_bits(r.int().to_u32()) }
+pub fn unpack(mut f: galoa.ui.font.Fonts, name: str, pdf: bool, b: Vec<u8>, second: bool) -> Option<Sheet> needs { std.sys.Env, std.sys.Fs } {
+    let own = galoa.ui.font.GUEST + (if second { SECOND } else { 0u8 })
+    let o = Sheet { pdf, name: name.clone() }
+    if !pdf {
+        let .Ok(s) = try std.text.from_utf8(b) else { return .None }
+        o.rows(mut f, s)
+        o.bytes = b.clone()
+        return .Some(move o)
+    }
+    let r = In { b: b.clone() }
+    let fonts = r.int()
+    if r.bad || fonts > 40 { return .None }
+    for i in 0..fonts {
+        let n = r.int()
+        let d = r.cut(n)
+        if r.bad || !f.guest(own + i.to_u8(), move d) { return .None }
+    }
+    let n = r.int()
+    for _ in 0..n {
+        let c = r.int().to_u32()
+        let size = r.real()
+        let x = r.real()
+        let y = r.real()
+        let wide = r.real()
+        let k = r.int()
+        if r.bad || (k >> 16 & 255) >= fonts || (k >> 26) > 3 || c > 0x10ffff || c >= 0xd800 && c < 0xe000 { return .None }
+        o.signs.push(Sign { c, face: own + (k >> 16 & 255).to_u8(), id: (k & 0xffff).to_u16(), size, x, y, wide, grey: k >> 24 & 1 > 0, bold: k >> 25 & 1 > 0, pre: (k >> 26).to_u8() })
+    }
+    let from: u64 = 0
+    let m = r.int()
+    for _ in 0..m {
+        let end = r.int()
+        let n = r.int()
+        if r.bad || end < from || end > o.signs.len() { return .None }
+        let boxes: Vec<[f32; 4]> = []
+        for _ in 0..n {
+            if r.bad { return .None }
+            boxes.push([r.real(), r.real(), r.real(), r.real()])
+        }
+        let h = r.real()
+        let lines: Vec<galoa.engine.project.Mark> = []
+        let many = r.int()
+        for _ in 0..many {
+            let look = r.int()
+            let n = r.int()
+            if r.bad || n != 3 && n != 4 && n != 6 { return .None }
+            let at: Vec<f32> = []
+            for _ in 0..n { at.push(r.real()) }
+            lines.push(galoa.engine.project.Mark { look: std.num.min(look & 255, 6).to_u8(), at: move at })
+        }
+        if r.bad { return .None }
+        o.sides.push(Side { from, to: end, boxes: move boxes, lines: move lines, h })
+        from = end
+    }
+    if r.bad { return .None }
+    o.bytes = b.slice(r.at, b.len())
+    .Some(move o)
+}
+fn Sheet.long(s: Sheet, k: f32) -> f32 {
+    let n = 0.0f32
+    for p in s.sides { n += p.h * k + GAP }
+    n + GAP
+}
+fn Sheet.near(s: Sheet, p: (f32, f32)) -> u64 {
+    let x = s.at.0
+    let y = s.at.1
+    let k = s.at.2
+    let best: u64 = 0
+    let far: f32 = 3.4e38
+    for z in s.sides {
+        for i in z.from..z.to {
+            let g = s.signs[i]
+            let mid = g.x + g.wide / 2.0
+            let dx = (p.0 - x) / k - mid
+            let dy = (p.1 - y) / k - (g.y - g.size * 0.35)
+            let d = std.num.max(dy.abs() - g.size * 0.6, 0.0) * 1000.0 + dx.abs()
+            if d < far {
+                far = d
+                best = i + (if dx > 0.0 { 1u64 } else { 0u64 })
+            }
+        }
+        y += z.h * k + GAP
+    }
+    best
+}
+pub fn Sheet.press(mut s: Sheet, p: (f32, f32)) {
+    let i = s.near(p)
+    s.pick = (i, i)
+}
+pub fn Sheet.drag(mut s: Sheet, p: (f32, f32)) { s.pick = (s.pick.0, s.near(p)) }
+pub fn Sheet.all(mut s: Sheet) { s.pick = (0, s.signs.len()) }
+pub fn Sheet.text(s: Sheet) -> str {
+    let a = std.num.min(s.pick.0, s.pick.1)
+    let b = std.num.max(s.pick.0, s.pick.1)
+    if a == b {
+        if !s.pdf { return std.text.from_utf8(s.bytes) ?? "" }
+        b = s.signs.len()
+        a = 0
+    }
+    let o = std.text.Builder.new()
+    for i in a..b {
+        if i > a { o.push_str(pre_text(s.signs[i].pre)) }
+        o.push_str(galoa.engine.util.char(s.signs[i].c))
+    }
+    o.to_str()
+}
+pub fn Sheet.count(s: Sheet) -> (u64, u64) { (s.sides.len(), s.signs.len()) }
+
+pub fn galoa.ui.app.App.sheet(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui) needs { std.sys.Env, std.sys.Fs } {
+    if a.view.is_empty() { return }
+    let view_ = std.mem.replace(mut a.view, [])
+    let all = galoa.ui.geom.rc(0.0, 0.0, a.w, a.h)
+    u.c.fill(all, 0.0, galoa.ui.canvas.fade(0xff000000, 0.4))
+    u.zone(all, galoa.ui.act.go(.Shut))
+    let twin = std.mem.replace(mut a.twin, [])
+    let n: f32 = if twin.is_empty() { 1.0 } else { 2.0 }
+    let big = view_[0].big
+    let gap: f32 = if big { 1.0 } else { 12.0 }
+    let w = if big { (a.w - gap * (n - 1.0)) / n } else { std.num.min((a.w - 48.0 - gap * (n - 1.0)) / n, 700.0) }
+    let x = (a.w - w * n - gap * (n - 1.0)) / 2.0
+    let y: f32 = if big { galoa.ui.app.TOP } else { galoa.ui.app.TOP + 8.0 }
+    let h = if big { a.h - galoa.ui.app.TOP } else { a.h - galoa.ui.app.TOP - 32.0 }
+    a.leafing(mut u, mut view_[0], galoa.ui.geom.rc(x, y, w, h), big, false)
+    for t in mut twin {
+        if t.sheet.is_empty() { a.empty_leaf(mut u, galoa.ui.geom.rc(x + w + gap, y, w, h), big, t.fault) }
+        for z in mut t.sheet { a.leafing(mut u, mut z, galoa.ui.geom.rc(x + w + gap, y, w, h), big, true) }
+    }
+    a.view = move view_
+    a.twin = move twin
+    a.tongues(mut u, all)
+}
+fn galoa.ui.app.App.leaf_back(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, b: galoa.ui.geom.R, big: bool, second: bool) {
+    let rad: f32 = if big { 0.0 } else { 14.0 }
+    if !big { u.c.shadow(galoa.ui.geom.rc(b.x, b.y + 6.0, b.w(), b.h()), 14.0, 26.0, 0x48000000) }
+    u.c.fill(b, rad, u.th.side)
+    u.zone(b, galoa.ui.act.go(.Nothing))
+    let half = a.w / 2.0
+    a.areas.push(galoa.ui.app.Area { r: if second { galoa.ui.geom.rc(half, 0.0, a.w - half, a.h) } else { galoa.ui.geom.rc(0.0, 0.0, a.w, a.h) }, name: if second { "twin" } else { "sheet" } })
+}
+fn galoa.ui.app.App.empty_leaf(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, b: galoa.ui.geom.R, big: bool, fault: str) needs { std.sys.Env, std.sys.Fs } {
+    a.leaf_back(mut u, b, big, true)
+    a.waiting(mut u, b, fault)
+}
+fn galoa.ui.app.App.leafing(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, mut s: Sheet, b: galoa.ui.geom.R, big: bool, second: bool) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    let name = if second { "twin" } else { "sheet" }
+    let rad: f32 = if big { 0.0 } else { 14.0 }
+    a.leaf_back(mut u, b, big, second)
+    let v = galoa.ui.geom.R { y: b.y + 48.0, b: b.b - rad / 2.0, ..b }
+    let k = std.num.min((b.w() - 48.0) / s.wide, 1.7)
+    let up = a.scroll(v, name, s.long(k))
+    s.at = (b.x + (b.w() - s.wide * k) / 2.0, v.y + GAP - up, k)
+    u.zone(v, galoa.ui.act.go(.Text))
+    let old = u.c.clip(v)
+    let from = std.num.min(s.pick.0, s.pick.1)
+    let to = std.num.max(s.pick.0, s.pick.1)
+    let x = s.at.0
+    let y = s.at.1
+    let paper: u32 = if s.pdf { 0xffffffff } else { th.card }
+    let ink: u32 = if s.pdf { 0xff111111 } else { th.ink }
+    let grey: u32 = if s.pdf { 0xff666666 } else { th.dim }
+    for p in s.sides {
+        let page = galoa.ui.geom.rc(x, y, s.wide * k, p.h * k)
+        y += p.h * k + GAP
+        if page.b < v.y || page.y > v.b { continue }
+        u.c.fill(page, 3.0, paper)
+        for m in p.lines {
+            let c = galoa.engine.paper.pen_color(m.look) | 0xff000000
+            let w = std.num.max(galoa.engine.paper.pen_width(m.look) * k, 1.0)
+            if m.look == 6 {
+                let px = page.x + m.at[0] * k
+                let py = page.y + m.at[1] * k
+                let r = m.at[2] * k
+                u.c.fill(galoa.ui.geom.rc(px - r, py - r, r * 2.0, r * 2.0), r, c)
+            } else { galoa.ui.figure.trace(mut u, m, (page.x, page.y), k, c, w) }
+        }
+        for i in std.num.max(from, p.from)..std.num.max(std.num.max(from, p.from), std.num.min(to, p.to)) {
+            let g = s.signs[i]
+            if !seen(g, page, k, v) { continue }
+            let next = g.wide
+            if i + 1 < s.signs.len() && i + 1 < to {
+                let n = s.signs[i + 1]
+                if n.pre < 2 && n.x > g.x { next = n.x - g.x }
+            }
+            u.c.fill(galoa.ui.geom.rc(page.x + g.x * k, page.y + (g.y - g.size * 0.9) * k, next * k + 0.5, g.size * 1.2 * k), 0.0, galoa.ui.canvas.blend(paper, 0xff2b7bff, 0.35))
+        }
+        for i in p.from..p.to {
+            let g = s.signs[i]
+            if g.c == ' ' || !seen(g, page, k, v) { continue }
+            let z = g.size * k
+            let gx = page.x + g.x * k
+            let gy = page.y + g.y * k
+            let c = if g.grey { grey } else { ink }
+            u.c.bit(g.face, g.id, z, gx, gy, c)
+            if g.bold { u.c.bit(g.face, g.id, z, gx + z * 0.03, gy, c) }
+        }
+        for q in p.boxes {
+            if q[3] < 2.0 { u.c.fill(galoa.ui.geom.rc(page.x + q[0] * k, (page.y + q[1] * k).round(), q[2] * k, std.num.max(q[3] * k, 1.0)), 0.0, ink) } else { u.c.frame(galoa.ui.geom.rc(page.x + q[0] * k, page.y + q[1] * k, q[2] * k, q[3] * k), 0.0, 1.0, ink) }
+        }
+    }
+    u.c.unclip(old)
+    a.bar(mut u, v, name, false)
+    u.c.fill(galoa.ui.geom.rc(b.x, v.y, b.w(), 1.0), 0.0, th.line)
+    let i = b.r - 42.0
+    u.icon("x", galoa.ui.geom.rc(i, b.y + 8.0, 32.0, 32.0), th.dim, galoa.ui.act.go(if second { .Drop } else { .Shut }))
+    i -= 36.0
+    u.icon(if big { "narrow" } else { "wide" }, galoa.ui.geom.rc(i, b.y + 8.0, 32.0, 32.0), th.dim, galoa.ui.act.go(.Wide))
+    i -= 36.0
+    let q = galoa.ui.geom.rc(i, b.y + 8.0, 32.0, 32.0)
+    if a.saving { u.put("…", galoa.ui.geom.med(14), q, 0.5, th.dim) } else { u.icon("save", q, th.accent, galoa.ui.act.yes(.Export, second)) }
+    i -= 36.0
+    if !second { i = a.translator(mut u, i + 30.0, b.y + 10.0) - 38.0 }
+    u.icon("copy", galoa.ui.geom.rc(i, b.y + 8.0, 32.0, 32.0), th.dim, galoa.ui.act.yes(.Grab, second))
+    i -= 36.0
+    u.put(s.name, galoa.ui.geom.med(14), galoa.ui.geom.rc(b.x + 18.0, b.y, std.num.max(i + 28.0 - b.x - 18.0, 0.0), 48.0), 0.0, th.ink)
+    if second { return }
+    if !a.said.is_empty() {
+        let l = u.c.lay(galoa.ui.lang.error(u.l, a.said), galoa.ui.geom.text(13), b.w() - 72.0, 3)
+        let q = galoa.ui.geom.rc(b.x + 24.0, b.b - l.h - 36.0, l.w + 24.0, l.h + 16.0)
+        u.c.fill(q, 10.0, th.pop)
+        u.c.draw(l, q.x + 12.0, q.y + 8.0, th.red)
+    }
+}
+fn seen(g: Sign, page: galoa.ui.geom.R, k: f32, v: galoa.ui.geom.R) -> bool {
+    let y = page.y + g.y * k
+    y > v.y - g.size * k && y < v.b + g.size * k
+}
+pub fn galoa.ui.app.App.short(mut a: galoa.ui.app.App, c: str) -> bool {
+    if c != "a" && c != "c" { return false }
+    let said = ""
+    let had = false
+    if a.held {
+        for t in mut a.twin {
+            for s in mut t.sheet {
+                had = true
+                if c == "a" { s.all() } else { said = s.text() }
+            }
+        }
+    } else {
+        for s in mut a.view {
+            had = true
+            if c == "a" { s.all() } else { said = s.text() }
+        }
+    }
+    if had && c == "c" { a.copies.push(said) }
+    had
+}
+pub fn buttons(mut u: galoa.ui.kit.Ui, r: f32, y: f32) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    let x = r
+    for pdf in [true, false] {
+        let l = u.c.lay(if pdf { "PDF" } else { "TeX" }, galoa.ui.geom.med(13), 99.0, 1)
+        let q = galoa.ui.geom.rc(x - l.w - 38.0, y, l.w + 38.0, 30.0)
+        u.c.fill(q, 15.0, th.accent)
+        if u.over(q) { u.c.fill(q, 15.0, 0x22ffffff) }
+        u.c.icon("file", 14.0, galoa.ui.geom.rc(q.x + 9.0, q.y, 16.0, 30.0), th.on_ink)
+        u.c.draw(l, q.x + 28.0, q.y + (30.0 - l.h) / 2.0, th.on_ink)
+        u.zone(q, galoa.ui.act.yes(.View, pdf))
+        x = q.x - 8.0
+    }
+}
+test "travels to the browser" {
+    provide { std.sys.Host } {
+        let p = galoa.engine.project.Project { stage: 6, title: "Sum", input: "Prove x^2 ≥ 0 for all x ∈ ℝ.\n:: x^2 ≥ 0" }
+        p.text.title = "Squares are not negative"
+        let f = galoa.ui.font.Fonts.new()
+        let got = new(mut f, p, true, 3)
+        let .Some(a) = move got else { return }
+        let b = a.pack(mut f) ?? []
+        let g = galoa.ui.font.Fonts.new()
+        let back = unpack(mut g, a.name, true, b, true)
+        let .Some(q) = move back else { assert false }
+        assert q.bytes == a.bytes && q.bytes[0] == '%' && q.text() == a.text() && q.count() == a.count() && q.count().1 > 0
+        let n: u64 = 0
+        while n < b.len() - a.bytes.len() {
+            assert unpack(mut g, a.name, true, b.slice(0, n), false) is .None
+            n += 9970
+        }
+    }
+}

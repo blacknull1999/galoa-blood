@@ -1,0 +1,1193 @@
+namespace galoa.ui.app
+
+const W: f32 = 960.0
+const H: f32 = 760.0
+pub const M: f32 = 18.0
+const P: f32 = 16.0
+pub const SIDE: f32 = 212.0
+pub const TOP: f32 = 48.0
+pub const NONE: u64 = 0xffffffffffff
+const HALF_HOUR: u64 = 1800000000000
+@derive(Copy, Eq)
+pub enum Sure { No, Uninstall, Delete }
+pub struct Area { pub r: galoa.ui.geom.R, pub name: str }
+pub struct Laid { pub rich: galoa.ui.rich.Rich, pub tops: Vec<f32> = [] }
+
+pub struct App {
+    pub site: bool = false
+    pub lang: u64 = 0
+    pub now: u64 = 0
+    pub s: f32 = 0.0
+    pub edit: galoa.os.edit.Edit
+    pub asked: u64 = 0
+    pub place: Option<galoa.ui.geom.R> = .None
+    pub mouse: (f32, f32) = away()
+    pub quit: bool = false
+    pub ui: galoa.ui.kit.Ui
+    pub w: f32 = W
+    pub h: f32 = H
+    big: bool = false
+    pub last: Option<u64> = .None
+    focus: Option<galoa.ui.act.Act> = .None
+    dark: bool = false
+    settings: bool = false
+    pub sure: Sure = .No
+    fresh: bool = false
+    pub open: str = ""
+    pub roll: f32 = 0.0
+    pub out: Vec<galoa.engine.events.Cmd> = []
+    pub copies: Vec<str> = []
+    cfg: galoa.engine.json.V
+    pub field: u64 = 0
+    draft: str = ""
+    agents: Vec<galoa.engine.events.Pick> = []
+    who: u64 = NONE
+    pub rows: Vec<galoa.engine.events.Row> = []
+    have: bool = true
+    loading: Option<u32> = .None
+    fault: str = ""
+    slim: bool = false
+    links: Vec<galoa.engine.events.Link> = []
+    models: Vec<Vec<str>> = []
+    pins: Vec<str> = []
+    pub said: str = ""
+    pub saving: bool = false
+    voice: Option<u64> = .None
+    pull: Option<u32> = .None
+    on_air: bool = false
+    before: str = ""
+    wrote: str = ""
+    talk: bool = false
+    fill: Option<u32> = .None
+    reader: u64 = 0
+    pub live: Option<galoa.engine.events.State> = .None
+    web: bool = false
+    online: bool = false
+    polish: bool = false
+    link: str = ""
+    pub sheets: Map<str, Vec<u8>> = Map.new()
+    pub view: Vec<galoa.ui.sheet.Sheet> = []
+    pub twin: Vec<galoa.ui.twin.Twin> = []
+    pub into: u64 = 0
+    pub held: bool = false
+    pub list: Vec<galoa.engine.project.Project> = []
+    pub sel: Option<str> = .None
+    fresh_one: bool = false
+    gone: Vec<str> = []
+    pub task: Option<str> = .None
+    pub from: galoa.ui.geom.R = galoa.ui.geom.R {}
+    ended: Map<str, u64> = Map.new()
+    order: Vec<str> = []
+    halves: Map<str, str> = Map.new()
+    pub tab: u64 = 0
+    pub pick: Option<u64> = .None
+    pub shade: u64 = 0
+    pub dead: bool = false
+    pub show: u64 = 0
+    pub at: Option<(f32, f32, f32)> = .None
+    pub areas: Vec<Area> = []
+    pub up: Map<str, f32> = Map.new()
+    pub long: Map<str, f32> = Map.new()
+    pub marks: Vec<(u64, f32)> = []
+    pub laid: Vec<Laid> = []
+    laid_at: Map<str, u64> = Map.new()
+    pub plans: Vec<galoa.ui.map.Plan> = []
+    pub plan_at: Map<str, u64> = Map.new()
+}
+fn away() -> (f32, f32) { (-1.0, -1.0) }
+pub fn same(a: Option<str>, b: str) -> bool { a is .Some(x) && x == b }
+fn fit(a: galoa.engine.events.Pick) -> bool { a.key || a.base.is_empty() }
+pub fn all_names() -> Vec<str> { [galoa.ui.lang.names_(0), galoa.ui.lang.names_(1), galoa.ui.lang.names_(2), galoa.ui.lang.names_(3)] }
+pub fn new(move cfg: galoa.engine.json.V, dark: bool, lang: u64) -> App {
+    let order = cfg.get("order").texts()
+    let big = cfg.b("big")
+    let slim = cfg.b("slim")
+    App { cfg: move cfg, dark, lang, big, slim, order: move order, edit: galoa.os.edit.new(), ui: galoa.ui.kit.empty(), agents: [galoa.engine.events.Pick {}], links: [.Ready, .Ready, .Ready] }
+}
+pub fn App.size(mut a: App, s: f32, room: (f32, f32)) -> (f32, f32) {
+    if a.s != s {
+        a.s = s
+        a.edit.font(s)
+    }
+    let w = std.num.max(room.0, 760.0)
+    let h = std.num.max(room.1, 480.0)
+    a.w = if a.big { w } else { std.num.min(W, w) }
+    a.h = if a.big { h } else { std.num.min(H, h) }
+    (a.w + M * 2.0, a.h + M * 2.0)
+}
+pub fn App.paint(mut a: App, w: i32, h: i32) -> Option<u32> needs { std.sys.Env, std.sys.Fs } {
+    let u = std.mem.replace(mut a.ui, galoa.ui.kit.empty())
+    let list = std.mem.replace(mut a.list, [])
+    let next = a.drawn(mut u, list, w, h)
+    a.list = move list
+    a.ui = move u
+    next
+}
+fn App.drawn(mut a: App, mut u: galoa.ui.kit.Ui, list: Vec<galoa.engine.project.Project>, w: i32, h: i32) -> Option<u32> needs { std.sys.Env, std.sys.Fs } {
+    u.m.dt = if a.last is .Some(l) { std.num.min((a.now - l).to_f32() / 1000000000.0, 0.05) } else { 0.016 }
+    u.m.busy = false
+    u.th = u.m.theme(a.dark)
+    u.c.reset(w, h, a.s)
+    u.zones = []
+    u.mouse = (a.mouse.0 - M, a.mouse.1 - M)
+    u.l = a.lang
+    a.areas = []
+    a.place = .None
+    if a.laid.len() > 900 {
+        a.laid = []
+        a.laid_at = Map.new()
+    }
+    if a.plans.len() > 60 {
+        a.plans = []
+        a.plan_at = Map.new()
+    }
+    let th = u.th
+    let free = a.sure == .No && a.open.is_empty() && a.view.is_empty()
+    let sheet = u.go("sheet", a.sure != .No)
+    let all = galoa.ui.geom.rc(0.0, 0.0, a.w, a.h)
+    u.c.at = (M, M)
+    let _ = u.c.clip(all)
+    u.live = free
+    u.c.fill(all, 0.0, th.bg)
+    if !a.slim { a.side(mut u, list) }
+    let left: f32 = if a.slim { 0.0 } else { SIDE }
+    let r = galoa.ui.geom.rc(left, 0.0, a.w - left, a.h)
+    u.zone(galoa.ui.geom.rc(r.x, 0.0, r.w(), TOP), galoa.ui.act.go(.Grip))
+    let me = a.mine(list)
+    if a.settings { a.options(mut u, r) } else if me is .Some(i) { a.project(mut u, r, list, i) } else { a.home(mut u, r) }
+    u.live = a.open == "task"
+    let k = u.go("task", u.live)
+    let tasks: Vec<str> = []
+    for i in 0..(if a.site { 2u64 } else { 3u64 }) { tasks.push(galoa.ui.lang.task_(u.l, i)) }
+    let _ = u.menu(all, a.from, k, tasks, NONE, 0.0, .Task)
+    u.live = free
+    u.icon("panel", galoa.ui.geom.rc(if a.slim { 10.0 } else { SIDE - 40.0 }, 8.0, 32.0, 32.0), th.dim, galoa.ui.act.go(.Slim))
+    u.live = a.sure == .No && a.open.is_empty()
+    a.sheet(mut u)
+    if !a.site {
+        u.icon("minus", galoa.ui.geom.rc(a.w - 112.0, 8.0, 32.0, 32.0), th.dim, galoa.ui.act.go(.Small))
+        u.icon("big", galoa.ui.geom.rc(a.w - 78.0, 8.0, 32.0, 32.0), th.dim, galoa.ui.act.go(.Big))
+        u.icon("x", galoa.ui.geom.rc(a.w - 44.0, 8.0, 32.0, 32.0), th.dim, galoa.ui.act.go(.Quit))
+    }
+    u.live = a.sure != .No
+    if a.sure == .Delete {
+        let title = ""
+        for p in list { if galoa.ui.app.same(a.task, p.id) { title = galoa.engine.paper.flat(p.title) } }
+        u.sheet(all, sheet, galoa.ui.lang.with(galoa.ui.lang.sure_delete_(u.l), title), galoa.ui.lang.delete_(u.l), galoa.ui.act.go(.Delete))
+    } else { u.sheet(all, sheet, galoa.ui.lang.with(galoa.ui.lang.sure_(u.l), "Galoa"), galoa.ui.lang.uninstall_(u.l), galoa.ui.act.go(.Uninstall)) }
+    if a.focus is .Some(f) {
+        let hit: Option<galoa.ui.geom.R> = .None
+        for z in u.zones { if z.a == f { hit = .Some(z.r) } }
+        if hit is .Some(r) {
+            u.c.at = (0.0, 0.0)
+            u.c.frame(r.pad(1.0), 10.0, 2.0, th.accent)
+        }
+    }
+    u.c.at = (0.0, 0.0)
+    u.c.unclip(galoa.ui.canvas.Clip { x: 0, y: 0, r: w, b: h })
+    u.c.finish(galoa.ui.geom.rc(M, M, a.w, a.h), if a.big { 0.0 } else { 14.0 }, M, 0x5a000000)
+    let busy = u.m.busy
+    a.last = if busy { .Some(a.now) } else { .None }
+    if !free { a.place = .None }
+    a.edit.tone(th.card, th.ink)
+    if busy { .Some(10) } else { .None }
+}
+fn App.mine(a: App, list: Vec<galoa.engine.project.Project>) -> Option<u64> {
+    if a.sel is .Some(id) { for i in 0..list.len() { if list[i].id == id { return .Some(i) } } }
+    .None
+}
+pub fn App.cur(a: App) -> Option<u64> { a.mine(a.list) }
+pub fn App.scroll(mut a: App, r: galoa.ui.geom.R, name: str, long: f32) -> f32 {
+    let most = std.num.max(long - r.h(), 0.0)
+    a.areas.push(Area { r, name: name.clone() })
+    a.long.insert(name.clone(), most)
+    let v = (a.up.lookup(name) ?? 0.0).clamp(0.0, most)
+    a.up.insert(name.clone(), v)
+    v
+}
+pub fn App.held_up(mut a: App, name: str) -> f32 {
+    let v = (a.up.lookup(name) ?? 0.0).clamp(0.0, std.num.max(a.long.lookup(name) ?? 0.0, 0.0))
+    a.up.insert(name.clone(), v)
+    v
+}
+pub fn App.bar(a: App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, name: str, back: bool) {
+    let most = a.long.lookup(name) ?? 0.0
+    let v = a.up.lookup(name) ?? 0.0
+    if most < 1.0 { return }
+    let n = std.num.max(r.h() * r.h() / (r.h() + most), 28.0)
+    let k = if back { 1.0 - v / most } else { v / most }
+    u.c.slide(galoa.ui.geom.rc(r.r - 6.0, r.y + (r.h() - n) * k, 4.0, n), 2.0, galoa.ui.canvas.fade(u.th.dim, 0.35))
+}
+pub fn App.prose(mut a: App, mut u: galoa.ui.kit.Ui, s: str, face: u64, size: f32, w: f32) -> u64 needs { std.sys.Env, std.sys.Fs } { a.numbered(mut u, s, face, size, w, 0) }
+pub fn App.numbered(mut a: App, mut u: galoa.ui.kit.Ui, s: str, face: u64, size: f32, w: f32, eq: u64) -> u64 needs { std.sys.Env, std.sys.Fs } {
+    let key = "p$face/$size/$w/$eq/$s"
+    if a.laid_at.lookup(key) is .Some(k) { return k }
+    a.laid.push(Laid { rich: galoa.ui.rich.text(mut u.c.fonts, s, face, size, w, eq) })
+    a.laid_at.insert(key, a.laid.len() - 1)
+    a.laid.len() - 1
+}
+pub fn App.code(mut a: App, mut u: galoa.ui.kit.Ui, p: galoa.engine.project.Project, s: str, size: f32, w: f32, hyps: Vec<str>) -> u64 needs { std.sys.Env, std.sys.Fs } {
+    let key = "c${p.graph.nodes.len()}/$size/$w/${std.text.join(hyps, " ")}/$s"
+    if a.laid_at.lookup(key) is .Some(k) { return k }
+    let known = hyps.clone()
+    for n in p.graph.nodes {
+        known.push(n.name.clone())
+        known.push(galoa.engine.graph.short(n.name))
+    }
+    let c = galoa.ui.rich.code(mut u.c.fonts, s, size, w, known)
+    let galoa.ui.rich.Code { rich, tops } = move c
+    a.laid.push(Laid { rich: move rich, tops: move tops })
+    a.laid_at.insert(key, a.laid.len() - 1)
+    a.laid.len() - 1
+}
+pub fn App.typing(mut a: App, u: galoa.ui.kit.Ui, f: u64, r: galoa.ui.geom.R) { if u.live && a.field == f { a.place = .Some(galoa.ui.geom.rc(r.x + M, r.y + M, r.w(), r.h())) } }
+pub fn App.lead(a: App) -> f32 { if a.slim { 36.0 } else { 0.0 } }
+fn hover(mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, on: bool, act: galoa.ui.act.Act) {
+    if on || u.over(r) { u.c.fill(r, 9.0, u.th.hover) }
+    u.zone(r, act)
+}
+fn App.side(mut a: App, mut u: galoa.ui.kit.Ui, list: Vec<galoa.engine.project.Project>) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    u.c.fill(galoa.ui.geom.rc(0.0, 0.0, SIDE, a.h), 0.0, th.side)
+    u.c.fill(galoa.ui.geom.rc(SIDE - 1.0, 0.0, 1.0, a.h), 0.0, th.line)
+    u.zone(galoa.ui.geom.rc(0.0, 0.0, SIDE, TOP), galoa.ui.act.go(.Grip))
+    u.put("Galoa", galoa.ui.geom.serif(20), galoa.ui.geom.rc(P, 0.0, SIDE - P - 44.0, TOP), 0.0, th.ink)
+    let r = galoa.ui.geom.rc(8.0, TOP, SIDE - 16.0, 36.0)
+    hover(mut u, r, a.sel is .None && !a.settings, galoa.ui.act.go(.New))
+    u.c.icon("plus", 16.0, galoa.ui.geom.rc(16.0, r.y, 20.0, 36.0), th.accent)
+    u.put(galoa.ui.lang.new_(u.l), galoa.ui.geom.text(14), galoa.ui.geom.rc(44.0, r.y, SIDE - 60.0, 36.0), 0.0, th.ink)
+    let g = galoa.ui.geom.rc(8.0, a.h - 46.0, SIDE - 16.0, 36.0)
+    hover(mut u, g, a.settings, galoa.ui.act.go(.Gear))
+    u.c.icon("gear", 16.0, galoa.ui.geom.rc(16.0, g.y, 20.0, 36.0), th.dim)
+    u.put(galoa.ui.lang.settings_(u.l), galoa.ui.geom.text(14), galoa.ui.geom.rc(44.0, g.y, SIDE - 60.0, 36.0), 0.0, th.ink)
+    let v = galoa.ui.geom.rc(0.0, TOP + 44.0, SIDE, g.y - TOP - 52.0)
+    let up = a.scroll(v, "side", list.len().to_f32() * 50.0)
+    let old = u.c.clip(v)
+    for i in 0..list.len() {
+        let r = galoa.ui.geom.rc(8.0, v.y + i.to_f32() * 50.0 - up, SIDE - 16.0, 48.0)
+        if r.b < v.y || r.y > v.b { continue }
+        let on = galoa.ui.app.same(a.sel, list[i].id) && !a.settings
+        let seen = galoa.ui.geom.R { y: std.num.max(r.y, v.y), b: std.num.min(r.b, v.b), ..r }
+        let more = on || u.over(seen)
+        if more { u.c.fill(r, 9.0, th.hover) }
+        u.zone(seen, galoa.ui.act.on(.Pick, list[i].id))
+        u.put(galoa.engine.paper.flat(list[i].title), galoa.ui.geom.text(14), galoa.ui.geom.rc(r.x + 10.0, r.y + 5.0, r.w() - (if more { 40.0f32 } else { 20.0f32 }), 20.0), 0.0, th.ink)
+        let s = a.status(list[i], u)
+        u.c.fill(galoa.ui.geom.rc(r.x + 10.0, r.y + 31.0, 7.0, 7.0), 3.5, s.0)
+        u.put(s.1, galoa.ui.geom.text(12), galoa.ui.geom.rc(r.x + 23.0, r.y + 25.0, r.w() - (if more { 53.0f32 } else { 33.0f32 }), 19.0), 0.0, th.dim)
+        if more { u.icon("dots", galoa.ui.geom.rc(r.r - 30.0, r.y + 11.0, 26.0, 26.0), th.dim, galoa.ui.act.on(.Menu, list[i].id)) }
+    }
+    u.c.unclip(old)
+    a.bar(mut u, v, "side", false)
+}
+pub fn App.status(a: App, p: galoa.engine.project.Project, u: galoa.ui.kit.Ui) -> (u32, str) {
+    let th = u.th
+    if !p.settled { return (if p.talking { th.accent } else { th.dim }, galoa.ui.lang.tabs_(u.l, 0)) }
+    let step = galoa.ui.lang.stages_(u.l, std.num.min(p.stage, 5))
+    if p.running { return (th.accent, "$step…") }
+    if !p.error.is_empty() {
+        let l = galoa.engine.util.lines(galoa.ui.lang.error(u.l, p.error))
+        return (th.red, if l.is_empty() { "" } else { l[0].clone() })
+    }
+    if p.solved() && p.stage > 1 { return (th.on, galoa.ui.lang.proven_(u.l)) }
+    if p.stage >= 6 { return (th.amber, galoa.ui.lang.open_(u.l)) }
+    (th.dim, step)
+}
+fn App.home(mut a: App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    let w = std.num.min(r.w() - 80.0, 680.0)
+    let x = r.x + (r.w() - w) / 2.0
+    let line = a.edit.height(1, 1) / a.s
+    let tall = line * 9.0 + 74.0
+    let y = std.num.max((a.h - tall) * 0.42, TOP + 70.0)
+    u.put(galoa.ui.lang.ask_(u.l), galoa.ui.geom.serif(32), galoa.ui.geom.rc(x, y - 66.0, w, 48.0), 0.5, th.ink)
+    let b = galoa.ui.geom.rc(x, y, w, tall)
+    u.c.fill(b, 14.0, th.card)
+    u.c.frame(b, 14.0, 1.0, th.line)
+    a.typing(u, galoa.ui.act.PROBLEM, galoa.ui.geom.rc(b.x + 16.0, b.y + 14.0, w - 32.0, line * 9.0))
+    let q = galoa.ui.geom.rc(b.r - 44.0, b.b - 44.0, 32.0, 32.0)
+    a.helpers(mut u, b.x + 10.0, q)
+    let l = u.c.lay("Model", galoa.ui.geom.med(13), 200.0, 1)
+    let pill = galoa.ui.geom.rc(q.x - 42.0 - l.w - 34.0, q.y + 2.0, l.w + 34.0, 28.0)
+    if !a.brains(0).is_empty() {
+        u.c.fill(pill, 14.0, th.off)
+        if u.over(pill) || a.open == "model" { u.c.fill(pill, 14.0, th.hover) }
+        u.c.draw(l, pill.x + 12.0, pill.y + (28.0 - l.h) / 2.0, th.ink)
+        u.c.icon("down", 13.0, galoa.ui.geom.rc(pill.r - 21.0, pill.y, 14.0, 28.0), th.dim)
+        u.zone(pill, galoa.ui.act.on(.Open, "model"))
+    }
+    let _ = a.extras(mut u, galoa.ui.geom.rc(b.x + 48.0, b.b - 42.0, pill.x - b.x - 56.0, 28.0))
+    a.fire(mut u, q)
+    let y = b.b + 14.0
+    for lean in [false, true] {
+        if if lean { a.have } else { a.ready() } { continue }
+        let q = galoa.ui.geom.rc(x, y, w, 46.0)
+        u.card(q)
+        u.c.frame(q, 14.0, 1.0, th.line)
+        u.row(q, if lean { a.lean_name(galoa.ui.lang.get_lean_(u.l)) } else { galoa.ui.lang.add_key_(u.l) }, 0.0, th.accent, galoa.ui.act.go(.Gear))
+        u.c.icon("right", 16.0, galoa.ui.geom.rc(q.r - 36.0, q.y, 20.0, 46.0), th.dim)
+        y += 54.0
+    }
+    u.live = a.open == "model" && a.sure == .No
+    let k = u.go("model", u.live)
+    if k > 0.0 {
+        u.zone(galoa.ui.geom.rc(0.0, 0.0, a.w, a.h), galoa.ui.act.go(.Cancel))
+        a.roll = u.menu(galoa.ui.geom.rc(0.0, pill.y, a.w, a.h - pill.y), galoa.ui.geom.rc(b.x, pill.y, pill.r - b.x, 32.0), k, a.brains(0), a.chosen(0), a.roll, .Model)
+    }
+}
+pub fn App.helpers(mut a: App, mut u: galoa.ui.kit.Ui, x: f32, send: galoa.ui.geom.R) {
+    let th = u.th
+    u.icon("clip", galoa.ui.geom.rc(x, send.y, 32.0, 32.0), th.dim, galoa.ui.act.go(.Attach))
+    if a.site { return }
+    let q = galoa.ui.geom.rc(send.x - 36.0, send.y, 32.0, 32.0)
+    if a.on_air { u.c.fill(q, 16.0, galoa.ui.canvas.fade(th.red, 0.15)) }
+    u.icon("mic", q, if a.on_air { th.red } else if a.pull is .Some(_) { th.accent } else { th.dim }, galoa.ui.act.go(.Mic))
+}
+pub fn App.fire(mut a: App, mut u: galoa.ui.kit.Ui, q: galoa.ui.geom.R) {
+    let th = u.th
+    let loud: f32 = 0.0
+    let live = false
+    if a.live is .Some(l) {
+        loud = l.level.to_f32() / 10.0
+        live = true
+    }
+    let up = u.m.go("level", loud)
+    if up > 0.01 { u.c.fill(q.pad(-9.0 * up), 16.0 + 9.0 * up, galoa.ui.canvas.fade(th.accent, 0.25)) }
+    let empty = a.edit.empty() && a.pins.is_empty()
+    let call = a.talk && a.fill is .None && empty && !a.on_air
+    u.c.fill(q, 16.0, th.accent)
+    u.c.icon(if live { "stop" } else if call { "audio" } else { "up" }, 18.0, q, th.on_ink)
+    u.zone(q, galoa.ui.act.go(if live { .HangUp } else if call { .Call } else { .Send }))
+}
+pub fn App.extras(mut a: App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    let x = r.x
+    let n = a.pins.len()
+    for i in 0..n {
+        let l = u.c.lay(galoa.engine.files.name(a.pins[i]), galoa.ui.geom.text(13), 150.0, 1)
+        let q = galoa.ui.geom.rc(x, r.y, l.w + 38.0, r.h())
+        if q.r > r.r - 40.0 {
+            x += u.line("+${n - i}", galoa.ui.geom.text(13), galoa.ui.geom.rc(x, r.y, 40.0, r.h()), 0.0, th.dim) + 10.0
+            break
+        }
+        u.c.fill(q, 14.0, th.off)
+        if u.over(q) { u.c.fill(q, 14.0, th.hover) }
+        u.c.draw(l, q.x + 12.0, q.y + (r.h() - l.h) / 2.0, th.ink)
+        u.c.icon("x", 12.0, galoa.ui.geom.rc(q.r - 24.0, q.y, 16.0, r.h()), th.dim)
+        u.zone(q, galoa.ui.act.at(.Unpin, i))
+        x = q.r + 6.0
+    }
+    let s = ""
+    let c: u32 = 0
+    if !a.said.is_empty() {
+        s = galoa.ui.lang.error(u.l, a.said)
+        c = th.red
+    } else if a.live is .Some(l) {
+        s = match l.step { .Open => galoa.ui.lang.opening_(u.l), .Listen => galoa.ui.lang.listening_(u.l), .Think => galoa.ui.lang.thinking_(u.l), .Speak => galoa.ui.lang.speaking_(u.l) }
+        c = th.accent
+    } else if a.on_air {
+        s = galoa.ui.lang.listening_(u.l)
+        c = th.red
+    } else if a.pull is .Some(n) {
+        s = "${galoa.ui.lang.voice_(u.l)} · $n%"
+        c = th.dim
+    }
+    if !s.is_empty() && r.r - x > 40.0 { u.put(s, galoa.ui.geom.text(13), galoa.ui.geom.rc(x + 4.0, r.y, r.r - x - 4.0, r.h()), 0.0, c) }
+    n > 0 || !s.is_empty()
+}
+fn App.lean_name(a: App, s: str) -> str { if a.loading is .Some(n) { "$s · $n%" } else if !a.have { "$s · 10 GB" } else { s.clone() } }
+fn App.simple(mut a: App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    let w = std.num.min(r.w() - 80.0, 560.0)
+    let x = r.x + (r.w() - w) / 2.0
+    a.heads(mut u, r)
+    let q = galoa.ui.geom.rc(x, TOP + 16.0, w, 50.0)
+    let b = galoa.ui.geom.rc(x, TOP + 66.0, w, 50.0)
+    u.card(galoa.ui.geom.R { b: b.b, ..q })
+    u.toggle(q, galoa.ui.lang.dark_(u.l), "switch", a.dark, galoa.ui.act.go(.Dark))
+    u.rule(q)
+    u.choice(b, galoa.ui.lang.language_(u.l), galoa.ui.lang.names_(a.lang), galoa.ui.act.on(.Open, "lang"))
+    u.live = a.open == "lang" && a.sure == .No
+    let k = u.go("lang", u.live)
+    let from = u.zones.len()
+    a.roll = u.menu(galoa.ui.geom.rc(0.0, 0.0, a.w, a.h), b, k, [galoa.ui.lang.names_(0), galoa.ui.lang.names_(2), galoa.ui.lang.names_(3)], if a.lang > 1 { a.lang - 1 } else { 0 }, a.roll, .Lang)
+    for i in from..u.zones.len() { if u.zones[i].a.k == .Lang && u.zones[i].a.i > 0 { u.zones[i].a.i += 1 } }
+}
+fn App.heads(mut a: App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) needs { std.sys.Env, std.sys.Fs } {
+    u.icon("left", galoa.ui.geom.rc(r.x + 10.0 + a.lead(), 8.0, 32.0, 32.0), u.th.accent, galoa.ui.act.go(.Back))
+    u.put(galoa.ui.lang.settings_(u.l), galoa.ui.geom.med(17), galoa.ui.geom.rc(r.x + 130.0, 0.0, r.w() - 260.0, TOP), 0.5, u.th.ink)
+}
+fn tail(s: str, n: Option<u32>) -> str { if n is .Some(k) { "$s · $k%" } else { s.clone() } }
+fn App.options(mut a: App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) needs { std.sys.Env, std.sys.Fs } {
+    if a.site {
+        a.simple(mut u, r)
+        return
+    }
+    let th = u.th
+    let w = std.num.min(r.w() - 80.0, 560.0)
+    let x = r.x + (r.w() - w) / 2.0
+    let view_ = galoa.ui.geom.rc(r.x, TOP, r.w(), r.h() - TOP)
+    let n = a.agents.len()
+    let who = a.who
+    let fix: Option<galoa.engine.events.Link> = if who < n { a.trouble(a.agents[who]) } else { .None }
+    let more: u64 = if who < n { 4 + (if fix is .Some(_) { 1u64 } else { 0u64 }) + (if n > 1 { 1u64 } else { 0u64 }) } else { 0 }
+    let rows = n + more + (if n < galoa.engine.events.MOST { 1u64 } else { 0u64 })
+    let extra: u64 = if a.talk { 1 } else { 0 }
+    let long = 16.0 + 50.0 * (rows + extra).to_f32() + 14.0 + 164.0 + 114.0 + 64.0 + 64.0 + (if a.web { 50.0f32 } else { 0.0f32 }) + (if a.fresh { 64.0f32 } else { 0.0f32 }) + 64.0 + (if a.fault.is_empty() { 0.0f32 } else { 70.0f32 })
+    let up = a.scroll(view_, "options", long)
+    let old = u.c.clip(view_)
+    let top = TOP + 16.0 - up
+    let line = a.edit.height(1, 1) / a.s
+    u.card(galoa.ui.geom.rc(x, top, w, 50.0 * rows.to_f32()))
+    let tools = galoa.engine.events.tool_names()
+    let k: u64 = 0
+    for i in 0..n {
+        let g = galoa.engine.events.Pick { cli: a.agents[i].cli, model: a.agents[i].model.clone(), base: a.agents[i].base.clone(), key: a.agents[i].key }
+        let q = galoa.ui.geom.rc(x, top + 50.0 * k.to_f32(), w, 50.0)
+        let on = i == who
+        if u.over(q) { u.c.fill(q, 14.0, th.hover) }
+        u.put(galoa.ui.lang.with(galoa.ui.lang.agent_(u.l), "${i + 1}"), galoa.ui.geom.med(15), galoa.ui.geom.rc(q.x + 16.0, q.y, w * 0.4, 50.0), 0.0, th.ink)
+        if !on {
+            let bad = a.trouble(g) is .Some(_) || !fit(g)
+            let l = u.line(if g.model.is_empty() { tools[g.cli].clone() } else { "${tools[g.cli]} · ${g.model}" }, galoa.ui.geom.text(15), galoa.ui.geom.rc(q.x + w * 0.36, q.y, w * 0.64 - 40.0, 50.0), 1.0, th.dim)
+            if bad { u.c.fill(galoa.ui.geom.rc(q.r - 40.0 - l - 15.0, q.y + 21.5, 7.0, 7.0), 3.5, th.red) }
+        }
+        u.c.icon(if on { "down" } else { "right" }, 15.0, galoa.ui.geom.rc(q.r - 34.0, q.y, 20.0, 50.0), th.dim)
+        u.zone(q, galoa.ui.act.at(.Agent, i))
+        k += 1
+        if on {
+            let y = top + 50.0 * k.to_f32()
+            let sub = galoa.ui.geom.R { x: x + 18.0, y, r: x + w, b: y + 50.0 }
+            u.c.fill(galoa.ui.geom.rc(x + 16.0, y, 2.0, 50.0 * more.to_f32() - 8.0), 1.0, galoa.ui.canvas.fade(th.accent, 0.5))
+            u.choice(sub, galoa.ui.lang.ai_(u.l), tools[g.cli], galoa.ui.act.on(.Open, "cli"))
+            u.choice(below(sub, 1), galoa.ui.lang.model_(u.l), if g.model.is_empty() { galoa.ui.lang.usual_(u.l) } else { g.model }, galoa.ui.act.on(.Open, "brain"))
+            let own = g.key || !g.base.is_empty()
+            for f in [galoa.ui.act.KEY, galoa.ui.act.BASE] {
+                let q = below(sub, f + 1)
+                let name = if f == galoa.ui.act.KEY { galoa.ui.lang.key_(u.l) } else { galoa.ui.lang.base_(u.l) }
+                if a.field == f {
+                    u.put(name, galoa.ui.geom.text(15), galoa.ui.geom.rc(q.x + 16.0, q.y, w * 0.4, 50.0), 0.0, th.ink)
+                    let e = galoa.ui.geom.rc(q.x + w * 0.32, q.y + (50.0 - line) / 2.0, q.w() - w * 0.32 - 58.0, line)
+                    if e.y > TOP && e.b < a.h { a.typing(u, f, e) }
+                    let wipe = f == galoa.ui.act.KEY && g.key && a.edit.empty()
+                    u.icon(if wipe { "trash" } else { "check" }, galoa.ui.geom.rc(q.r - 44.0, q.y + 9.0, 32.0, 32.0), if wipe { th.red } else { th.accent }, galoa.ui.act.go(.Send))
+                } else {
+                    let now = if f == galoa.ui.act.KEY { if g.key { "••••••••" } else if own { "—" } else { galoa.ui.lang.local_(u.l) } } else if !g.base.is_empty() { g.base.clone() } else if own { galoa.ui.lang.usual_(u.l) } else { galoa.ui.lang.local_(u.l) }
+                    u.choice(q, name, now, galoa.ui.act.at(.Type, f))
+                }
+            }
+            let j: u64 = 4
+            if fix is .Some(l) {
+                u.row(below(sub, j), "${if l == .Out { galoa.ui.lang.login_(u.l) } else { galoa.ui.lang.install_(u.l) }} ${tools[g.cli]}", 0.0, th.accent, galoa.ui.act.go(.Repair))
+                j += 1
+            }
+            if n > 1 { u.row(below(sub, j), galoa.ui.lang.less_(u.l), 0.0, th.red, galoa.ui.act.go(.Less)) }
+            k += more
+        }
+        if k < rows { u.rule(galoa.ui.geom.rc(x, top + 50.0 * (k - 1).to_f32(), w, 50.0)) }
+    }
+    if n < galoa.engine.events.MOST { u.row(galoa.ui.geom.rc(x, top + 50.0 * k.to_f32(), w, 50.0), galoa.ui.lang.more_(u.l), 0.0, th.accent, galoa.ui.act.go(.More)) }
+    let y = top + 50.0 * rows.to_f32() + 14.0
+    let row = galoa.ui.geom.rc(x, y, w, 50.0)
+    u.card(galoa.ui.geom.rc(x, y, w, 150.0 + 50.0 * extra.to_f32()))
+    u.toggle(row, a.lean_name("Lean 4 + Mathlib"), "lean", a.have || a.loading is .Some(_), galoa.ui.act.go(if a.have { .Nothing } else { .Lean }))
+    u.rule(row)
+    let says = galoa.engine.tongues.names()
+    let now = if a.voice is .Some(i) { says[i].clone() } else { galoa.ui.lang.off_(u.l) }
+    u.choice(below(row, 1), galoa.ui.lang.voice_(u.l), tail(now, a.pull), galoa.ui.act.on(.Open, "voice"))
+    u.rule(below(row, 1))
+    u.toggle(below(row, 2), if a.fill is .Some(_) { tail(galoa.ui.lang.live_(u.l), a.fill) } else if a.talk { galoa.ui.lang.live_(u.l) } else { "${galoa.ui.lang.live_(u.l)} · 225 MB" }, "live", a.talk, galoa.ui.act.go(.Live))
+    let readers: Vec<str> = []
+    for v in galoa.engine.voices.names() { readers.push("${v.0} · ${galoa.ui.lang.reader(u.l, v.1)}") }
+    if a.talk {
+        u.rule(below(row, 2))
+        u.choice(below(row, 3), galoa.ui.lang.reader_(u.l), if a.reader < readers.len() { readers[a.reader] } else { "" }, galoa.ui.act.on(.Open, "reader"))
+    }
+    let d = galoa.ui.geom.rc(x, y + 50.0 * (3 + extra).to_f32() + 14.0, w, 50.0)
+    u.card(galoa.ui.geom.rc(x, d.y, w, 100.0))
+    u.toggle(d, galoa.ui.lang.dark_(u.l), "switch", a.dark, galoa.ui.act.go(.Dark))
+    u.rule(d)
+    let tongue = below(d, 1)
+    u.choice(tongue, galoa.ui.lang.language_(u.l), galoa.ui.lang.names_(a.lang), galoa.ui.act.on(.Open, "lang"))
+    let q = galoa.ui.geom.rc(x, tongue.b + 14.0, w, 50.0)
+    u.card(q)
+    u.toggle(q, galoa.ui.lang.online_(u.l), "online", a.online, galoa.ui.act.go(.Online))
+    q = galoa.ui.geom.rc(x, q.b + 14.0, w, 50.0)
+    u.card(q)
+    u.toggle(q, galoa.ui.lang.polish_(u.l), "polish", a.polish, galoa.ui.act.go(.Polish))
+    let y = q.b + 14.0
+    q = galoa.ui.geom.rc(x, y, w, 50.0)
+    u.card(galoa.ui.geom.R { b: q.b + (if a.web { 50.0f32 } else { 0.0f32 }), ..q })
+    u.toggle(q, galoa.ui.lang.web_(u.l), "web", a.web, galoa.ui.act.go(.Web))
+    if a.web {
+        u.rule(q)
+        let l = below(q, 1)
+        let parts = galoa.engine.util.split(a.link, "/")
+        let m = u.line(if parts.len() > 2 { parts[2] } else { "…" }, galoa.ui.geom.text(13), galoa.ui.geom.rc(l.x + w * 0.35, l.y, w * 0.65 - 16.0, 50.0), 1.0, th.dim)
+        if a.link.is_empty() { u.put(galoa.ui.lang.link_(u.l), galoa.ui.geom.text(15), galoa.ui.geom.rc(l.x + 16.0, l.y, w - m - 40.0, 50.0), 0.0, th.dim) } else { u.row(l, galoa.ui.lang.link_(u.l), 0.0, th.accent, galoa.ui.act.go(.Link)) }
+        y += 50.0
+    }
+    y += 64.0
+    if a.fresh {
+        q = galoa.ui.geom.rc(x, y, w, 50.0)
+        u.card(q)
+        u.row(q, galoa.ui.lang.update_(u.l), 0.5, th.accent, galoa.ui.act.go(.Update))
+        y += 64.0
+    }
+    q = galoa.ui.geom.rc(x, y, w, 50.0)
+    u.card(q)
+    u.row(q, galoa.ui.lang.uninstall_(u.l), 0.5, th.red, galoa.ui.act.go(.Ask))
+    if !a.fault.is_empty() {
+        let l = u.c.lay(galoa.ui.lang.error(u.l, a.fault), galoa.ui.geom.text(13), w - 32.0, 4)
+        u.c.draw(l, x + 16.0, q.b + 12.0, th.red)
+    }
+    u.c.unclip(old)
+    a.bar(mut u, view_, "options", false)
+    u.zone(galoa.ui.geom.rc(r.x, 0.0, r.w(), TOP), galoa.ui.act.go(.Grip))
+    a.heads(mut u, r)
+    let first = galoa.ui.geom.rc(x, top + 50.0 * (std.num.min(who, n - 1) + 1).to_f32(), w, 50.0)
+    let voices: Vec<str> = [galoa.ui.lang.off_(u.l)]
+    voices.append_cloned(says)
+    a.menus(mut u, "cli", first, tools, if who < n { a.agents[who].cli } else { 0 }, .Tool)
+    a.menus(mut u, "brain", galoa.ui.geom.rc(first.x, first.b, w, 50.0), a.brains(who), a.chosen(who), .Model)
+    a.menus(mut u, "lang", tongue, all_names(), a.lang, .Lang)
+    a.menus(mut u, "voice", below(row, 1), voices, if a.voice is .Some(i) { i + 1 } else { 0 }, .Voice)
+    a.menus(mut u, "reader", if extra == 1 { below(row, 3) } else { d }, readers, a.reader, .Who)
+}
+fn below(r: galoa.ui.geom.R, n: u64) -> galoa.ui.geom.R { galoa.ui.geom.R { y: r.y + 50.0 * n.to_f32(), b: r.b + 50.0 * n.to_f32(), ..r } }
+fn App.menus(mut a: App, mut u: galoa.ui.kit.Ui, key: str, from: galoa.ui.geom.R, items: Vec<str>, sel: u64, act: galoa.ui.act.Do) needs { std.sys.Env, std.sys.Fs } {
+    u.live = a.open == key && a.sure == .No
+    let k = u.go(key, u.live)
+    a.roll = u.menu(galoa.ui.geom.rc(0.0, 0.0, a.w, a.h), from, k, items, sel, a.roll, act)
+}
+
+pub fn App.hit(a: App) -> galoa.ui.act.Act {
+    let n = a.ui.zones.len()
+    for i in 0..n { if a.ui.zones[n - 1 - i].r.has(a.mouse) { return a.ui.zones[n - 1 - i].a.clone() } }
+    galoa.ui.act.go(.Nothing)
+}
+pub fn App.hot(a: App) -> galoa.ui.act.Act {
+    let h = a.hit()
+    if h.k == .Decl || h.k == .Hyp { return h }
+    if h.k == .Jump { return galoa.ui.act.at(.Decl, h.i) }
+    if a.pick is .Some(i) { galoa.ui.act.at(.Decl, i) } else { galoa.ui.act.go(.Nothing) }
+}
+fn App.type_in(mut a: App, f: u64) {
+    if a.field == f { return }
+    a.hush()
+    if a.field == galoa.ui.act.PROBLEM { a.draft = a.edit.text() }
+    a.field = f
+    a.asked = f
+    a.edit.set(if f == galoa.ui.act.PROBLEM { a.draft } else if f == galoa.ui.act.BASE && a.who < a.agents.len() { a.agents[a.who].base } else { "" })
+}
+fn App.secret(a: App) -> bool { a.field == galoa.ui.act.KEY || a.field == galoa.ui.act.BASE }
+fn App.settle_edit(mut a: App) {
+    if a.secret() {
+        a.edit.set("")
+        a.type_in(galoa.ui.act.STEER)
+    }
+}
+fn App.ready(a: App) -> bool {
+    for g in a.agents { if fit(g) { return true } }
+    false
+}
+fn App.trouble(a: App, g: galoa.engine.events.Pick) -> Option<galoa.engine.events.Link> { match a.links[g.cli] { .Ready => .None, .Out => if g.key { .None } else { .Some(.Out) }, .Missing => .Some(.Missing) } }
+fn App.brains(a: App, i: u64) -> Vec<str> { if i < a.models.len() { a.models[i].clone() } else { [] } }
+fn App.chosen(a: App, i: u64) -> u64 {
+    if i < a.models.len() && i < a.agents.len() { for k in 0..a.models[i].len() { if a.models[i][k] == a.agents[i].model { return k } } }
+    NONE
+}
+fn App.settle(mut a: App) {
+    let f = galoa.ui.act.PROBLEM
+    if a.settings {
+        if a.secret() { return }
+        f = galoa.ui.act.STEER
+        if !a.ready() {
+            for i in 0..a.agents.len() {
+                if fit(a.agents[i]) { continue }
+                a.who = i
+                f = galoa.ui.act.KEY
+                break
+            }
+        }
+    } else if a.sel is .Some(_) { f = galoa.ui.act.STEER }
+    a.type_in(f)
+}
+fn App.look_at(mut a: App, id: Option<str>) {
+    let moved = a.sel != id
+    let end = false
+    for p in a.list { if galoa.ui.app.same(id, p.id) && p.stage >= galoa.engine.project.STAGES { end = true } }
+    if moved && a.field == galoa.ui.act.STEER { if a.sel is .Some(s) { a.halves.insert(s.clone(), a.edit.text()) } }
+    if moved {
+        a.pins = []
+        a.said = ""
+        a.hush()
+    }
+    a.sel = id.clone()
+    a.settings = false
+    a.pick = .None
+    a.at = .None
+    a.show = galoa.ui.act.NEAR
+    a.tab = if end { 1 } else { 0 }
+    let side = a.up.lookup("side")
+    a.up = Map.new()
+    if side is .Some(v) { a.up.insert("side", v) }
+    a.settle()
+    if moved && a.field == galoa.ui.act.STEER {
+        let s = ""
+        if a.sel is .Some(k) {
+            s = a.halves.lookup(k) ?? ""
+            a.halves.remove(k)
+        }
+        a.edit.set(s)
+    }
+}
+fn App.sends(mut a: App, move c: galoa.engine.events.Cmd) { a.out.push(move c) }
+pub fn App.act(mut a: App, h: galoa.ui.act.Act) needs { std.sys.Env, std.sys.Fs } {
+    match h.k {
+        .Gear => {
+            a.hush()
+            a.settings = true
+            a.settle()
+        }
+        .Back => {
+            a.settings = false
+            a.settle()
+        }
+        .Dark => {
+            a.dark = !a.dark
+            a.keep()
+        }
+        .Big => {
+            a.big = !a.big
+            a.at = .None
+            a.keep()
+        }
+        .Open => {
+            a.open = h.s.clone()
+            a.roll = 0.0
+        }
+        .Lang => {
+            a.open = ""
+            a.lang = h.i
+            a.keep()
+        }
+        .Agent => {
+            a.settle_edit()
+            a.who = if a.who == h.i { NONE } else { h.i }
+        }
+        .Tool => {
+            a.open = ""
+            if a.who < a.agents.len() && a.agents[a.who].cli != h.i { a.sends(.Agent(a.who, .Cli(h.i))) }
+        }
+        .Model => {
+            let i = if a.settings { a.who } else { 0 }
+            a.open = ""
+            if i < a.models.len() && i < a.agents.len() && h.i < a.models[i].len() {
+                a.agents[i].model = a.models[i][h.i].clone()
+                a.sends(.Agent(i, .Model(a.models[i][h.i].clone())))
+            }
+        }
+        .More => {
+            a.who = a.agents.len()
+            a.sends(.Agent(0, .More))
+        }
+        .Less => {
+            a.open = ""
+            a.settle_edit()
+            a.sends(.Agent(a.who, .Less))
+            a.who = NONE
+        }
+        .Repair => {
+            a.fault = ""
+            if a.who < a.agents.len() { a.sends(.Repair(a.agents[a.who].cli)) }
+        }
+        .Slim => {
+            a.slim = !a.slim
+            a.keep()
+        }
+        .Voice => {
+            a.open = ""
+            a.voice = if h.i > 0 { .Some(h.i - 1) } else { .None }
+            a.on_air = false
+            a.said = ""
+            a.sends(.Voice(a.voice))
+        }
+        .Live => {
+            a.fault = ""
+            a.hush()
+            a.talk = !a.talk
+            a.fill = .None
+            a.sends(.Speech(a.talk))
+        }
+        .Who => {
+            a.open = ""
+            a.reader = h.i
+            a.hush()
+            a.sends(.Who(h.i))
+        }
+        .Call => {
+            if !a.ready() {
+                a.act(galoa.ui.act.go(.Gear))
+                return
+            }
+            a.said = ""
+            a.hush()
+            a.wrote = ""
+            a.live = .Some(galoa.engine.events.State { step: .Open })
+            a.fresh_one = a.sel is .None
+            a.sends(.Call(a.sel.clone(), a.lang))
+        }
+        .HangUp => a.hush()
+        .Attach => {
+            a.said = ""
+            a.sends(.Attach)
+        }
+        .Unpin => { if h.i < a.pins.len() { let _ = try a.pins.remove(h.i) } }
+        .Mic => {
+            if a.live is .Some(_) { a.sends(.Hush) } else if a.voice is .None {
+                a.act(galoa.ui.act.go(.Gear))
+                a.act(galoa.ui.act.on(.Open, "voice"))
+            } else {
+                a.said = ""
+                if a.on_air || a.pull is .Some(_) { a.hush() } else {
+                    a.before = a.edit.text()
+                    a.wrote = a.before.clone()
+                    a.sends(.Mic(true))
+                }
+            }
+        }
+        .Online => {
+            a.online = !a.online
+            a.sends(.Online(a.online))
+        }
+        .Polish => {
+            a.polish = !a.polish
+            a.sends(.Polish(a.polish))
+        }
+        .Web => {
+            a.fault = ""
+            a.web = !a.web
+            a.link = ""
+            a.sends(.Web(a.web))
+        }
+        .Link => a.copies.push(a.link.clone())
+        .Lean => {
+            a.fault = ""
+            let on = a.loading is .None
+            a.loading = if on { .Some(0) } else { .None }
+            a.sends(.Lean(on))
+        }
+        .Type => {
+            a.type_in(h.i)
+            a.edit.take()
+        }
+        .Ask => { a.sure = .Uninstall }
+        .Cancel => {
+            a.sure = .No
+            a.open = ""
+        }
+        .Update => a.sends(.Install)
+        .Uninstall => {
+            a.sure = .No
+            a.sends(.Uninstall)
+        }
+        .Delete => {
+            a.sure = .No
+            let got = std.mem.replace(mut a.task, .None)
+            if got is .Some(id) {
+                a.forget(id)
+                a.gone.push(id.clone())
+                a.sends(.Delete(id.clone()))
+                if galoa.ui.app.same(a.sel, id) { a.look_at(.None) }
+            }
+        }
+        .Quit => { a.quit = true }
+        .New => a.look_at(.None)
+        .Pick => a.look_at(.Some(h.s.clone()))
+        .Tab => {
+            a.tab = h.i
+            for k in ["log", "chat", "rows"] { a.up.remove(k) }
+        }
+        .Reply => {
+            if a.sel is .Some(id) {
+                a.out.push(.Say(id.clone(), h.s.clone(), []))
+                let _ = a.up.remove("chat")
+            }
+        }
+        .Go => { if a.ready() { a.sends(.Go(h.s.clone())) } else { a.act(galoa.ui.act.go(.Gear)) } }
+        .Halt => a.sends(.Halt(h.s.clone()))
+        .Step => {
+            if !galoa.ui.app.same(a.sel, h.s) { a.look_at(.Some(h.s.clone())) }
+            let geo = false
+            if a.cur() is .Some(i) { geo = !a.list[i].geo.is_empty() }
+            let i = std.num.min(h.i, 5)
+            a.act(galoa.ui.act.at(.Tab, if geo { [1u64, 3, 3, 3, 3, 1][i] } else { [4u64, 3, 2, 2, 4, 1][i] }))
+        }
+        .Menu => {
+            let first: Option<galoa.ui.geom.R> = .None
+            let under: Option<galoa.ui.geom.R> = .None
+            for z in a.ui.zones {
+                if z.a.k != .Menu || z.a.s != h.s { continue }
+                if first is .None { first = .Some(z.r) }
+                if under is .None && z.r.has(a.mouse) { under = .Some(z.r) }
+            }
+            if (if under is .Some(_) { under } else { first }) is .Some(r) { a.from = galoa.ui.geom.R { x: r.r - 200.0, ..r } }
+            a.task = .Some(h.s.clone())
+            a.act(galoa.ui.act.on(.Open, "task"))
+        }
+        .Task => {
+            a.open = ""
+            if h.i == 2 { a.sure = .Delete } else { a.shift(h.i == 0) }
+        }
+        .View => {
+            let .Some(i) = a.cur() else { return }
+            a.said = ""
+            a.up.remove("sheet")
+            a.twin = []
+            a.held = false
+            let p = a.list[i].clone()
+            a.into = if a.lang != p.tongue { a.lang } else if p.tongue == 3 { 0 } else { 3 }
+            a.view = []
+            a.view = a.sheet_of(p, h.i == 1, p.tongue)
+            if a.view.is_empty() { a.said = "CRASH" }
+        }
+        .Export => {
+            let got = a.page(h.i == 1)
+            if got is .Some(s) {
+                a.said = ""
+                a.saving = true
+                a.sends(.Export(s.0.clone(), s.1.clone()))
+            }
+        }
+        .Grab => {
+            a.held = h.i == 1
+            let _ = a.short("c")
+        }
+        .Into => {
+            a.open = ""
+            a.into = h.i
+        }
+        .Turn => a.turn()
+        .Drop => {
+            a.twin = []
+            a.held = false
+        }
+        .Copy => {
+            if a.tab == 5 {
+                let b = std.text.Builder.new()
+                for r in a.rows { b.push_str("${r.clock()} ${r.who} ${r.text}\n") }
+                a.copies.push(b.to_str())
+            } else if a.cur() is .Some(i) { a.copies.push(a.list[i].code.clone()) }
+        }
+        .Clear => { a.pick = .None }
+        .Decl => {
+            a.pick = if a.pick == .Some(h.i) { .None } else { .Some(h.i) }
+            a.up.remove("info")
+            a.show = galoa.ui.act.NEAR
+        }
+        .Jump => {
+            a.pick = .Some(h.i)
+            a.up.remove("info")
+            for m in a.marks {
+                if m.0 != h.i { continue }
+                a.up.insert("read", m.1)
+                break
+            }
+        }
+        .Shade => { a.shade = h.i }
+        .Dead => {
+            a.dead = !a.dead
+            a.at = .None
+        }
+        .Show => { a.show = if a.show == h.i { galoa.ui.act.NEAR } else { h.i } }
+        .Send => a.enter()
+        .Shut => {
+            a.view = []
+            a.twin = []
+            a.said = ""
+        }
+        .Wide => { if !a.view.is_empty() { a.view[0].big = !a.view[0].big } }
+        .Text => {
+            let p = (a.mouse.0 - M, a.mouse.1 - M)
+            a.held = a.on_twin(p.0)
+            a.leaf(p, false)
+        }
+        .Nothing | .Grip | .Small | .Hyp | .Pan => {}
+    }
+}
+fn App.leaf(mut a: App, p: (f32, f32), drag: bool) {
+    if a.held {
+        for t in mut a.twin { for s in mut t.sheet { if drag { s.drag(p) } else { s.press(p) } } }
+    } else { for s in mut a.view { if drag { s.drag(p) } else { s.press(p) } } }
+}
+fn App.forget(mut a: App, id: str) {
+    let was = std.mem.replace(mut a.list, [])
+    for p in move was { if p.id != id { a.list.push(move p) } }
+}
+pub fn App.printed(a: App, p: galoa.engine.project.Project) -> bool { galoa.ui.paper.ready(p) && (!a.site || a.sheets.contains(galoa.ui.twin.key(p.id, true, p.tongue)) && a.sheets.contains(galoa.ui.twin.key(p.id, false, p.tongue))) }
+pub fn App.tasks(a: App, list: Vec<galoa.engine.project.Project>) -> Vec<u64> {
+    let o: Vec<u64> = []
+    for i in 0..list.len() {
+        let fresh = if a.ended.lookup(list[i].id) is .Some(t) { a.now < t + HALF_HOUR } else { false }
+        if list[i].running || fresh || galoa.ui.app.same(a.sel, list[i].id) && list[i].settled && list[i].stage < galoa.engine.project.STAGES { o.push(i) }
+    }
+    move o
+}
+fn App.shift(mut a: App, up: bool) {
+    let n = a.list.len()
+    let k = n
+    for i in 0..n { if galoa.ui.app.same(a.task, a.list[i].id) && k == n { k = i } }
+    if k == n || up && k == 0 || !up && k + 1 >= n { return }
+    a.list.swap(k, if up { k - 1 } else { k + 1 })
+    a.order = []
+    for p in a.list { a.order.push(p.id.clone()) }
+    a.keep()
+}
+fn App.hush(mut a: App) {
+    let was = std.mem.replace(mut a.live, .None)
+    if was is .Some(_) {
+        a.sends(.HangUp)
+        a.fresh_one = false
+        if a.edit.text() == a.wrote { a.edit.set("") }
+        a.wrote = ""
+    }
+    if a.on_air || a.pull is .Some(_) { a.sends(.Mic(false)) }
+    a.on_air = false
+    a.pull = .None
+}
+fn App.enter(mut a: App) {
+    a.hush()
+    a.said = ""
+    let s = galoa.engine.util.trim(a.edit.text())
+    if a.field == galoa.ui.act.KEY {
+        if !s.is_empty() || a.who < a.agents.len() && a.agents[a.who].key { a.sends(.Key(a.who, s)) }
+        a.edit.set("")
+        a.type_in(galoa.ui.act.STEER)
+    } else if a.field == galoa.ui.act.BASE {
+        a.sends(.Agent(a.who, .Base(s)))
+        a.edit.set("")
+        a.type_in(galoa.ui.act.STEER)
+    } else if a.field == galoa.ui.act.STEER {
+        if !a.settings && !a.ready() {
+            a.settings = true
+            a.settle()
+            return
+        }
+        if s.is_empty() && a.pins.is_empty() || a.settings { return }
+        let .Some(id) = a.sel.clone() else { return }
+        a.sends(.Say(id, s, std.mem.replace(mut a.pins, [])))
+        a.edit.set("")
+        a.up.remove("chat")
+        if a.tab == 3 {
+            let runs = false
+            if a.cur() is .Some(i) { runs = a.list[i].running }
+            if !runs { a.tab = 0 }
+        }
+    } else {
+        if s.is_empty() && a.pins.is_empty() { return }
+        if !a.ready() {
+            a.settings = true
+            a.settle()
+            return
+        }
+        a.fresh_one = true
+        a.draft = ""
+        a.edit.set("")
+        a.sends(.New(s, a.lang, std.mem.replace(mut a.pins, [])))
+    }
+}
+pub fn App.escape(mut a: App) needs { std.sys.Env, std.sys.Fs } {
+    a.focus = .None
+    if a.sure != .No { a.sure = .No } else if !a.open.is_empty() { a.open = "" } else if !a.twin.is_empty() { a.twin = [] } else if !a.view.is_empty() { a.view = [] } else if a.pick is .Some(_) { a.pick = .None } else if a.settings { if a.secret() { a.settle_edit() } else { a.act(galoa.ui.act.go(.Back)) } }
+}
+pub fn App.tab_on(mut a: App, back: bool) -> bool {
+    let l: Vec<galoa.ui.act.Act> = []
+    for z in a.ui.zones { if !z.a.quiet() && !l.contains(z.a) { l.push(z.a.clone()) } }
+    if a.sure != .No || !a.open.is_empty() {
+        for i in 0..l.len() {
+            if l[i].k != .Cancel { continue }
+            l = l.slice(i + 1, l.len())
+            break
+        }
+    }
+    let n = l.len()
+    let at = NONE
+    if a.focus is .Some(f) { for i in 0..n { if l[i] == f { at = i } } }
+    let next = if at == NONE { if back { if n > 0 { n - 1 } else { NONE } } else { 0 } } else if back { if at > 0 { at - 1 } else { NONE } } else { at + 1 }
+    a.focus = if next < n { .Some(l[next].clone()) } else { .None }
+    if a.focus is .None && a.place is .None && n > 0 { a.focus = .Some(l[0].clone()) }
+    a.focus is .None
+}
+pub fn App.press(a: App) -> galoa.ui.act.Act { if a.focus is .Some(f) { f.clone() } else { galoa.ui.act.go(.Nothing) } }
+pub fn App.calm(mut a: App) { a.focus = .None }
+pub fn App.pan(mut a: App, x: f32, y: f32) {
+    if !a.view.is_empty() { a.leaf((a.mouse.0 - M, a.mouse.1 - M), true) } else if a.at is .Some(t) { a.at = .Some((t.0 + x, t.1 + y, t.2)) }
+}
+pub fn App.wheel(mut a: App, d: f32) {
+    if !a.open.is_empty() {
+        a.roll -= d
+        return
+    }
+    let p = (a.mouse.0 - M, a.mouse.1 - M)
+    let k = a.areas.len()
+    for i in 0..a.areas.len() { if a.areas[i].r.has(p) { k = i } }
+    if k == a.areas.len() { return }
+    let n = a.areas[k].name.clone()
+    let r = a.areas[k].r
+    if n == "map" {
+        let .Some(t) = a.at else { return }
+        let k = (t.2 * (d * 0.0025).exp()).clamp(0.15, 2.5) / t.2
+        let q = (p.0 - r.x, p.1 - r.y)
+        a.at = .Some((q.0 - (q.0 - t.0) * k, q.1 - (q.1 - t.1) * k, t.2 * k))
+        return
+    }
+    let back = n == "log" || n == "chat" || n == "rows"
+    let v = ((a.up.lookup(n) ?? 0.0) + (if back { d } else { -d })).clamp(0.0, a.long.lookup(n) ?? 0.0)
+    a.up.insert(n, v)
+}
+pub fn App.drain(mut a: App, move l: Vec<galoa.engine.events.Event>) needs { std.sys.Env, std.sys.Fs } {
+    for e in move l { a.event(move e) }
+    a.match_twin()
+}
+fn App.event(mut a: App, move e: galoa.engine.events.Event) needs { std.sys.Env, std.sys.Fs } {
+    match move e {
+        .Web(on, link) => {
+            if !link.is_empty() { a.fault = "" }
+            a.web = on
+            a.link = link
+        }
+        .Sheet(id, pdf, lang, b) => { a.sheets.insert(galoa.ui.twin.key(id, pdf, lang), move b) }
+        .Updated => { a.fresh = true }
+        .Saved => { a.saving = false }
+        .Quit => { a.quit = true }
+        .Failed(e) => { a.fault = e }
+        .Online(on) => { a.online = on }
+        .Polish(on) => { a.polish = on }
+        .Ai(l) => {
+            if !l.is_empty() { a.agents = move l }
+            a.fault = ""
+        }
+        .Models(l) => { a.models = move l }
+        .Log(l) => {
+            for r in move l { a.rows.push(move r) }
+            if a.rows.len() > galoa.engine.events.KEEP { a.rows = a.rows.slice(a.rows.len() - galoa.engine.events.KEEP, a.rows.len()) }
+        }
+        .Cli(l) => { a.links = move l }
+        .Picked(l) => { for f in l { if a.pins.len() < 8 && !a.pins.contains(f) { a.pins.push(f.clone()) } } }
+        .Note(e) => {
+            a.fresh_one = false
+            a.said = e.clone()
+            if a.settings { a.fault = e }
+        }
+        .Mic(tongue, loading, on) => {
+            a.voice = tongue
+            a.pull = loading
+            a.on_air = on
+        }
+        .Heard(s) => a.heard(s)
+        .Speech(on, loading, who) => {
+            a.talk = on
+            a.fill = loading
+            a.reader = who
+        }
+        .Live(s) => a.called(move s)
+        .Lean(have, loading) => {
+            a.have = have
+            a.loading = loading
+        }
+        .Project(p) => a.take(move p)
+        .Gone(id) => {
+            a.forget(id)
+            if galoa.ui.app.same(a.sel, id) { a.look_at(.None) }
+        }
+    }
+}
+pub fn App.heard(mut a: App, s: str) {
+    if !a.on_air || a.secret() { return }
+    if a.edit.text() != a.wrote {
+        a.hush()
+        return
+    }
+    let b = std.text.trim_end(a.before)
+    a.wrote = if b.is_empty() { s.clone() } else { "$b $s" }
+    a.edit.set(a.wrote)
+}
+fn App.called(mut a: App, move got: Option<galoa.engine.events.State>) {
+    if a.live is .None { return }
+    let .Some(s) = move got else {
+        a.hush()
+        return
+    }
+    if a.edit.text() != a.wrote {
+        a.hush()
+        return
+    }
+    if s.text != a.wrote {
+        a.wrote = s.text.clone()
+        a.edit.set(s.text)
+    }
+    a.live = .Some(move s)
+}
+pub fn App.take(mut a: App, move p: galoa.engine.project.Project) {
+    if a.gone.contains(p.id) { return }
+    let k = a.list.len()
+    for i in 0..a.list.len() { if a.list[i].id == p.id { k = i } }
+    if k < a.list.len() {
+        if galoa.ui.app.same(a.sel, p.id) {
+            if a.list[k].graph != p.graph {
+                if a.pick is .Some(i) { a.pick = if i < a.list[k].graph.nodes.len() { p.graph.find(a.list[k].graph.nodes[i].name) } else { .None } }
+                a.at = .None
+            }
+            if a.list[k].geo.len() != p.geo.len() { a.pick = .None }
+            if a.tab == 3 && a.list[k].stage < galoa.engine.project.STAGES && p.stage >= galoa.engine.project.STAGES { a.tab = 1 }
+        }
+        if p.stage < galoa.engine.project.STAGES {
+            let drop: Vec<str> = []
+            a.sheets.for_each { n, _ => if n.starts_with("${p.id}/") && !n.ends_with("/${p.tongue}") { drop.push(n.clone()) } }
+            for n in drop { a.sheets.remove(n) }
+        }
+        if p.running { a.ended.remove(p.id) } else if a.list[k].running { a.ended.insert(p.id.clone(), a.now) }
+        a.list[k] = move p
+        return
+    }
+    let id = p.id.clone()
+    let was = std.mem.replace(mut a.list, [])
+    let all: Vec<galoa.engine.project.Project> = [move p]
+    for q in move was { all.push(move q) }
+    let rank: Vec<(u64, u64)> = []
+    for i in 0..all.len() {
+        let r: u64 = 0
+        for j in 0..a.order.len() { if r == 0 && a.order[j] == all[i].id { r = j + 1 } }
+        rank.push((r, i))
+    }
+    rank.sort_by({ x, y => if x.0 != y.0 { x.0.cmp(y.0) } else { x.1.cmp(y.1) } })
+    for r in rank { a.list.push(std.mem.replace(mut all[r.1], galoa.engine.project.Project {})) }
+    if a.fresh_one {
+        a.fresh_one = false
+        let l = std.mem.replace(mut a.live, .None)
+        if l is .Some(_) {
+            a.edit.set("")
+            a.wrote = ""
+        }
+        a.look_at(.Some(id))
+        a.live = move l
+    }
+}
+fn App.keep(mut a: App) { a.sends(.Save(a.config())) }
+pub fn App.config(a: App) -> galoa.engine.json.V {
+    let v = a.cfg.clone()
+    v.set("dark", galoa.engine.json.bool_(a.dark))
+    v.set("big", galoa.engine.json.bool_(a.big))
+    v.set("slim", galoa.engine.json.bool_(a.slim))
+    v.set("lang", galoa.engine.json.str_(galoa.ui.lang.codes_(a.lang)))
+    v.set("order", galoa.engine.json.strs(a.order))
+    move v
+}
+pub fn App.spot(a: App) -> Option<(i32, i32)> {
+    let v = a.cfg.get("at")
+    let .Some(x) = v.item(0).num() else { return .None }
+    let .Some(y) = v.item(1).num() else { return .None }
+    .Some((x.clamp(-2147483648.0, 2147483647.0).to_i32(), y.clamp(-2147483648.0, 2147483647.0).to_i32()))
+}
+pub fn App.stay(mut a: App, p: (i32, i32)) { a.cfg.set("at", galoa.engine.json.arr([galoa.engine.json.int(p.0.to_i64()), galoa.engine.json.int(p.1.to_i64())])) }

@@ -1,0 +1,801 @@
+namespace galoa.ui.view
+
+fn cluster(i: u64) -> u32 { [0xff2b5bc7u32, 0xff2a7a4a, 0xff9a6409, 0xff8a3fa0, 0xff0e7c86, 0xffb0413e, 0xff5b6b1f, 0xff6a5acd][i % 8] }
+fn kind(g: galoa.engine.graph.Graph, i: u64, th: galoa.ui.theme.Theme) -> u32 { if g.nodes[i].kind == "theorem" { th.blue } else { th.green } }
+fn state(g: galoa.engine.graph.Graph, i: u64, th: galoa.ui.theme.Theme) -> u32 { match g.nodes[i].state { .Proven => th.on, .Waiting => th.amber, .Open => th.red } }
+fn hyps(p: galoa.engine.project.Project) -> Vec<str> {
+    let o: Vec<str> = []
+    for c in p.text.cards {
+        if c.name != p.goal { continue }
+        for l in galoa.engine.project.links(c.text) { if galoa.engine.util.strip(l.0, "h:") is .Some(h) { if !o.contains(h) { o.push(h) } } }
+    }
+    o.sort_by({ a, b => a.cmp(b) })
+    move o
+}
+fn decl(h: galoa.ui.act.Act, i: u64) -> bool { h.k == .Decl && h.i == i }
+fn looks(l: galoa.ui.rich.Rich, p: galoa.engine.project.Project, th: galoa.ui.theme.Theme, hot: galoa.ui.act.Act) -> Vec<galoa.ui.kit.Look> {
+    let o: Vec<galoa.ui.kit.Look> = []
+    let seen: Map<str, u64> = Map.new()
+    for n in l.links {
+        if seen.lookup(n) is .Some(k) {
+            o.push(galoa.ui.kit.Look { c: o[k].c, a: o[k].a.clone(), hot: o[k].hot })
+            continue
+        }
+        seen.insert(n.clone(), o.len())
+        if p.graph.find(n) is .Some(i) {
+            o.push(galoa.ui.kit.Look { c: kind(p.graph, i, th), a: galoa.ui.act.at(.Decl, i), hot: decl(hot, i) })
+            continue
+        }
+        let far = false
+        for e in p.graph.ext { if e.name == n { far = true } }
+        if far {
+            o.push(galoa.ui.kit.Look { c: th.dim, a: galoa.ui.act.go(.Nothing), hot: false })
+            continue
+        }
+        let h = galoa.engine.util.strip(n, "h:") ?? n
+        o.push(galoa.ui.kit.Look { c: th.amber, a: galoa.ui.act.on(.Hyp, h), hot: hot.k == .Hyp && hot.s == h })
+    }
+    move o
+}
+pub struct Col { pub x: f32, pub w: f32, pub y: f32, pub view: galoa.ui.geom.R }
+pub fn Col.put(mut c: Col, mut u: galoa.ui.kit.Ui, l: galoa.ui.font.Lay, ink: u32) needs { std.sys.Env, std.sys.Fs } {
+    if c.y + l.h > c.view.y && c.y < c.view.b { u.c.draw(l, c.x, c.y, ink) }
+    c.y += l.h
+}
+pub fn Col.say(mut c: Col, mut u: galoa.ui.kit.Ui, s: str, f: galoa.ui.geom.Font, ink: u32) needs { std.sys.Env, std.sys.Fs } {
+    let l = u.c.lay(s, f, c.w, 99)
+    c.put(mut u, l, ink)
+}
+pub fn Col.head(mut c: Col, mut u: galoa.ui.kit.Ui, s: str, ink: u32) needs { std.sys.Env, std.sys.Fs } {
+    c.y += 26.0
+    c.say(mut u, s, galoa.ui.geom.serif(21), ink)
+    c.y += 8.0
+}
+pub fn Col.tag(mut c: Col, mut u: galoa.ui.kit.Ui, s: str) needs { std.sys.Env, std.sys.Fs } {
+    c.say(mut u, std.text.upper(s), galoa.ui.geom.mono(11), u.th.dim)
+    c.y += 6.0
+}
+fn notes(p: galoa.engine.project.Project, l: u64) -> Vec<(str, str)> {
+    let g = p.graph
+    let o: Vec<(str, str)> = []
+    if !p.note.is_empty() { o.push(("warn", if galoa.engine.util.strip(p.note, "LEAN|") is .Some(w) { galoa.ui.lang.with(galoa.ui.lang.denied_(l), w) } else { galoa.ui.lang.with(galoa.ui.lang.false_(l), p.note) })) }
+    for s in p.issues { o.push(("warn", galoa.ui.lang.with(galoa.ui.lang.maybe_(l), s))) }
+    if p.stage >= 6 && !p.geo.is_empty() && p.solved() {
+        let n: u64 = 0
+        for g in p.geo { n += g.checked }
+        o.push(("check", "${galoa.ui.lang.with(galoa.ui.lang.geo_yes_(l), "$n")} ${galoa.ui.lang.with(galoa.ui.lang.geo_ai_(l), p.model)}"))
+    }
+    if p.stage >= 6 && !p.graph.nodes.is_empty() {
+        let ax: Vec<str> = []
+        for x in p.graph.axioms { if galoa.engine.graph.sound(x) { ax.push(x.clone()) } }
+        let s = if p.graph.solved() { galoa.ui.lang.with(galoa.ui.lang.kernel_yes_(l), "4.35.0") } else { galoa.ui.lang.with(galoa.ui.lang.kernel_no_(l), "${p.graph.open().len()}") }
+        let cut = if p.before > p.after && p.after > 0 { " ${p.before} → ${galoa.ui.lang.with(galoa.ui.lang.tokens_(l), "${p.after}")}." } else { "" }
+        o.push(("check", "$s$cut ${galoa.ui.lang.with(galoa.ui.lang.axioms_(l), if ax.is_empty() { galoa.ui.lang.none_(l) } else { std.text.join(ax, ", ") })} ${if p.text.proof.is_empty() { "" } else { galoa.ui.lang.with(galoa.ui.lang.by_ai_(l), p.model) }}"))
+    }
+    move o
+}
+pub fn galoa.ui.app.App.project(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, all: Vec<galoa.engine.project.Project>, me: u64) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    u.c.fill(galoa.ui.geom.rc(r.x, 0.0, r.w(), galoa.ui.app.TOP), 0.0, th.side)
+    let geo = !all[me].geo.is_empty()
+    let x = r.x + 14.0 + a.lead()
+    for i in 0..(if a.site { 5u64 } else { 6u64 }) {
+        if geo && (i == 2 || i == 4) { continue }
+        let l = u.c.lay(galoa.ui.lang.tabs_(u.l, i), galoa.ui.geom.med(14), 200.0, 1)
+        let q = galoa.ui.geom.rc(x, 10.0, l.w + 22.0, 28.0)
+        if a.tab == i { u.c.fill(q, 14.0, th.off) } else if u.over(q) { u.c.fill(q, 14.0, th.hover) }
+        u.c.draw(l, x + 11.0, 10.0 + (28.0 - l.h) / 2.0, th.ink)
+        u.zone(q, galoa.ui.act.at(.Tab, i))
+        x += q.w() + 4.0
+    }
+    u.c.fill(galoa.ui.geom.rc(r.x, galoa.ui.app.TOP, r.w(), 1.0), 0.0, th.line)
+    let body = galoa.ui.geom.R { y: galoa.ui.app.TOP + 1.0, ..r }
+    if geo && (a.tab == 1 || a.tab == 2 || a.tab == 4) {
+        a.geometry(mut u, body, all[me])
+        return
+    }
+    match a.tab {
+        0 => a.chat(mut u, body, all, me)
+        1 => {
+            let home = u.l
+            u.l = all[me].tongue
+            a.read(mut u, body, all[me], home)
+            u.l = home
+        }
+        2 => a.chart(mut u, body, all[me])
+        3 => a.council(mut u, body, all[me])
+        4 => a.lean(mut u, body, all[me])
+        _ => a.logs(mut u, body)
+    }
+}
+fn galoa.ui.app.App.track(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, q: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    let y = q.b - 30.0
+    let mid = y + 6.0
+    let name = galoa.ui.geom.rc(q.x, mid - 12.0, std.num.min(q.w() * 0.22, 140.0), 24.0)
+    u.zone(name, galoa.ui.act.on(.Pick, p.id))
+    u.put(galoa.engine.paper.flat(p.title), galoa.ui.geom.text(11), name, 0.0, if galoa.ui.app.same(a.sel, p.id) || u.over(name) { th.ink } else { th.dim })
+    let m = galoa.ui.geom.rc(q.r - 24.0, mid - 12.0, 24.0, 24.0)
+    u.icon("dots", m, th.dim, galoa.ui.act.on(.Menu, p.id))
+    let s = galoa.ui.geom.rc(m.x - 28.0, mid - 12.0, 24.0, 24.0)
+    if p.stage < 6 {
+        u.c.fill(s, 12.0, if p.running { th.off } else { th.accent })
+        if u.over(s) { u.c.fill(s, 12.0, th.hover) }
+        u.c.icon(if p.running { "stop" } else { "play" }, 12.0, s, if p.running { th.ink } else { th.on_ink })
+        u.zone(s, galoa.ui.act.on(if p.running { .Halt } else { .Go }, p.id))
+    }
+    let path = p.path()
+    let l: Vec<galoa.ui.font.Lay> = []
+    for i in path { l.push(u.c.lay(galoa.ui.lang.stages_(u.l, i), galoa.ui.geom.text(11), 200.0, 1)) }
+    let n = l.len() - 1
+    let from = name.r + 14.0 + l[0].w / 2.0
+    let end = s.x - 10.0
+    let gap = (end - std.num.max(l[n].w, 32.0) / 2.0 - from) / n.to_f32()
+    u.c.fill(galoa.ui.geom.rc(from, mid - 1.0, end - from, 2.0), 1.0, th.line)
+    for k in [-4.0f32, 4.0] { u.c.stroke((end - 4.0, mid + k), (end, mid), 2.0, if p.stage >= 6 { th.on } else { th.line }) }
+    let past: u64 = 0
+    for i in path { if i < p.stage { past += 1 } }
+    let to = if p.stage >= 6 { end - from } else { gap * past.to_f32() }
+    if to > 0.0 { u.c.fill(galoa.ui.geom.rc(from, mid - 1.0, to, 2.0), 1.0, th.on) }
+    for k in 0..path.len() {
+        let x = from + gap * k.to_f32()
+        let i = path[k]
+        let done = i < p.stage
+        let now = i == p.stage && p.running
+        let b = galoa.ui.geom.R { x: std.num.max(x - gap / 2.0, name.r + 4.0), y: y - 2.0, r: std.num.min(x + gap / 2.0, s.x - 4.0), b: q.b }
+        let dot: f32 = if now || u.over(b) && p.settled { 5.0 } else { 3.5 }
+        if now { u.c.fill(galoa.ui.geom.rc(x - 8.0, mid - 8.0, 16.0, 16.0), 8.0, galoa.ui.canvas.fade(th.accent, 0.2)) }
+        u.c.fill(galoa.ui.geom.rc(x - dot, mid - dot, dot * 2.0, dot * 2.0), dot, if now { th.accent } else if done { th.on } else { th.dim })
+        u.c.draw(l[k], x - l[k].w / 2.0, y + 15.0, if now { th.accent } else if done { th.green } else { th.dim })
+        if p.settled { u.zone(b, galoa.ui.act.Act { k: .Step, i, s: p.id.clone() }) }
+    }
+}
+fn galoa.ui.app.App.writer(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, x: f32, w: f32) -> f32 needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    let line = a.edit.height(1, 5) / a.s
+    let b = galoa.ui.geom.rc(x, r.b - line - 40.0, w, line + 24.0)
+    let extra = a.extras(mut u, galoa.ui.geom.rc(x, b.y - 36.0, w, 28.0))
+    u.c.fill(b, 14.0, th.card)
+    u.c.frame(b, 14.0, 1.0, th.line)
+    let q = galoa.ui.geom.rc(b.r - 40.0, b.b - 40.0, 32.0, 32.0)
+    a.typing(u, galoa.ui.act.STEER, galoa.ui.geom.rc(b.x + 48.0, b.y + 12.0, w - 134.0, line))
+    a.helpers(mut u, b.x + 8.0, q)
+    a.fire(mut u, q)
+    b.y - (if extra { 44.0f32 } else { 8.0f32 })
+}
+fn galoa.ui.app.App.chat(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, all: Vec<galoa.engine.project.Project>, me: u64) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    let w = std.num.min(r.w() - 60.0, 760.0)
+    let x = r.x + (r.w() - w) / 2.0
+    let low = a.writer(mut u, r, x, w)
+    let l = a.tasks(all)
+    let step: f32 = 40.0
+    let long = step * l.len().to_f32()
+    let wide = std.num.min(w, 630.0)
+    let tall = std.num.min(long, std.num.min((std.num.max(r.h() - 300.0, step) / step).floor(), 3.0) * step)
+    let v = galoa.ui.geom.rc(r.x, low - tall, r.w(), tall)
+    let up = a.scroll(v, "bars", long)
+    let old = u.c.clip(v)
+    for i in 0..l.len() {
+        let q = galoa.ui.geom.rc(x + (w - wide) / 2.0, v.y + step * i.to_f32() - up, wide, step - 3.0)
+        if q.y >= v.y - 1.0 && q.b <= v.b + 1.0 { a.track(mut u, q, all[l[i]]) }
+    }
+    u.c.unclip(old)
+    a.bar(mut u, v, "bars", false)
+    a.talked(mut u, galoa.ui.geom.R { y: r.y, b: v.y - 20.0, ..r }, all[me], x, w)
+}
+fn galoa.ui.app.App.talked(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, v: galoa.ui.geom.R, p: galoa.engine.project.Project, x: f32, w: f32) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    let up = a.up.lookup("chat") ?? 0.0
+    let old = u.c.clip(v)
+    let y = v.b - 6.0 + up
+    let long: f32 = 20.0
+    if p.stage >= 6 && !p.talking {
+        let q = galoa.ui.geom.rc(x, y - 44.0, w, 44.0)
+        let s = a.status(p, u)
+        if q.y >= v.y && q.b <= v.b {
+            u.c.fill(q, 12.0, th.card)
+            u.c.frame(q, 12.0, 1.0, th.line)
+            u.c.fill(galoa.ui.geom.rc(q.x + 16.0, q.y + 18.0, 8.0, 8.0), 4.0, s.0)
+            if u.over(q) { u.c.fill(q, 12.0, th.hover) }
+            u.put(s.1, galoa.ui.geom.text(14), galoa.ui.geom.rc(q.x + 34.0, q.y, w * 0.5, 44.0), 0.0, th.ink)
+            u.put(galoa.ui.lang.see_(u.l), galoa.ui.geom.text(14), galoa.ui.geom.rc(q.x + w * 0.5, q.y, w * 0.5 - 40.0, 44.0), 1.0, th.accent)
+            u.c.icon("right", 15.0, galoa.ui.geom.rc(q.r - 32.0, q.y, 18.0, 44.0), th.accent)
+            u.zone(q, galoa.ui.act.at(.Tab, 1))
+        }
+        y -= 58.0
+        long += 58.0
+    }
+    let say: Vec<galoa.engine.project.Line> = []
+    if p.talking { say.push(galoa.engine.project.Line { who: "ai", kind: "wait", text: "…" }) } else if !p.error.is_empty() { say.push(galoa.engine.project.Line { who: "ai", kind: "error", text: p.error.clone() }) }
+    let n = notes(p, u.l)
+    for i in 0..n.len() { say.push(galoa.engine.project.Line { who: "ai", kind: n[n.len() - 1 - i].0.clone(), text: n[n.len() - 1 - i].1.clone() }) }
+    for i in 0..std.num.min(p.chat.len(), 200) { say.push(p.chat[p.chat.len() - 1 - i].clone()) }
+    for m in say {
+        let user = m.who == "user"
+        let s = if m.kind == "error" { galoa.ui.lang.error(u.l, m.text) } else { m.text.clone() }
+        let go = m.kind == "go" || m.kind == "ask" || m.kind == "form"
+        let last = !p.settled && !p.talking && !p.chat.is_empty() && p.chat[p.chat.len() - 1].kind == m.kind && p.chat[p.chat.len() - 1].text == s
+        let picks: Vec<str> = []
+        if m.kind == "ask" {
+            let rest: Vec<str> = []
+            for l in galoa.engine.util.lines(s) { if galoa.engine.util.strip(galoa.engine.util.trim(l), "- ") is .Some(t) { picks.push(t) } else { rest.push(l.clone()) } }
+            s = std.text.join(rest, "\n")
+        }
+        let lays: Vec<galoa.ui.font.Lay> = []
+        let more: f32 = if m.kind == "form" && last { 42.0 } else { 0.0 }
+        for s in picks {
+            let l = u.c.lay(s, galoa.ui.geom.text(14), w - 70.0, 4)
+            more += l.h + 22.0
+            lays.push(move l)
+        }
+        let k = a.prose(mut u, s, if go { 2 } else { 0 }, if go { 16.0 } else { 15.0 }, if user { w * 0.8 - 28.0 } else if go { w - 36.0 } else { w })
+        let lh = a.laid[k].rich.h
+        let h = lh + (if user { 16.0f32 } else if go { 44.0 + more } else { 4.0 })
+        y -= h
+        long += h + 14.0
+        if y < v.b && y + h > v.y {
+            let c = match m.kind { "error" => th.red, "wait" | "check" => th.dim, "warn" => th.amber, _ => th.ink }
+            let look = galoa.ui.kit.same(a.laid[k].rich, c)
+            if user {
+                let lw = a.laid[k].rich.w
+                let q = galoa.ui.geom.rc(x + w - lw - 28.0, y, lw + 28.0, h)
+                u.c.fill(q, 14.0, th.off)
+                u.rich(a.laid[k].rich, q.x + 14.0, y + 9.0, c, v, look)
+            } else if go {
+                let q = galoa.ui.geom.rc(x, y, w, h)
+                u.c.fill(q, 10.0, th.card)
+                u.c.frame(q, 10.0, 1.0, th.line)
+                u.put(match m.kind { "ask" => galoa.ui.lang.question_(u.l), "form" => galoa.ui.lang.form_(u.l), _ => galoa.ui.lang.problem_(u.l) }, galoa.ui.geom.med(13), galoa.ui.geom.rc(x + 18.0, y + 10.0, w - 36.0, 18.0), 0.0, th.accent)
+                u.rich(a.laid[k].rich, x + 18.0, y + 34.0, c, v, look)
+                let y = y + 38.0 + lh
+                for i in 0..picks.len() {
+                    let b = galoa.ui.geom.rc(x + 14.0, y, w - 28.0, lays[i].h + 16.0)
+                    u.c.fill(b, 8.0, th.off)
+                    if last && u.over(b) { u.c.fill(b, 8.0, th.hover) }
+                    u.c.draw(lays[i], b.x + 14.0, b.y + 8.0, if last { th.ink } else { th.dim })
+                    if last && b.y >= v.y && b.b <= v.b { u.zone(b, galoa.ui.act.on(.Reply, picks[i])) }
+                    y = b.b + 6.0
+                }
+                if m.kind == "form" && last && y >= v.y && y + 28.0 <= v.b { let _ = u.pill(q.r - 14.0, y, galoa.ui.lang.settle_(u.l), true, galoa.ui.act.on(.Go, p.id)) }
+            } else { u.rich(a.laid[k].rich, x, y + 2.0, c, v, look) }
+        }
+        y -= 14.0
+    }
+    u.c.unclip(old)
+    if a.scroll(v, "chat", long) != up { u.m.busy = true }
+    a.bar(mut u, v, "chat", true)
+}
+pub fn galoa.ui.app.App.titles(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, mut c: Col, p: galoa.engine.project.Project) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    let room: f32 = if a.printed(p) { 170.0 } else { 0.0 }
+    if room > 0.0 && c.y > c.view.y && u.live { galoa.ui.sheet.buttons(mut u, c.x + c.w, c.y + 6.0) }
+    c.w -= room
+    c.say(mut u, galoa.engine.paper.flat(if p.text.title.is_empty() { p.title } else { p.text.title }), galoa.ui.geom.serif(32), th.ink)
+    c.w += room
+    if !p.text.subtitle.is_empty() {
+        c.y += 4.0
+        c.say(mut u, galoa.engine.paper.flat(p.text.subtitle), galoa.ui.geom.Font { size: 18, face: 3 }, th.dim)
+    }
+    c.y += 14.0
+    if !a.said.is_empty() {
+        let l = u.c.lay(galoa.ui.lang.error(a.lang, a.said), galoa.ui.geom.text(13), c.w, 6)
+        c.put(mut u, l, th.red)
+        c.y += 8.0
+    }
+}
+pub fn galoa.ui.app.App.told(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, mut c: Col, s: str, size: f32, eq: u64, p: galoa.engine.project.Project, links: bool) -> u64 needs { std.sys.Env, std.sys.Fs } {
+    let k = a.numbered(mut u, s, 2, size, c.w, eq)
+    let look = if links { looks(a.laid[k].rich, p, u.th, a.hot()) } else { galoa.ui.kit.same(a.laid[k].rich, u.th.ink) }
+    u.rich(a.laid[k].rich, c.x, c.y, u.th.ink, c.view, look)
+    c.y += a.laid[k].rich.h
+    a.laid[k].rich.eq
+}
+fn galoa.ui.app.App.read(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project, home: u64) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    let side = (r.w() * 0.34).clamp(230.0, 380.0)
+    let v = galoa.ui.geom.rc(r.x, r.y, r.w() - side, r.h())
+    let up = a.held_up("read")
+    let w = std.num.min(v.w() - 72.0, 660.0)
+    let c = Col { x: v.x + (v.w() - w) / 2.0, w, y: v.y + 30.0 - up, view: v }
+    let top = c.y
+    a.marks = []
+    let old = u.c.clip(v)
+    let eq: u64 = 0
+    a.titles(mut u, mut c, p)
+    if !p.pasted {
+        c.head(mut u, galoa.ui.lang.problem_(u.l), th.ink)
+        eq = a.told(mut u, mut c, if p.text.intro.is_empty() { p.input } else { p.text.intro }, 17.0, eq, p, true)
+    }
+    let defs = false
+    for k in p.text.cards { if k.name != p.goal { defs = true } }
+    if defs {
+        c.head(mut u, galoa.ui.lang.defs_(u.l), th.ink)
+        for k in p.text.cards {
+            if k.name == p.goal { continue }
+            let .Some(i) = p.graph.find(k.name) else { continue }
+            a.marks.push((i, c.y - top))
+            a.heading(mut u, mut c, p.graph, i, k.title)
+            eq = a.told(mut u, mut c, k.text, 17.0, eq, p, true)
+            c.y += 10.0
+        }
+    }
+    if p.graph.goal is .Some(i) {
+        for k in p.text.cards {
+            if k.name != p.goal { continue }
+            c.head(mut u, galoa.ui.lang.result_(u.l), th.ink)
+            a.marks.push((i, c.y - top))
+            let ix = c.x + 22.0
+            let iw = c.w - 44.0
+            let iy = c.y + 18.0
+            let n = a.numbered(mut u, k.text, 2, 18.0, iw, eq)
+            eq = a.laid[n].rich.eq
+            let q = galoa.ui.geom.rc(c.x, c.y, c.w, a.laid[n].rich.h + 66.0)
+            u.c.fill(q, 6.0, th.card)
+            u.c.frame(q, 6.0, 1.0, if decl(a.hot(), i) { th.blue } else { th.line })
+            u.c.fill(galoa.ui.geom.rc(ix, iy + 9.0, 8.0, 8.0), 4.0, th.blue)
+            let l = u.c.lay(galoa.ui.lang.theorem_(u.l), galoa.ui.geom.Font { size: 18, face: 3 }, iw, 1)
+            u.c.draw(l, ix + 16.0, iy, th.ink)
+            let look = looks(a.laid[n].rich, p, th, a.hot())
+            u.rich(a.laid[n].rich, ix, iy + 30.0, th.ink, v, look)
+            c.y = q.b + 8.0
+            break
+        }
+    }
+    let live = p.graph.live()
+    for part in 0..4u64 {
+        let list: Vec<u64> = []
+        for i in live {
+            let n = p.graph.nodes[i].state
+            let main = p.graph.is_goal(i)
+            if p.graph.nodes[i].kind != "theorem" { continue }
+            if !(match part { 0 => !main && n == .Proven, 1 => n == .Open, 2 => !main && n == .Waiting, _ => main && n != .Open }) { continue }
+            if !p.text.proof.is_empty() && n != .Open && !(card_of(p, i) is .Some(_)) { continue }
+            list.push(i)
+        }
+        if list.is_empty() { continue }
+        list.sort_by({ x, y => if p.graph.nodes[x].depth != p.graph.nodes[y].depth { p.graph.nodes[x].depth.cmp(p.graph.nodes[y].depth) } else { p.graph.nodes[x].from.cmp(p.graph.nodes[y].from) } })
+        c.head(mut u, match part { 0 => galoa.ui.lang.lemmas_(u.l), 1 => galoa.ui.lang.open_(u.l), 2 => galoa.ui.lang.waiting_(u.l), _ => galoa.ui.lang.proof_(u.l) }, if part == 1 { th.red } else { th.ink })
+        for i in list {
+            if !p.graph.is_goal(i) { a.marks.push((i, c.y - top)) }
+            if card_of(p, i) is .Some(k) {
+                a.heading(mut u, mut c, p.graph, i, p.text.proof[k].title)
+                eq = a.told(mut u, mut c, p.text.proof[k].text, 17.0, eq, p, true)
+            } else {
+                a.heading(mut u, mut c, p.graph, i, "")
+                let k = a.code(mut u, p, p.graph.nodes[i].sig, 13.0, c.w, [])
+                let look = looks(a.laid[k].rich, p, th, a.hot())
+                u.rich(a.laid[k].rich, c.x, c.y, th.ink, v, look)
+                c.y += a.laid[k].rich.h
+            }
+            c.y += 10.0
+        }
+    }
+    c.y += 60.0
+    u.c.unclip(old)
+    if a.scroll(v, "read", c.y - top + 30.0) != up { u.m.busy = true }
+    a.bar(mut u, v, "read", false)
+    let mine = u.l
+    u.l = home
+    a.panel(mut u, galoa.ui.geom.rc(v.r, r.y, side, r.h()), p)
+    u.l = mine
+}
+fn card_of(p: galoa.engine.project.Project, i: u64) -> Option<u64> {
+    for k in 0..p.text.proof.len() { if p.text.proof[k].name == p.graph.nodes[i].name { return .Some(k) } }
+    .None
+}
+fn galoa.ui.app.App.heading(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, mut c: Col, g: galoa.engine.graph.Graph, i: u64, title: str) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    let l = u.c.lay(if title.is_empty() { galoa.engine.graph.short(g.nodes[i].name) } else { galoa.engine.paper.flat(title) }, galoa.ui.geom.Font { size: 17, face: 3 }, c.w - 20.0, 3)
+    if decl(a.hot(), i) { u.c.fill(galoa.ui.geom.rc(c.x - 10.0, c.y - 3.0, c.w + 20.0, l.h + 6.0), 6.0, galoa.ui.canvas.fade(kind(g, i, th), 0.12)) }
+    u.c.fill(galoa.ui.geom.rc(c.x, c.y + l.step / 2.0 - 4.0, 8.0, 8.0), 4.0, if g.nodes[i].state == .Proven { kind(g, i, th) } else { state(g, i, th) })
+    u.c.draw(l, c.x + 16.0, c.y, th.ink)
+    let q = galoa.ui.geom.rc(c.x, c.y, c.w, l.h)
+    if q.y > c.view.y && q.b < c.view.b { u.zone(q, galoa.ui.act.at(.Decl, i)) }
+    c.y += l.h + 5.0
+}
+fn galoa.ui.app.App.panel(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    u.c.fill(galoa.ui.geom.rc(r.x, r.y, 1.0, r.h()), 0.0, th.line)
+    let .Some(goal) = p.graph.goal else {
+        u.put(galoa.ui.lang.empty_(u.l), galoa.ui.geom.text(14), r, 0.5, th.dim)
+        return
+    }
+    let c = Col { x: r.x + 16.0, w: r.w() - 32.0, y: r.y + 16.0, view: r }
+    c.say(mut u, galoa.ui.lang.graph_(u.l), galoa.ui.geom.med(13), th.ink)
+    c.y += 6.0
+    let x = c.x
+    for df in [false, true] {
+        u.c.fill(galoa.ui.geom.rc(x, c.y + 5.0, 7.0, 7.0), 3.5, if df { th.green } else { th.blue })
+        x += u.line(if df { galoa.ui.lang.df_(u.l) } else { galoa.ui.lang.th_(u.l) }, galoa.ui.geom.text(12), galoa.ui.geom.rc(x + 12.0, c.y, 140.0, 17.0), 0.0, th.dim) + 24.0
+    }
+    u.c.stroke((x, c.y + 8.5), (x + 14.0, c.y + 8.5), 1.2, th.dim)
+    u.put(galoa.ui.lang.mentions_(u.l), galoa.ui.geom.text(12), galoa.ui.geom.rc(x + 19.0, c.y, std.num.max(r.r - x - 25.0, 0.0), 17.0), 0.0, th.dim)
+    c.y += 28.0
+    let n = a.planned(mut u, p.graph, p.graph.chain(goal), true, 30.0)
+    let half = r.h() * 0.46
+    let pw = a.plans[n].w
+    let ph = a.plans[n].h
+    let k = std.num.min(std.num.min(c.w / std.num.max(pw, 1.0), half / std.num.max(ph, 1.0)), 1.0)
+    let hot = a.hot()
+    let tone: Vec<(u32, u64)> = []
+    for i in 0..p.graph.nodes.len() { tone.push((kind(p.graph, i, th), if decl(hot, i) { 2 } else { 1 })) }
+    drawn(mut u, p.graph, a.plans[n], (c.x + (c.w - pw * k) / 2.0, c.y, k), r, tone, .Jump)
+    c.y += ph * k + 20.0
+    let i = if hot.k == .Decl && hot.i < p.graph.nodes.len() { hot.i } else { goal }
+    u.c.fill(galoa.ui.geom.rc(r.x, c.y, r.w(), 1.0), 0.0, th.line)
+    c.y += 12.0
+    u.put(galoa.engine.graph.short(p.graph.nodes[i].name), galoa.ui.geom.mono(12), galoa.ui.geom.rc(c.x, c.y, c.w * 0.6, 18.0), 0.0, kind(p.graph, i, th))
+    u.put("${galoa.ui.lang.lines_(u.l)} ${p.graph.nodes[i].from}–${p.graph.nodes[i].to}", galoa.ui.geom.text(12), galoa.ui.geom.rc(c.x + c.w * 0.6, c.y, c.w * 0.4, 18.0), 1.0, th.dim)
+    let v = galoa.ui.geom.rc(r.x + 1.0, c.y + 24.0, r.w() - 1.0, r.b - c.y - 24.0)
+    let l = a.code(mut u, p, p.graph.nodes[i].code, 12.0, c.w, if i == goal { hyps(p) } else { [] })
+    let up = a.scroll(v, "info", a.laid[l].rich.h + 20.0)
+    let old = u.c.clip(v)
+    let look = looks(a.laid[l].rich, p, th, hot)
+    u.rich(a.laid[l].rich, c.x, v.y - up, th.ink, v, look)
+    u.c.unclip(old)
+    a.bar(mut u, v, "info", false)
+}
+fn galoa.ui.app.App.planned(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, g: galoa.engine.graph.Graph, set: Vec<u64>, says: bool, gap: f32) -> u64 needs { std.sys.Env, std.sys.Fs } {
+    let b = std.text.Builder.new()
+    b.push_str("$says $gap")
+    for i in set { b.push_str(" $i") }
+    for n in g.nodes {
+        b.push_str("\n${n.name}")
+        for i in n.uses { b.push_str(" $i") }
+        b.push_str("/")
+        for i in n.says { b.push_str(" $i") }
+        if n.same is .Some(i) { b.push_str("=$i") }
+    }
+    let key = b.to_str()
+    if a.plan_at.lookup(key) is .Some(k) { return k }
+    let next: Vec<Vec<u64>> = []
+    let wide: Vec<f32> = []
+    for i in set {
+        let l: Vec<u64> = []
+        if says {
+            for j in g.nodes[i].says {
+                let q = g.root(j)
+                if q != i { l.push(q) }
+            }
+        } else { l = g.next(i) }
+        next.push(move l)
+        wide.push(u.c.lay(galoa.engine.graph.short(g.nodes[i].name), galoa.ui.geom.mono(12), 170.0, 1).w + 30.0)
+    }
+    a.plans.push(galoa.ui.map.plan(set, next, wide, gap))
+    a.plan_at.insert(key, a.plans.len() - 1)
+    a.plans.len() - 1
+}
+fn curve(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
+    let v = 1.0 - t
+    v * v * v * a + 3.0 * v * v * t * b + 3.0 * v * t * t * c + t * t * t * d
+}
+fn place(r: galoa.ui.geom.R, at: (f32, f32, f32)) -> galoa.ui.geom.R { galoa.ui.geom.R { x: at.0 + r.x * at.2, y: at.1 + r.y * at.2, r: at.0 + r.r * at.2, b: at.1 + r.b * at.2 } }
+fn drawn(mut u: galoa.ui.kit.Ui, g: galoa.engine.graph.Graph, p: galoa.ui.map.Plan, at: (f32, f32, f32), view_: galoa.ui.geom.R, tone: Vec<(u32, u64)>, act: galoa.ui.act.Do) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    let k = at.2
+    let spot: Vec<Option<galoa.ui.geom.R>> = Vec.filled(g.nodes.len(), .None)
+    for s in p.at { spot[s.i] = .Some(place(s.r, at)) }
+    let old = u.c.clip(view_)
+    for strong in [false, true] {
+        for e in p.lines {
+            let ta = tone[e.0]
+            let tb = tone[e.1]
+            let on = ta.1 == 2 && tb.1 > 0 || tb.1 == 2 && ta.1 > 0
+            if on != strong { continue }
+            let .Some(q) = spot[e.0] else { continue }
+            let .Some(z) = spot[e.1] else { continue }
+            let sx = (q.x + q.r) / 2.0
+            let sy = q.b
+            let ex = (z.x + z.r) / 2.0
+            let ey = z.y - 2.0
+            if std.num.max(sy, ey) < view_.y || std.num.min(sy, ey) > view_.b { continue }
+            let c = if on { tb.0 } else { galoa.ui.canvas.blend(th.bg, th.dim, if ta.1 == 0 || tb.1 == 0 { 0.15 } else { 0.4 }) }
+            let bend = (ey - sy) * 0.5
+            let w: f32 = if on { 1.8 } else { 1.1 }
+            for i in 0..14u64 {
+                let s = i.to_f32() / 14.0
+                let t = (i + 1).to_f32() / 14.0
+                u.c.stroke((curve(sx, sx, ex, ex, s), curve(sy, sy + bend, ey - bend, ey, s)), (curve(sx, sx, ex, ex, t), curve(sy, sy + bend, ey - bend, ey, t)), w, c)
+            }
+            let h = 4.0 * std.num.max(k, 0.7)
+            u.c.stroke((ex - h, ey - h), (ex, ey), w, c)
+            u.c.stroke((ex + h, ey - h), (ex, ey), w, c)
+        }
+    }
+    for s in p.at {
+        let q = place(s.r, at)
+        if q.b < view_.y || q.y > view_.b || q.r < view_.x || q.x > view_.r { continue }
+        let c = tone[s.i].0
+        let level = tone[s.i].1
+        u.c.slide(q, 7.0 * k, galoa.ui.canvas.blend(th.bg, th.card, if level == 0 { 0.3 } else { 1.0 }))
+        u.c.slide(q, 7.0 * k, galoa.ui.canvas.fade(c, if level == 0 { 0.04 } else if level == 1 { 0.1 } else { 0.24 }))
+        if level == 2 || g.is_goal(s.i) { u.c.frame(q, 7.0 * k, if level == 2 { 1.8 } else { 1.0 }, c) }
+        let ink = if level == 0 { galoa.ui.canvas.fade(th.dim, 0.5) } else { th.ink }
+        let d = 7.0 * k
+        u.c.slide(galoa.ui.geom.rc(q.x + 9.0 * k, (q.y + q.b) / 2.0 - d / 2.0, d, d), d / 2.0, if level == 0 { galoa.ui.canvas.fade(c, 0.4) } else { c })
+        let size = (12.0 * k).round()
+        if size >= 6.0 { u.put(galoa.engine.graph.short(g.nodes[s.i].name), galoa.ui.geom.mono(size.to_u16()), galoa.ui.geom.rc(q.x + 20.0 * k, q.y, q.w() - 22.0 * k, q.h()), 0.0, ink) }
+        let seen = galoa.ui.geom.R { x: std.num.max(q.x, view_.x), y: std.num.max(q.y, view_.y), r: std.num.min(q.r, view_.r), b: std.num.min(q.b, view_.b) }
+        if seen.r > seen.x && seen.b > seen.y { u.zone(seen, galoa.ui.act.at(act, s.i)) }
+    }
+    u.c.unclip(old)
+}
+fn wrap(a: f32, m: f32) -> f32 {
+    let r = a % m
+    if r < 0.0 { r + m } else { r }
+}
+fn galoa.ui.app.App.chart(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    let side: f32 = 270.0
+    let v = galoa.ui.geom.rc(r.x, r.y, r.w() - side, r.h())
+    if p.graph.goal is .None {
+        u.put(galoa.ui.lang.empty_(u.l), galoa.ui.geom.text(15), r, 0.5, th.dim)
+        return
+    }
+    a.areas.push(galoa.ui.app.Area { r: v, name: "map" })
+    u.zone(v, galoa.ui.act.go(.Pan))
+    let set: Vec<u64> = []
+    if a.dead { for i in 0..p.graph.nodes.len() { set.push(i) } } else { set = p.graph.live() }
+    let n = a.planned(mut u, p.graph, set, false, 52.0)
+    if a.at is .None {
+        let pw = a.plans[n].w
+        let ph = a.plans[n].h
+        let k = std.num.min((v.w() - 60.0) / std.num.max(pw, 1.0), (v.h() - 60.0) / std.num.max(ph, 1.0)).clamp(0.15, 1.25)
+        a.at = .Some(((v.w() - pw * k) / 2.0, (v.h() - ph * k) / 2.0, k))
+    }
+    let t = a.at ?? (0.0, 0.0, 1.0)
+    let old = u.c.clip(v)
+    let cell = 28.0 * std.num.max(t.2, 0.5)
+    let grid = galoa.ui.canvas.blend(th.bg, th.line, 0.45)
+    let x = v.x + wrap(t.0, cell)
+    while x < v.r {
+        u.c.fill(galoa.ui.geom.rc(x, v.y, 1.0, v.h()), 0.0, grid)
+        x += cell
+    }
+    let y = v.y + wrap(t.1, cell)
+    while y < v.b {
+        u.c.fill(galoa.ui.geom.rc(v.x, y, v.w(), 1.0), 0.0, grid)
+        y += cell
+    }
+    u.c.unclip(old)
+    let hot = a.hot()
+    let some = hot.k == .Decl && hot.i < p.graph.nodes.len()
+    let lit: Vec<bool> = Vec.filled(p.graph.nodes.len(), false)
+    if some {
+        let l = match a.show {
+            1 => p.graph.path(hot.i)
+            2 => p.graph.reach_next([hot.i])
+            3 => p.graph.reach_users([hot.i])
+            _ => {
+                let l = p.graph.next(hot.i)
+                l.append_cloned(p.graph.users(hot.i))
+                l.push(hot.i)
+                move l
+            }
+        }
+        for i in l { lit[i] = true }
+    }
+    let deep: u64 = 1
+    for i in p.graph.live() { deep = std.num.max(deep, p.graph.nodes[i].depth) }
+    let tone: Vec<(u32, u64)> = []
+    for i in 0..p.graph.nodes.len() {
+        let c = if !p.graph.nodes[i].used || p.graph.nodes[i].same is .Some(_) { th.dim } else if a.shade == 0 {
+            if p.graph.nodes[i].kind != "theorem" { th.green } else if p.graph.nodes[i].state == .Proven { th.blue } else { state(p.graph, i, th) }
+        } else if a.shade == 1 { galoa.ui.canvas.blend(cluster(p.graph.nodes[i].cluster), th.ink, 0.15) } else { galoa.ui.canvas.blend(th.amber, th.blue, p.graph.nodes[i].depth.to_f32() / deep.to_f32()) }
+        tone.push((c, if !some { 1 } else if !lit[i] { 0 } else if i == hot.i || a.show != galoa.ui.act.NEAR { 2 } else { 1 }))
+    }
+    drawn(mut u, p.graph, a.plans[n], (v.x + t.0, v.y + t.1, t.2), v, tone, .Decl)
+    a.facts(mut u, galoa.ui.geom.rc(v.r, r.y, side, r.h()), p)
+}
+fn Col.fact(mut c: Col, mut u: galoa.ui.kit.Ui, s: str, k: u32, on: bool, n: str, act: galoa.ui.act.Act) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    let q = galoa.ui.geom.rc(c.x - 8.0, c.y, c.w + 16.0, 28.0)
+    if q.y >= c.view.y && q.b <= c.view.b {
+        if on || u.over(q) { u.c.fill(q, 7.0, th.hover) }
+        u.zone(q, act)
+    }
+    u.c.fill(galoa.ui.geom.rc(c.x, c.y + 10.5, 7.0, 7.0), 3.5, k)
+    let w = u.line(n, galoa.ui.geom.text(12), galoa.ui.geom.rc(c.x + c.w * 0.5, c.y, c.w * 0.5, 28.0), 1.0, th.dim)
+    u.put(s, galoa.ui.geom.text(13), galoa.ui.geom.rc(c.x + 15.0, c.y, c.w - w - 21.0, 28.0), 0.0, th.ink)
+    c.y += 28.0
+}
+fn galoa.ui.app.App.facts(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    u.c.fill(r, 0.0, th.bg)
+    u.c.fill(galoa.ui.geom.rc(r.x, r.y, 1.0, r.h()), 0.0, th.line)
+    let up = a.up.lookup("facts") ?? 0.0
+    let c = Col { x: r.x + 16.0, w: r.w() - 32.0, y: r.y + 16.0 - up, view: r }
+    let top = c.y
+    let old = u.c.clip(r)
+    let mine = p.graph.nodes.len()
+    if a.pick is .Some(i) { mine = std.num.min(i, mine) }
+    if mine < p.graph.nodes.len() {
+        let i = mine
+        let n = p.graph.nodes[i].clone()
+        u.icon("x", galoa.ui.geom.rc(r.r - 40.0, c.y - 6.0, 28.0, 28.0), th.dim, galoa.ui.act.go(.Clear))
+        c.w -= 28.0
+        c.tag(mut u, "${if n.kind == "theorem" { galoa.ui.lang.th_(u.l) } else { galoa.ui.lang.df_(u.l) }} · ${galoa.ui.lang.lines_(u.l)} ${n.from}–${n.to}")
+        c.say(mut u, galoa.engine.graph.short(n.name), galoa.ui.geom.mono(15), kind(p.graph, i, th))
+        c.w += 28.0
+        c.y += 6.0
+        let word = if n.same is .Some(j) { galoa.ui.lang.with(galoa.ui.lang.same_(u.l), galoa.engine.graph.short(p.graph.nodes[p.graph.root(j)].name)) } else if !n.used { galoa.ui.lang.dead_(u.l) } else { match n.state { .Proven => galoa.ui.lang.proven_(u.l), .Waiting => galoa.ui.lang.waiting_(u.l), .Open => galoa.ui.lang.open_(u.l) } }
+        c.say(mut u, word, galoa.ui.geom.text(13), if n.used { state(p.graph, i, th) } else { th.dim })
+        c.y += 8.0
+        let l = a.code(mut u, p, n.sig, 12.0, c.w, [])
+        let look = looks(a.laid[l].rich, p, th, a.hot())
+        u.rich(a.laid[l].rich, c.x, c.y, th.ink, r, look)
+        c.y += a.laid[l].rich.h + 10.0
+        c.fact(mut u, galoa.ui.lang.path_(u.l), th.accent, a.show == 1, "${p.graph.path(i).len()}", galoa.ui.act.at(.Show, 1))
+        c.fact(mut u, galoa.ui.lang.below_(u.l), th.accent, a.show == 2, "${p.graph.reach_next([i]).len() - 1}", galoa.ui.act.at(.Show, 2))
+        c.fact(mut u, galoa.ui.lang.above_(u.l), th.accent, a.show == 3, "${p.graph.reach_users([i]).len() - 1}", galoa.ui.act.at(.Show, 3))
+        for users in [false, true] {
+            let l = if users { p.graph.users(i) } else { p.graph.next(i) }
+            if l.is_empty() { continue }
+            c.y += 12.0
+            c.tag(mut u, "${if users { galoa.ui.lang.used_by_(u.l) } else { galoa.ui.lang.uses_(u.l) }} · ${l.len()}")
+            for j in l { c.fact(mut u, galoa.engine.graph.short(p.graph.nodes[j].name), kind(p.graph, j, th), false, "", galoa.ui.act.at(.Decl, j)) }
+        }
+        let far: Vec<u64> = []
+        for e in n.far { if e < p.graph.ext.len() { far.push(e) } }
+        if !far.is_empty() {
+            c.y += 12.0
+            c.tag(mut u, galoa.ui.lang.from_mathlib_(u.l))
+            for k in 0..std.num.min(far.len(), 40) {
+                c.say(mut u, p.graph.ext[far[k]].name, galoa.ui.geom.mono(12), th.ink)
+                c.say(mut u, p.graph.ext[far[k]].module, galoa.ui.geom.text(11), th.dim)
+                c.y += 5.0
+            }
+        }
+    } else {
+        let live = p.graph.live()
+        let count: Vec<u64> = [0, 0, 0, 0]
+        for i in live { if p.graph.nodes[i].kind != "theorem" { count[3] += 1 } else { count[match p.graph.nodes[i].state { .Proven => 0, .Waiting => 1, .Open => 2 }] += 1 } }
+        c.fact(mut u, galoa.ui.lang.proven_(u.l), th.blue, false, "${count[0]}", galoa.ui.act.go(.Nothing))
+        c.fact(mut u, galoa.ui.lang.waiting_(u.l), th.amber, false, "${count[1]}", galoa.ui.act.go(.Nothing))
+        c.fact(mut u, galoa.ui.lang.open_(u.l), th.red, false, "${count[2]}", galoa.ui.act.go(.Nothing))
+        c.fact(mut u, galoa.ui.lang.defs_(u.l), th.green, false, "${count[3]}", galoa.ui.act.go(.Nothing))
+        c.y += 14.0
+        c.tag(mut u, galoa.ui.lang.colour_(u.l))
+        for i in 0..3u64 { c.fact(mut u, galoa.ui.lang.shades_(u.l, i), if a.shade == i { th.accent } else { th.off }, a.shade == i, "", galoa.ui.act.at(.Shade, i)) }
+        c.y += 8.0
+        u.toggle(galoa.ui.geom.rc(c.x - 16.0, c.y, c.w + 32.0, 44.0), galoa.ui.lang.show_dead_(u.l), "dead", a.dead, galoa.ui.act.go(.Dead))
+        c.y += 58.0
+        c.tag(mut u, galoa.ui.lang.th_(u.l))
+        for i in live { if p.graph.nodes[i].kind == "theorem" { c.fact(mut u, galoa.engine.graph.short(p.graph.nodes[i].name), if p.graph.nodes[i].state == .Proven { th.blue } else { state(p.graph, i, th) }, false, "", galoa.ui.act.at(.Decl, i)) } }
+    }
+    u.c.unclip(old)
+    if a.scroll(r, "facts", c.y - top + 32.0) != up { u.m.busy = true }
+    a.bar(mut u, r, "facts", false)
+}
+fn galoa.ui.app.App.council(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    let w = std.num.min(r.w() - 72.0, 760.0)
+    let x = r.x + (r.w() - w) / 2.0
+    let at = r.x + 24.0
+    for i in p.path() {
+        let done = i < p.stage
+        let now = i == p.stage && p.settled
+        if i > 0 {
+            u.put("·", galoa.ui.geom.text(13), galoa.ui.geom.rc(at, r.y, 14.0, 40.0), 0.5, th.dim)
+            at += 18.0
+        }
+        let dot = galoa.ui.geom.rc(at, r.y + 17.0, 7.0, 7.0)
+        if done || now { u.c.fill(dot, 3.5, if done { th.on } else { th.accent }) } else { u.c.frame(dot, 3.5, 1.0, th.dim) }
+        let l = u.c.lay(galoa.ui.lang.stages_(u.l, i), if now { galoa.ui.geom.med(13) } else { galoa.ui.geom.text(13) }, 200.0, 1)
+        u.c.draw(l, at + 13.0, r.y + (40.0 - l.h) / 2.0, if done || now { th.ink } else { th.dim })
+        let q = galoa.ui.geom.rc(at - 4.0, r.y + 4.0, l.w + 21.0, 32.0)
+        if p.settled { u.zone(q, galoa.ui.act.Act { k: .Step, i, s: p.id.clone() }) }
+        at = q.r
+    }
+    if p.settled && p.stage < 6 { let _ = u.pill(r.r - 14.0, r.y + 6.0, if p.running { galoa.ui.lang.stop_(u.l) } else { galoa.ui.lang.run_(u.l) }, false, galoa.ui.act.on(if p.running { .Halt } else { .Go }, p.id)) }
+    u.c.fill(galoa.ui.geom.rc(r.x, r.y + 40.0, r.w(), 1.0), 0.0, th.line)
+    let ww = std.num.min(r.w() - 60.0, 760.0)
+    let low = a.writer(mut u, r, r.x + (r.w() - ww) / 2.0, ww)
+    let v = galoa.ui.geom.R { y: r.y + 41.0, b: low - 4.0, ..r }
+    if p.log.is_empty() && p.error.is_empty() {
+        u.put(galoa.ui.lang.empty_(u.l), galoa.ui.geom.text(15), v, 0.5, th.dim)
+        return
+    }
+    let up = a.up.lookup("log") ?? 0.0
+    let old = u.c.clip(v)
+    let y = v.b - 8.0 + up
+    let long: f32 = 16.0
+    let rows: Vec<galoa.engine.project.Line> = []
+    if !p.error.is_empty() { rows.push(galoa.engine.project.Line { text: galoa.ui.lang.error(u.l, p.error) }) }
+    for i in 0..std.num.min(p.log.len(), 160) { rows.push(p.log[p.log.len() - 1 - i].clone()) }
+    let blank = galoa.engine.project.Project {}
+    for m in rows {
+        let raw = galoa.engine.util.among(m.kind, "lean draw tidy marks write search read")
+        let lines: Vec<str> = []
+        for l in galoa.engine.util.lines(if m.kind.is_empty() { galoa.ui.lang.error(u.l, m.text) } else { m.text }) { if lines.len() < 14 && !galoa.engine.util.trim(l).is_empty() { lines.push(l.clone()) } }
+        let s = std.text.join(lines, "\n")
+        let c = match m.kind {
+            "pass" => th.on
+            "" | "wrong" | "draw" => th.red
+            "lean" => if s.contains(": error:") { th.red } else { th.accent }
+            "grade" | "steer" => th.amber
+            _ => th.accent
+        }
+        let k = if raw { a.code(mut u, blank, s, 12.0, w - 24.0, []) } else { a.prose(mut u, s, 0, 14.0, w - 24.0) }
+        let lh = a.laid[k].rich.h
+        let h = lh + (if m.who.is_empty() { 18.0f32 } else { 40.0f32 })
+        y -= h + 8.0
+        long += h + 8.0
+        if y > v.b || y + h < v.y { continue }
+        let q = galoa.ui.geom.rc(x, y, w, h)
+        u.c.fill(q, 10.0, th.card)
+        u.c.fill(galoa.ui.geom.rc(x, y + 10.0, 3.0, h - 20.0), 1.5, c)
+        if !m.who.is_empty() {
+            let n = u.line(galoa.ui.lang.who(u.l, m.who), galoa.ui.geom.med(13), galoa.ui.geom.rc(x + 14.0, y + 8.0, w * 0.6, 18.0), 0.0, th.ink)
+            u.put(galoa.ui.lang.kind(u.l, m.kind), galoa.ui.geom.text(12), galoa.ui.geom.rc(x + n + 24.0, y + 8.0, w * 0.35, 18.0), 0.0, c)
+        }
+        let look = galoa.ui.kit.same(a.laid[k].rich, th.ink)
+        u.rich(a.laid[k].rich, x + 14.0, q.b - 8.0 - lh, if m.who.is_empty() { c } else { th.ink }, v, look)
+    }
+    u.c.unclip(old)
+    if a.scroll(v, "log", long) != up { u.m.busy = true }
+    a.bar(mut u, v, "log", true)
+}
+fn galoa.ui.app.App.logs(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    let v = galoa.ui.geom.rc(r.x, r.y, r.w(), r.h() - 12.0)
+    if a.rows.is_empty() {
+        u.put(galoa.ui.lang.empty_(u.l), galoa.ui.geom.text(15), v, 0.5, th.dim)
+        return
+    }
+    let up = a.up.lookup("rows") ?? 0.0
+    let x = r.x + 18.0
+    let w = r.w() - 40.0
+    let old = u.c.clip(v)
+    let y = v.b - 8.0 + up
+    let long: f32 = 16.0
+    for i in 0..a.rows.len() {
+        let k = a.rows.len() - 1 - i
+        let l = u.c.lay(a.rows[k].text, galoa.ui.geom.mono(11), w - 66.0, 4)
+        let h = l.h + 24.0
+        y -= h
+        long += h
+        if y > v.b || y + h < v.y { continue }
+        u.put(a.rows[k].clock(), galoa.ui.geom.mono(11), galoa.ui.geom.rc(x, y, 62.0, 16.0), 0.0, th.dim)
+        u.put(a.rows[k].who, galoa.ui.geom.med(12), galoa.ui.geom.rc(x + 66.0, y, w - 66.0, 16.0), 0.0, th.accent)
+        u.c.draw(l, x + 66.0, y + 17.0, th.ink)
+    }
+    u.c.unclip(old)
+    if a.scroll(v, "rows", long) != up { u.m.busy = true }
+    a.bar(mut u, v, "rows", true)
+    let _ = u.pill(v.r - 18.0, v.y + 12.0, galoa.ui.lang.copy_(u.l), false, galoa.ui.act.go(.Copy))
+}
+fn galoa.ui.app.App.lean(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    if p.code.is_empty() {
+        u.put(galoa.ui.lang.empty_(u.l), galoa.ui.geom.text(15), r, 0.5, th.dim)
+        return
+    }
+    let hot = a.hot()
+    let left: f32 = 64.0
+    let k = a.code(mut u, p, p.code, 13.0, r.w() - left - 40.0, [])
+    let up = a.scroll(r, "code", a.laid[k].rich.h + 40.0)
+    let y0 = r.y + 18.0 - up
+    let old = u.c.clip(r)
+    let n = a.laid[k].tops.len()
+    for i in 0..p.graph.nodes.len() {
+        let from = std.num.max(p.graph.nodes[i].from, 1) - 1
+        let to = p.graph.nodes[i].to
+        if from >= n || to >= n { continue }
+        let q = galoa.ui.geom.R { x: r.x + 6.0, y: std.num.max(y0 + a.laid[k].tops[from], r.y), r: r.r - 16.0, b: std.num.min(y0 + a.laid[k].tops[to], r.b) }
+        if q.y >= q.b { continue }
+        if decl(hot, i) { u.c.fill(q, 6.0, galoa.ui.canvas.fade(kind(p.graph, i, th), 0.1)) }
+        u.c.fill(galoa.ui.geom.rc(r.x + left - 12.0, q.y, 3.0, q.h()), 1.5, if p.graph.nodes[i].used && p.graph.nodes[i].same is .None { state(p.graph, i, th) } else { th.off })
+        u.zone(galoa.ui.geom.R { r: r.x + left, ..q }, galoa.ui.act.at(.Decl, i))
+    }
+    for i in 0..n - 1 {
+        let y = a.laid[k].tops[i]
+        if y0 + y + 20.0 > r.y && y0 + y < r.b { u.put("${i + 1}", galoa.ui.geom.mono(12), galoa.ui.geom.rc(r.x, y0 + y, left - 22.0, 20.0), 1.0, th.dim) }
+    }
+    let look = looks(a.laid[k].rich, p, th, hot)
+    u.rich(a.laid[k].rich, r.x + left, y0, th.ink, r, look)
+    u.c.unclip(old)
+    let _ = u.pill(r.r - 18.0, r.y + 12.0, galoa.ui.lang.copy_(u.l), false, galoa.ui.act.go(.Copy))
+    a.bar(mut u, r, "code", false)
+}

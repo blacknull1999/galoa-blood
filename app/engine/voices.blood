@@ -1,0 +1,31 @@
+namespace galoa.engine.voices
+
+pub fn names() -> Vec<(str, str)> {
+    [
+        ("Adam bựa", "Nam Bắc"),
+        ("Trúc Ly", "Nữ Bắc"),
+        ("Anh Khôi", "Nam Bắc"),
+        ("Mai Anh", "Nữ Bắc"),
+        ("Minh Quân Pro", "Nam Bắc"),
+        ("Thùy Dung", "Nữ Nam"),
+        ("Thiền Tâm Đức", "Nam Bắc"),
+        ("Ngọc Huyền", "Nữ Bắc"),
+        ("Quang Sơn", "Nam Trung"),
+        ("Ngọc Trân", "Nữ Trung"),
+        ("Minh Đức", "Nam Bắc"),
+        ("Phạm Tuyên", "Nam Bắc"),
+        ("Thái Sơn", "Nam Nam"),
+        ("Xuân Vĩnh", "Nam Bắc"),
+        ("Thanh Bình", "Nam Bắc"),
+        ("Ngọc Linh", "Nữ Bắc"),
+        ("Đoan Trang", "Nữ Bắc"),
+        ("Thục Đoan", "Nữ Nam"),
+        ("Minh Triết", "Nam Nam"),
+        ("Mỹ Duyên", "Nữ Nam"),
+        ("Quỳnh Anh", "Nữ Bắc"),
+        ("Đức Trí", "Nam Nam"),
+        ("Kim Thanh", "Nữ Nam"),
+        ("Adam", "Nam Nam"),
+        ("Mạnh Dũng", "Nam Bắc")
+    ]
+}

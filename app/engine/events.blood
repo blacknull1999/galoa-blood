@@ -1,0 +1,32 @@
+namespace galoa.engine.events
+
+@derive(Copy, Eq)
+pub enum Link { Ready, Missing, Out }
+@derive(Eq)
+pub struct Pick { pub cli: u64 = 0, pub model: str = "", pub base: str = "", pub key: bool = false }
+pub enum Tweak { Cli(u64), Model(str), Base(str), Key(str), More, Less }
+@derive(Eq)
+pub struct Row { pub at: u64, pub who: str, pub text: str }
+@derive(Copy, Eq)
+pub enum Step { Open, Listen, Think, Speak }
+@derive(Eq)
+pub struct State { pub step: Step, pub level: u32 = 0, pub text: str = "" }
+
+pub enum Cmd {
+    Answer(str), Update, Install, Uninstall, Save(galoa.engine.json.V)
+    Load, New(str, u64, Vec<str>)
+    Go(str), Put(galoa.engine.project.Project), Halt(str), Say(str, str, Vec<str>), Tell(str, u64), Delete(str), Export(str, Vec<u8>)
+    Key(u64, str), Agent(u64, Tweak), Repair(u64), Attach, Mic(bool), Voice(Option<u64>), Speech(bool), Who(u64), Call(Option<str>, u64), Hush, HangUp, Lean(bool), Web(bool), Online(bool), Polish(bool)
+}
+pub enum Event {
+    Web(bool, str), Online(bool), Polish(bool), Sheet(str, bool, u64, Vec<u8>), Updated, Log(Vec<Row>), Saved, Failed(str), Quit, Project(galoa.engine.project.Project), Gone(str)
+    Ai(Vec<Pick>), Cli(Vec<Link>), Models(Vec<Vec<str>>), Picked(Vec<str>), Note(str), Heard(str), Mic(Option<u64>, Option<u32>, bool), Speech(bool, Option<u32>, u64), Live(Option<State>), Lean(bool, Option<u32>)
+}
+pub const MOST: u64 = 4
+pub const KEEP: u64 = 500
+pub fn tool_names() -> Vec<str> { ["Claude Code", "Codex", "Hermes"] }
+fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+pub fn Row.clock(r: Row) -> str {
+    let s = r.at % 86400
+    "${two(s / 3600)}:${two(s / 60 % 60)}:${two(s % 60)}"
+}

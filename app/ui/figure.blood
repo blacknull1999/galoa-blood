@@ -1,0 +1,166 @@
+namespace galoa.ui.figure
+
+pub const SIDE: f32 = 400.0
+fn starts(p: galoa.engine.project.Project) -> Vec<u64> {
+    let o: Vec<u64> = []
+    let n: u64 = 0
+    for g in p.geo {
+        o.push(n)
+        n += g.rows.len()
+    }
+    move o
+}
+pub fn trace(mut u: galoa.ui.kit.Ui, m: galoa.engine.project.Mark, at: (f32, f32), k: f32, c: u32, w: f32) {
+    let p: Vec<(f32, f32)> = []
+    let i: u64 = 0
+    while i + 1 < m.at.len() {
+        p.push((at.0 + m.at[i] * k, at.1 + m.at[i + 1] * k))
+        i += 2
+    }
+    if m.at.len() == 3 {
+        let r = m.at[2] * k + w / 2.0
+        u.c.frame(galoa.ui.geom.rc(p[0].0 - r, p[0].1 - r, r * 2.0, r * 2.0), r, w, c)
+    } else if m.at.len() == 4 && m.look == 2 {
+        let a = p[0]
+        let b = p[1]
+        let n = std.num.max((b.0 - a.0).hypot(b.1 - a.1) / 7.0, 1.0).to_u64()
+        for i in 0..n {
+            let s = i.to_f32() / n.to_f32()
+            let e = (i.to_f32() + 0.45) / n.to_f32()
+            u.c.stroke((a.0 + (b.0 - a.0) * s, a.1 + (b.1 - a.1) * s), (a.0 + (b.0 - a.0) * e, a.1 + (b.1 - a.1) * e), w, c)
+        }
+    } else if m.at.len() == 4 { u.c.stroke(p[0], p[1], w, c) } else {
+        u.c.area([p[0], p[1], p[2]], galoa.ui.canvas.fade(c, 0.16))
+        u.c.stroke(p[0], p[1], w, c)
+        u.c.stroke(p[1], p[2], w, c)
+        u.c.stroke(p[2], p[0], w, c)
+    }
+}
+pub fn galoa.ui.app.App.geometry(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, r: galoa.ui.geom.R, p: galoa.engine.project.Project) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    let from = starts(p)
+    let side = (r.w() * 0.42).clamp(260.0, 480.0)
+    let v = galoa.ui.geom.rc(r.x, r.y, r.w() - side, r.h())
+    let h = a.hot()
+    let hot: Option<u64> = if h.k == .Decl { .Some(h.i) } else { .None }
+    let up = a.held_up("read")
+    let w = std.num.min(v.w() - 60.0, 660.0)
+    let c = galoa.ui.view.Col { x: v.x + (v.w() - w) / 2.0, w, y: v.y + 30.0 - up, view: v }
+    let top = c.y
+    let eq: u64 = galoa.ui.rich.BARE
+    a.marks = []
+    let old = u.c.clip(v)
+    a.titles(mut u, mut c, p)
+    c.head(mut u, galoa.ui.lang.problem_(u.l), th.ink)
+    eq = a.told(mut u, mut c, if p.text.intro.is_empty() { p.input } else { p.text.intro }, 17.0, eq, p, false)
+    for k in p.text.cards {
+        c.head(mut u, galoa.ui.lang.result_(u.l), th.ink)
+        eq = a.told(mut u, mut c, k.text, 17.0, eq, p, false)
+    }
+    for k in p.text.proof {
+        c.head(mut u, galoa.ui.lang.proof_(u.l), th.ink)
+        eq = a.told(mut u, mut c, k.text, 17.0, eq, p, false)
+    }
+    for n in 0..p.geo.len() {
+        if p.geo[n].rows.is_empty() { continue }
+        let many = if p.geo.len() > 1 { " ${n + 1}: ${galoa.ui.lang.claim(u.l, p.geo[n].goal)}" } else { "" }
+        c.head(mut u, "${galoa.ui.lang.steps_(u.l)}$many", th.ink)
+        a.marks.push((from[n], c.y - top))
+        for j in 0..p.geo[n].rows.len() {
+            let i = from[n] + j
+            let s = p.geo[n].rows[j].clone()
+            let why = if s.uses.is_empty() { galoa.ui.lang.rule(u.l, s.rule) } else { "${galoa.ui.lang.rule(u.l, s.rule)} · ${galoa.ui.lang.claim(u.l, s.uses)}" }
+            let l = u.c.lay(galoa.ui.lang.claim(u.l, s.claim), galoa.ui.geom.serif(16), c.w - 44.0, 9)
+            let b = u.c.lay(why, galoa.ui.geom.text(12), c.w - 44.0, 9)
+            let q = galoa.ui.geom.rc(c.x - 8.0, c.y, c.w + 16.0, l.h + b.h + 12.0)
+            if q.b > v.y && q.y < v.b {
+                let goal = s.rule == "goal"
+                if goal { u.c.fill(q, 7.0, galoa.ui.canvas.fade(th.on, 0.1)) }
+                if hot == .Some(i) { u.c.fill(q, 7.0, galoa.ui.canvas.fade(th.accent, 0.12)) }
+                u.put(s.no, galoa.ui.geom.text(12), galoa.ui.geom.rc(c.x - 4.0, c.y + 5.0, 32.0, l.step), 1.0, if goal { th.green } else { th.dim })
+                u.c.draw(l, c.x + 40.0, c.y + 5.0, if goal { th.green } else { th.ink })
+                u.c.draw(b, c.x + 40.0, c.y + 6.0 + l.h, th.dim)
+                u.zone(galoa.ui.geom.R { y: std.num.max(q.y, v.y), b: std.num.min(q.b, v.b), ..q }, galoa.ui.act.at(.Decl, i))
+            }
+            c.y = q.b
+        }
+    }
+    c.y += 60.0
+    u.c.unclip(old)
+    if a.scroll(v, "read", c.y - top + 30.0) != up { u.m.busy = true }
+    a.bar(mut u, v, "read", false)
+    a.figure_side(mut u, galoa.ui.geom.rc(v.r, r.y, side, r.h()), p, from, hot, side)
+}
+fn galoa.ui.app.App.figure_side(mut a: galoa.ui.app.App, mut u: galoa.ui.kit.Ui, q: galoa.ui.geom.R, p: galoa.engine.project.Project, from: Vec<u64>, hot: Option<u64>, side: f32) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+
+    u.c.fill(galoa.ui.geom.rc(q.x, q.y, 1.0, q.h()), 0.0, th.line)
+    let mine: Option<u64> = if hot is .Some(_) { hot } else { a.pick }
+    let n: u64 = 0
+    if mine is .Some(i) { for k in 0..from.len() { if from[k] <= i { n = k } } }
+    if n >= p.geo.len() {
+        u.put(galoa.ui.lang.empty_(u.l), galoa.ui.geom.text(14), q, 0.5, th.dim)
+        return
+    }
+    let y = q.y
+    if p.geo.len() > 1 {
+        let x = q.x + 14.0
+        for i in 0..std.num.min(from.len(), 9) {
+            let b = galoa.ui.geom.rc(x, q.y + 10.0, 30.0, 26.0)
+            if i == n { u.c.fill(b, 13.0, th.off) } else if u.over(b) { u.c.fill(b, 13.0, th.hover) }
+            u.put("${i + 1}", galoa.ui.geom.med(13), b, 0.5, th.ink)
+            u.zone(b, galoa.ui.act.at(.Jump, from[i]))
+            x = b.r + 4.0
+        }
+        y += 36.0
+    }
+    if !p.geo[n].dots.is_empty() {
+        let k = std.num.min((side - 24.0) / SIDE, q.h() * 0.62 / SIDE)
+        let lit: Vec<galoa.engine.project.Mark> = []
+        if hot is .Some(i) { if i >= from[n] && i - from[n] < p.geo[n].rows.len() { lit = p.geo[n].rows[i - from[n]].marks.clone() } }
+        shape(mut u, p.geo[n], (q.x + (side - SIDE * k) / 2.0, y + 6.0), k, lit, galoa.ui.geom.rc(q.x + 1.0, y, side - 1.0, SIDE * k + 12.0))
+        y += SIDE * k + 12.0
+        u.c.fill(galoa.ui.geom.rc(q.x, y, side, 1.0), 0.0, th.line)
+    }
+    let v = galoa.ui.geom.R { x: q.x + 1.0, y: y + 1.0, ..q }
+    let up = a.up.lookup("info") ?? 0.0
+    let old = u.c.clip(v)
+    let c = galoa.ui.view.Col { x: q.x + 18.0, w: side - 36.0, y: v.y + 14.0 - up, view: v }
+    let top = c.y
+    let extra: Vec<str> = []
+    for e in p.geo[n].extra { extra.push("${e.0}: ${e.1}") }
+    c.listed(mut u, galoa.ui.lang.given_(u.l), p.geo[n].given, th.ink)
+    c.listed(mut u, galoa.ui.lang.extra_(u.l), extra, th.amber)
+    c.listed(mut u, galoa.ui.lang.to_prove_(u.l), [p.geo[n].goal.clone()], th.green)
+    u.c.unclip(old)
+    if a.scroll(v, "info", c.y - top + 24.0) != up { u.m.busy = true }
+    a.bar(mut u, v, "info", false)
+}
+fn galoa.ui.view.Col.listed(mut c: galoa.ui.view.Col, mut u: galoa.ui.kit.Ui, name: str, l: Vec<str>, ink: u32) needs { std.sys.Env, std.sys.Fs } {
+    if l.is_empty() { return }
+    c.tag(mut u, name)
+    for s in l {
+        c.say(mut u, galoa.ui.lang.claim(u.l, s), galoa.ui.geom.serif(15), ink)
+        c.y += 3.0
+    }
+    c.y += 12.0
+}
+fn shape(mut u: galoa.ui.kit.Ui, g: galoa.engine.project.Part, at: (f32, f32), k: f32, lit: Vec<galoa.engine.project.Mark>, view_: galoa.ui.geom.R) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    let old = u.c.clip(view_)
+    for m in g.marks {
+        let c = if m.look == 0 { th.ink } else if m.look == 3 { th.amber } else if m.look == 4 { th.on } else { galoa.ui.canvas.blend(th.bg, th.dim, 0.6) }
+        let w: f32 = if m.look == 0 || m.look == 3 { 1.4 } else if m.look == 4 { 2.4 } else { 1.1 }
+        trace(mut u, m, at, k, if lit.is_empty() || m.look == 4 { c } else { galoa.ui.canvas.blend(th.bg, c, 0.45) }, w)
+    }
+    for m in lit { trace(mut u, m, at, k, th.accent, 2.6) }
+    for d in g.dots {
+        let x = at.0 + d.x * k
+        let y = at.1 + d.y * k
+        let c = if d.new { th.amber } else { th.ink }
+        u.c.fill(galoa.ui.geom.rc(x - 4.5, y - 4.5, 9.0, 9.0), 4.5, th.bg)
+        u.c.fill(galoa.ui.geom.rc(x - 3.2, y - 3.2, 6.4, 6.4), 3.2, c)
+        u.put(d.name, galoa.ui.geom.Font { size: 15, face: 3 }, galoa.ui.geom.rc(x + d.tx - d.x - 25.0, y + d.ty - d.y - 12.0, 50.0, 24.0), 0.5, c)
+    }
+    u.c.unclip(old)
+}
