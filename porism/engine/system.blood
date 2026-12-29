@@ -1,0 +1,250 @@
+namespace porism.system
+
+pub const DIR: u64 = 0
+pub const LOG: u64 = 1
+pub const LEN: u64 = 2
+pub const SQR: u64 = 3
+pub const MAXT: u64 = 28
+
+@derive(Copy, Eq)
+pub struct Term {
+    pub v: u32
+    pub c: i32
+}
+
+@derive(Copy)
+pub struct Rel {
+    pub sys: u64
+    pub n: u64
+    pub t: [Term; 28]
+}
+
+const EMPTY: [Term; 28] = [Term { v: 0, c: 0 }; 28]
+
+pub fn Rel.new(sys: u64) -> Rel { Rel { sys, n: 0, t: EMPTY } }
+
+pub fn Rel.terms(r: Rel) -> Vec<Term> {
+    let out: Vec<Term> = Vec.with_capacity(r.n)
+    for i in 0..r.n { out.push(r.t[i]) }
+    out
+}
+
+pub const NOWHERE: u64 = 18446744073709551615
+
+pub fn Rel.put(mut r: Rel, v: u64, c: i64) {
+    if v == NOWHERE || c == 0 { return }
+    for i in 0..r.n {
+        if r.t[i].v == v {
+            r.t[i].c += c.to_i32()
+            if r.t[i].c == 0 {
+                r.t[i] = r.t[r.n - 1]
+                r.n -= 1
+            }
+            return
+        }
+    }
+    r.t[r.n] = Term { v: v.to_u32(), c: c.to_i32() }
+    r.n += 1
+}
+
+pub struct System {
+    pub nv: u64
+    pub nf: u64
+    stride: u64
+    pub x: Vec<u64>
+    basis: Vec<u64>
+    nz: Vec<i64>
+}
+
+pub fn System.fixed(x: [u64]) -> System { System { nv: x.len(), nf: 0, stride: 0, x: x.to_vec(), basis: [], nz: [] } }
+
+pub fn System.wider(s: System, nv: u64) -> System {
+    let stride = s.nf + nv - s.nv
+    let to = System { nv: s.nv, nf: s.nf, stride, x: Vec.with_capacity(nv), basis: Vec.with_capacity(stride * nv), nz: Vec.with_capacity(stride) }
+    for v in 0..s.nv {
+        for k in 0..s.nf { to.basis.push(s.basis[v * s.stride + k]) }
+        for _ in s.nf..stride { to.basis.push(0) }
+        to.x.push(s.x[v])
+    }
+    for k in 0..s.nf { to.nz.push(s.nz[k]) }
+    to
+}
+
+pub fn System.grow(mut s: System, nv: u64, mut rng: u64) {
+    let new = nv - s.nv
+    if s.nf + new > s.stride { s = s.wider(nv) }
+    while s.basis.len() < nv * s.stride { s.basis.push(0) }
+    s.nz.truncate(s.nf)
+    for v in 0..s.nv {
+        for k in s.nf..(s.nf + new) { s.basis[v * s.stride + k] = 0 }
+    }
+    for v in s.nv..nv {
+        for k in 0..s.stride { s.basis[v * s.stride + k] = 0 }
+        s.basis[v * s.stride + s.nf] = 1
+        s.nz.push(1)
+        s.nf += 1
+        s.x.push(porism.field.random(mut rng))
+    }
+    s.nv = nv
+}
+
+pub fn System.eval(s: System, r: Rel) -> u64 {
+    let sum: u64 = 0
+    for i in 0..r.n { sum = porism.field.add(sum, porism.field.scale(s.x[r.t[i].v.to_u64()], r.t[i].c.to_i64())) }
+    sum
+}
+
+priv fn cut(mut s: System, g: Vec<u64>, value: u64) {
+    let idx: Vec<u64> = []
+    let piv = NOWHERE
+    for k in 0..s.nf {
+        if g[k] != 0 {
+            idx.push(k)
+            if piv == NOWHERE || s.nz[k] < s.nz[piv] { piv = k }
+        }
+    }
+    if piv == NOWHERE { return }
+    let last = s.nf - 1
+    let inv = porism.field.inv(g[piv])
+    for v in 0..s.nv {
+        let at = v * s.stride
+        let head = s.basis[at + piv]
+        if head != 0 {
+            let f = porism.field.mul(head, inv)
+            for k in idx {
+                let old = s.basis[at + k]
+                let now = porism.field.sub(old, porism.field.mul(f, g[k]))
+                s.basis[at + k] = now
+                if now != 0 { s.nz[k] += 1 }
+                if old != 0 { s.nz[k] -= 1 }
+            }
+            s.x[v] = porism.field.sub(s.x[v], porism.field.mul(f, value))
+        }
+        s.basis[at + piv] = s.basis[at + last]
+    }
+    s.nz[piv] = s.nz[last]
+    s.nf = last
+}
+
+pub fn System.add(mut s: System, r: Rel, value: u64) {
+    let g: Vec<u64> = Vec.filled(s.nf, 0)
+    for i in 0..r.n {
+        let at = r.t[i].v.to_u64() * s.stride
+        for k in 0..s.nf {
+            let b = s.basis[at + k]
+            if b != 0 { g[k] = porism.field.add(g[k], porism.field.scale(b, r.t[i].c.to_i64())) }
+        }
+    }
+    cut(mut s, g, value)
+}
+
+struct Echelon {
+    width: u64
+    stride: u64
+    rows: Vec<u64>
+    lead: Vec<u64>
+}
+
+priv fn start(mut e: Echelon, s: System, v: u64) -> u64 {
+    let at = e.lead.len() * e.stride
+    e.rows.truncate(at)
+    for k in 0..s.nf { e.rows.push(s.basis[v * s.stride + k]) }
+    for _ in s.nf..e.stride { e.rows.push(0) }
+    at
+}
+
+priv fn reduce(mut e: Echelon) -> bool {
+    let at = e.lead.len() * e.stride
+    for i in 0..e.lead.len() {
+        let c = e.rows[at + e.lead[i]]
+        if c == 0 { continue }
+        for k in 0..e.stride {
+            let b = e.rows[i * e.stride + k]
+            if b != 0 { e.rows[at + k] = porism.field.sub(e.rows[at + k], porism.field.mul(c, b)) }
+        }
+    }
+    let lead: u64 = 0
+    while lead < e.width && e.rows[at + lead] == 0 { lead += 1 }
+    if lead == e.width { return false }
+    let inv = porism.field.inv(e.rows[at + lead])
+    for k in 0..e.stride {
+        if e.rows[at + k] != 0 { e.rows[at + k] = porism.field.mul(e.rows[at + k], inv) }
+    }
+    e.lead.push(lead)
+    true
+}
+
+pub fn System.frame(s: System) -> Vec<u64> {
+    let frame: Vec<u64> = []
+    let e = Echelon { width: s.nf, stride: s.nf, rows: [], lead: [] }
+    for v in 0..s.nv {
+        if frame.len() == s.nf { break }
+        start(mut e, s, v)
+        if reduce(mut e) { frame.push(v) }
+    }
+    frame
+}
+
+pub fn System.gain(_s: System, frame: Vec<u64>, big: System) -> u64 {
+    let e = Echelon { width: big.nf, stride: big.nf, rows: [], lead: [] }
+    let n: u64 = 0
+    for v in frame {
+        start(mut e, big, v)
+        if !reduce(mut e) { n += 1 }
+    }
+    n
+}
+
+pub fn System.learn(mut s: System, frame: Vec<u64>, big: System) -> u64 {
+    let width = big.nf
+    let e = Echelon { width, stride: width + s.nf, rows: [], lead: [] }
+    let gain: u64 = 0
+    for i in 0..frame.len() {
+        let at = start(mut e, big, frame[i])
+        e.rows[at + width + i] = 1
+        if reduce(mut e) { continue }
+        gain += 1
+        let g: Vec<u64> = Vec.filled(s.nf, 0)
+        let value: u64 = 0
+        for j in 0..frame.len() {
+            let w = e.rows[at + width + j]
+            if w == 0 { continue }
+            let v = frame[j]
+            for k in 0..s.nf {
+                let b = s.basis[v * s.stride + k]
+                if b != 0 { g[k] = porism.field.add(g[k], porism.field.mul(w, b)) }
+            }
+            value = porism.field.add(value, porism.field.mul(w, porism.field.sub(s.x[v], big.x[v])))
+        }
+        cut(mut s, g, value)
+    }
+    gain
+}
+
+test "a system learns what follows" {
+    let rng: u64 = 5
+    let s = System.fixed([0, 0])
+    s.grow(6, mut rng)
+    let small = s.wider(6)
+    let first = Rel.new(LOG)
+    first.put(2, 1)
+    first.put(3, -1)
+    let second = Rel.new(LOG)
+    second.put(3, 2)
+    second.put(4, -2)
+    for r in [first, second] {
+        let v = s.eval(r)
+        assert v != 0
+        s.add(r, v)
+        assert s.eval(r) == 0
+    }
+    let third = Rel.new(LOG)
+    third.put(2, 1)
+    third.put(4, -1)
+    assert s.eval(third) == 0 && s.nf == 2
+    let frame = small.frame()
+    assert frame.len() == 4 && small.gain(frame, s) == 2
+    assert small.learn(frame, s) == 2 && small.eval(third) == 0 && small.nf == 2
+    third.put(2, -1)
+    assert third.n == 1
+}

@@ -2,9 +2,13 @@ namespace porism.main
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args()
-    if args.len() < 2 || args[0] != "check" {
+    if args.len() < 2 || (args[0] != "check" && args[0] != "close") {
         std.sys.Stdio.eprintln("usage: porism check PROOF.json...")
         return 2
+    }
+    if args[0] == "close" {
+        for i in 1..args.len() { closed(args[i]) }
+        return 0
     }
     let failed: u8 = 0
     for i in 1..args.len() {
@@ -26,4 +30,32 @@ priv fn say(s: str) needs { std.sys.Stdio } {
 
 priv fn verdict(text: str) -> porism.check.Report fails { porism.text.Bad } {
     porism.check.check(porism.json.parse(text)?, .None, 0)?
+}
+
+priv fn closed(path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let text = std.sys.Fs.read_text(path) ?? ""
+    say("$path ${facts(text) catch { e => e.why.clone() }}\n")
+}
+
+priv fn facts(text: str) -> str fails { porism.text.Bad } {
+    let j = porism.json.parse(text)?
+    let words = match j.get("problem") { .Some(w) => w.string() ?? "", .None => "" }
+    let p = porism.problem.parse(words)?
+    let pts: Vec<porism.problem.Vec2> = []
+    for name in p.names {
+        if j.get("points") is .Some(all) {
+            if all.get(name) is .Some(at) {
+                if at is .List(l) { pts.push(porism.problem.Vec2 { x: l[0].number() ?? 0.0, y: l[1].number() ?? 0.0 }) }
+            }
+        }
+    }
+    let out = ""
+    for recording in [false, true] {
+        let f = porism.figure.load(p, pts, 3, 7, recording)
+        let done = f.close(p.goal, 60)
+        let sum: u64 = 0
+        for s in 0..4 { for x in f.sys[s].x { sum = porism.field.add(porism.field.mul(sum, 3), x) } }
+        out.push("$done ${f.added} ${f.level} ${f.bad} ${f.sys[0].nf} ${f.sys[1].nf} ${f.sys[2].nf} ${f.sys[3].nf} $sum ${f.steps.len()} ")
+    }
+    out
 }

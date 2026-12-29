@@ -100,3 +100,5 @@ test "the field" {
     }
     assert to_frac(mul(whole(-22), inv(7))) == .Some((-22, 7))
 }
+
+pub fn order(a: f64, b: f64) -> std.Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }

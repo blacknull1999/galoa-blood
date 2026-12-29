@@ -1,0 +1,287 @@
+namespace porism.table
+
+@derive(Copy, Eq)
+pub enum Pred {
+    Coll
+    Para
+    Perp
+    Cong
+    Eqangle
+    Eqratio
+    Cyclic
+    Midp
+    Simtri
+    Contri
+    Rconst
+    Aconst
+}
+
+@derive(Copy)
+pub struct Pattern {
+    pub pred: Pred
+    pub n: u64
+    pub a: [u64; 8]
+    pub x: i64
+    pub y: i64
+}
+
+pub const PATTERNS: [Pattern; 170] = [
+    Pattern { pred: Pred.Cong, n: 4, a: [0, 1, 0, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [0, 1, 0, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [0, 1, 0, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [0, 1, 0, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [0, 1, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [1, 2, 2, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Rconst, n: 4, a: [0, 1, 0, 2, 0, 0, 0, 0], x: 1, y: 2 },
+    Pattern { pred: Pred.Para, n: 4, a: [0, 1, 2, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Para, n: 4, a: [3, 2, 0, 1, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [3, 0, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Para, n: 4, a: [3, 2, 0, 1, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [3, 0, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Para, n: 4, a: [0, 1, 2, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [0, 1, 0, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [3, 0, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [3, 1, 0, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [0, 1, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Para, n: 4, a: [0, 1, 2, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Para, n: 4, a: [0, 3, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [0, 1, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [0, 1, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Para, n: 4, a: [0, 1, 2, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Para, n: 4, a: [0, 3, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [0, 1, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [0, 1, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Para, n: 4, a: [0, 1, 2, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Para, n: 4, a: [0, 3, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Para, n: 4, a: [0, 1, 2, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Para, n: 4, a: [0, 3, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [0, 1, 2, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [0, 2, 1, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [0, 1, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [1, 2, 2, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [0, 1, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [0, 1, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [0, 1, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [0, 1, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [0, 1, 2, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [0, 1, 2, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Para, n: 4, a: [0, 1, 2, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [0, 1, 2, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [1, 0, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [0, 1, 0, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [1, 0, 1, 2, 4, 3, 4, 5], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [2, 1, 2, 0, 2, 0, 2, 3], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [2, 1, 2, 3, 2, 3, 2, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Aconst, n: 3, a: [0, 1, 2, 0, 0, 0, 0, 0], x: -1, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [1, 0, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [0, 1, 0, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cyclic, n: 4, a: [1, 2, 3, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [0, 1, 2, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqratio, n: 8, a: [1, 0, 2, 0, 3, 4, 5, 6], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [0, 1, 0, 2, 4, 3, 4, 5], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [0, 1, 0, 2, 3, 4, 3, 5], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [1, 2, 1, 0, 3, 0, 3, 2], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [0, 1, 2, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [0, 1, 0, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [0, 1, 2, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [2, 1, 2, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [2, 1, 2, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [3, 1, 3, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [0, 1, 2, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [0, 2, 3, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [0, 1, 0, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [0, 2, 0, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [0, 1, 0, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [0, 2, 0, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [0, 1, 2, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [0, 2, 3, 1, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [0, 3, 1, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [1, 2, 1, 0, 1, 0, 1, 3], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [3, 1, 3, 0, 3, 0, 3, 2], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [2, 3, 2, 0, 2, 0, 2, 1], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [1, 2, 1, 0, 1, 0, 1, 3], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [3, 1, 3, 0, 3, 0, 3, 2], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [2, 3, 2, 0, 2, 0, 2, 1], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [4, 5, 4, 3, 4, 3, 4, 6], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [6, 4, 6, 3, 6, 3, 6, 5], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [5, 6, 5, 3, 5, 3, 5, 4], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [0, 5, 6, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [3, 0, 5, 6, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [1, 6, 4, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [3, 1, 6, 4, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [2, 4, 5, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [3, 2, 4, 5, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [3, 0, 3, 1, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [3, 1, 3, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [4, 5, 4, 3, 4, 3, 4, 6], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [6, 4, 6, 3, 6, 3, 6, 5], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [5, 6, 5, 3, 5, 3, 5, 4], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [0, 5, 6, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [3, 0, 5, 6, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [1, 6, 4, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [3, 1, 6, 4, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [2, 4, 5, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [3, 2, 4, 5, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [3, 0, 3, 1, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [3, 1, 3, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [0, 5, 6, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [0, 5, 0, 6, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [1, 6, 4, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [1, 6, 1, 4, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [2, 4, 5, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [2, 4, 2, 5, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [4, 0, 3, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [5, 1, 3, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [6, 2, 3, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [0, 5, 6, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [0, 5, 0, 6, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [1, 6, 4, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [1, 6, 1, 4, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [2, 4, 5, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [2, 4, 2, 5, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [3, 0, 3, 1, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [3, 1, 3, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [0, 1, 2, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [0, 3, 4, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [0, 1, 2, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Para, n: 4, a: [3, 0, 4, 5, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [0, 1, 2, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [0, 3, 4, 5, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Para, n: 4, a: [0, 1, 2, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Para, n: 4, a: [0, 4, 5, 6, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [0, 1, 2, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [0, 4, 5, 6, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [0, 1, 3, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [2, 3, 2, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [1, 3, 1, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [2, 3, 2, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [0, 2, 3, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [1, 2, 3, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [0, 2, 0, 1, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [1, 0, 1, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [0, 2, 4, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [1, 2, 4, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [3, 2, 3, 0, 3, 0, 3, 1], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [3, 0, 3, 1, 3, 1, 3, 4], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [3, 0, 3, 4, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [2, 0, 3, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [3, 1, 3, 4, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [2, 1, 3, 1, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [2, 0, 2, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [4, 1, 4, 5, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [0, 2, 0, 1, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [1, 4, 1, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [4, 0, 4, 5, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [6, 1, 6, 7, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [0, 4, 0, 1, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [1, 6, 1, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [4, 2, 4, 5, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [6, 3, 6, 7, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [2, 4, 2, 3, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [3, 6, 3, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [2, 4, 5, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [0, 3, 4, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [1, 3, 5, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [0, 1, 2, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [2, 0, 2, 1, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [0, 4, 6, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [1, 5, 6, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [7, 4, 7, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [3, 7, 2, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [3, 0, 3, 1, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [3, 1, 3, 2, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [3, 0, 4, 6, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Perp, n: 4, a: [3, 1, 5, 6, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Cong, n: 4, a: [4, 3, 4, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [1, 2, 3, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Coll, n: 3, a: [0, 1, 5, 0, 0, 0, 0, 0], x: 0, y: 0 },
+    Pattern { pred: Pred.Eqangle, n: 8, a: [2, 3, 2, 5, 0, 2, 0, 1], x: 0, y: 0 },
+]
+
+pub const FROM: [u64; 71] = [0, 0, 0, 0, 0, 0, 1, 2, 4, 6, 7, 8, 10, 12, 14, 15, 16, 19, 23, 27, 29, 31, 33, 35, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 57, 59, 61, 63, 65, 67, 70, 73, 76, 87, 98, 107, 115, 117, 119, 121, 123, 125, 127, 129, 133, 137, 141, 145, 153, 158, 166, 170]
+
+pub const MADE: [u64; 70] = [1, 3, 7, 15, 31, 7, 7, 7, 7, 7, 15, 15, 15, 15, 15, 15, 15, 15, 12, 8, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 15, 15, 15, 15, 1, 1, 1, 1, 1, 1, 1, 3, 3, 3, 3, 15, 7, 15, 3]
+
+pub const NARG: [u64; 70] = [1, 2, 3, 4, 5, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 3, 3, 3, 3, 3, 4, 4, 3, 3, 6, 4, 4, 4, 3, 3, 4, 4, 7, 6, 6, 4, 3, 3, 4, 4, 4, 4, 4, 4, 4, 7, 7, 7, 7, 5, 6, 6, 7, 7, 4, 4, 4, 5, 5, 6, 8, 6, 8, 6]
+
+pub const NUMBER: [u64; 70] = [99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 3, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99]
+
+pub const SKETCH: [porism.defs.Sketch; 70] = [porism.defs.Sketch.Free, porism.defs.Sketch.Free, porism.defs.Sketch.Free, porism.defs.Sketch.Quadrangle, porism.defs.Sketch.Pentagon, porism.defs.Sketch.Iso, porism.defs.Sketch.Right, porism.defs.Sketch.Risos, porism.defs.Sketch.Equilateral, porism.defs.Sketch.Triangle12, porism.defs.Sketch.Trapezoid, porism.defs.Sketch.Eqtrapezoid, porism.defs.Sketch.Eqtrapezoid, porism.defs.Sketch.Rtrapezoid, porism.defs.Sketch.Eqquadrangle, porism.defs.Sketch.Eqdia, porism.defs.Sketch.Rectangle, porism.defs.Sketch.Isquare, porism.defs.Sketch.Square, porism.defs.Sketch.Parallelogram, porism.defs.Sketch.Shift, porism.defs.Sketch.Eqtriangle, porism.defs.Sketch.Nsquare, porism.defs.Sketch.Psquare, porism.defs.Sketch.Line, porism.defs.Sketch.Opline, porism.defs.Sketch.Pline, porism.defs.Sketch.Tline, porism.defs.Sketch.TangentAt, porism.defs.Sketch.Bline, porism.defs.Sketch.Aline, porism.defs.Sketch.Bisector, porism.defs.Sketch.Amirror, porism.defs.Sketch.Sangle, porism.defs.Sketch.Circle, porism.defs.Sketch.Dia, porism.defs.Sketch.Circum, porism.defs.Sketch.Eqdistance, porism.defs.Sketch.Apollonius, porism.defs.Sketch.Aline2, porism.defs.Sketch.Eqangle3, porism.defs.Sketch.Eqangle2, porism.defs.Sketch.Midpoint, porism.defs.Sketch.Mirror, porism.defs.Sketch.Reflect, porism.defs.Sketch.Foot, porism.defs.Sketch.Circumcentre, porism.defs.Sketch.Circumcentre, porism.defs.Sketch.Orthocentre, porism.defs.Sketch.Incentre, porism.defs.Sketch.Excentre, porism.defs.Sketch.Incentre2, porism.defs.Sketch.Excentre2, porism.defs.Sketch.Centroid, porism.defs.Sketch.Ninepoints, porism.defs.Sketch.Ll, porism.defs.Sketch.Lp, porism.defs.Sketch.Lt, porism.defs.Sketch.Pp, porism.defs.Sketch.Tt, porism.defs.Sketch.Lc, porism.defs.Sketch.Cc, porism.defs.Sketch.Trisegment, porism.defs.Sketch.Trisect, porism.defs.Sketch.Tangent, porism.defs.Sketch.Cctangent0, porism.defs.Sketch.Cctangent, porism.defs.Sketch.ThreePEq, porism.defs.Sketch.TwoLOneC, porism.defs.Sketch.E5128]
+
+pub const NAMES: [str; 70] = ["free", "segment", "triangle", "quadrangle", "pentagon", "iso_triangle", "r_triangle", "risos", "ieq_triangle", "triangle12", "trapezoid", "eq_trapezoid", "iso_trapezoid", "r_trapezoid", "eq_quadrangle", "eqdia_quadrangle", "rectangle", "isquare", "square", "parallelogram", "shift", "eq_triangle", "nsquare", "psquare", "on_line", "on_opline", "on_pline", "on_tline", "lc_tangent", "on_bline", "on_aline", "angle_bisector", "angle_mirror", "s_angle", "on_circle", "on_dia", "on_circum", "eqdistance", "eqratio6", "on_aline2", "eqangle3", "eqangle2", "midpoint", "mirror", "reflect", "foot", "circle", "circumcenter", "orthocenter", "incenter", "excenter", "incenter2", "excenter2", "centroid", "ninepoints", "intersection_ll", "intersection_lp", "intersection_lt", "intersection_pp", "intersection_tt", "intersection_lc", "intersection_cc", "trisegment", "trisect", "tangent", "cc_tangent0", "cc_tangent", "3peq", "2l1c", "e5128"]
+
+pub fn definition(name: str) -> Option<u64> {
+    match name {
+        "free" => .Some(0)
+        "segment" => .Some(1)
+        "triangle" => .Some(2)
+        "quadrangle" => .Some(3)
+        "pentagon" => .Some(4)
+        "iso_triangle" => .Some(5)
+        "r_triangle" => .Some(6)
+        "risos" => .Some(7)
+        "ieq_triangle" => .Some(8)
+        "triangle12" => .Some(9)
+        "trapezoid" => .Some(10)
+        "eq_trapezoid" => .Some(11)
+        "iso_trapezoid" => .Some(12)
+        "r_trapezoid" => .Some(13)
+        "eq_quadrangle" => .Some(14)
+        "eqdia_quadrangle" => .Some(15)
+        "rectangle" => .Some(16)
+        "isquare" => .Some(17)
+        "square" => .Some(18)
+        "parallelogram" => .Some(19)
+        "shift" => .Some(20)
+        "eq_triangle" => .Some(21)
+        "nsquare" => .Some(22)
+        "psquare" => .Some(23)
+        "on_line" => .Some(24)
+        "on_opline" => .Some(25)
+        "on_pline" => .Some(26)
+        "on_tline" => .Some(27)
+        "lc_tangent" => .Some(28)
+        "on_bline" => .Some(29)
+        "on_aline" => .Some(30)
+        "angle_bisector" => .Some(31)
+        "angle_mirror" => .Some(32)
+        "s_angle" => .Some(33)
+        "on_circle" => .Some(34)
+        "on_dia" => .Some(35)
+        "on_circum" => .Some(36)
+        "eqdistance" => .Some(37)
+        "eqratio6" => .Some(38)
+        "on_aline2" => .Some(39)
+        "eqangle3" => .Some(40)
+        "eqangle2" => .Some(41)
+        "midpoint" => .Some(42)
+        "mirror" => .Some(43)
+        "reflect" => .Some(44)
+        "foot" => .Some(45)
+        "circle" => .Some(46)
+        "circumcenter" => .Some(47)
+        "orthocenter" => .Some(48)
+        "incenter" => .Some(49)
+        "excenter" => .Some(50)
+        "incenter2" => .Some(51)
+        "excenter2" => .Some(52)
+        "centroid" => .Some(53)
+        "ninepoints" => .Some(54)
+        "intersection_ll" => .Some(55)
+        "intersection_lp" => .Some(56)
+        "intersection_lt" => .Some(57)
+        "intersection_pp" => .Some(58)
+        "intersection_tt" => .Some(59)
+        "intersection_lc" => .Some(60)
+        "intersection_cc" => .Some(61)
+        "trisegment" => .Some(62)
+        "trisect" => .Some(63)
+        "tangent" => .Some(64)
+        "cc_tangent0" => .Some(65)
+        "cc_tangent" => .Some(66)
+        "3peq" => .Some(67)
+        "2l1c" => .Some(68)
+        "e5128" => .Some(69)
+        _ => .None
+    }
+}

@@ -1,0 +1,368 @@
+namespace porism.problem
+
+pub const MAXP: u64 = 64
+
+@derive(Copy, Eq, Default)
+pub struct Vec2 {
+    pub x: f64
+    pub y: f64
+}
+
+pub fn Vec2.plus(a: Vec2, b: Vec2) -> Vec2 { Vec2 { x: a.x + b.x, y: a.y + b.y } }
+pub fn Vec2.minus(a: Vec2, b: Vec2) -> Vec2 { Vec2 { x: a.x - b.x, y: a.y - b.y } }
+pub fn Vec2.by(a: Vec2, k: f64) -> Vec2 { Vec2 { x: a.x * k, y: a.y * k } }
+pub fn Vec2.dot(a: Vec2, b: Vec2) -> f64 { a.x * b.x + a.y * b.y }
+
+@derive(Copy, Eq)
+pub struct Call {
+    pub def: u64
+    pub narg: u64
+    pub arg: [u64; 12]
+    pub num: i64
+}
+
+pub fn Call.sketch(c: Call) -> porism.defs.Sketch { porism.table.SKETCH[c.def] }
+pub fn Call.name(c: Call) -> str { porism.table.NAMES[c.def].clone() }
+
+pub struct Clause {
+    pub first: u64
+    pub npt: u64
+    pub calls: Vec<Call>
+    pub fixed: Vec<Vec2>
+}
+
+@derive(Copy, Eq)
+pub struct Fact {
+    pub pred: porism.table.Pred
+    pub n: u64
+    pub p: [u64; 12]
+    pub x: i64
+    pub y: i64
+}
+
+pub struct Problem {
+    pub names: Vec<str>
+    pub owner: Vec<u64>
+    pub clauses: Vec<Clause>
+    pub goal: Option<Fact>
+}
+
+pub struct Drawing {
+    pub p: Problem
+    pub pts: Vec<Vec2>
+}
+
+pub fn Problem.new() -> Problem { Problem { names: [], owner: [], clauses: [], goal: .None } }
+
+pub fn Problem.npt(p: Problem) -> u64 { p.names.len() }
+
+pub fn Problem.find(p: Problem, name: str) -> Option<u64> {
+    for i in 0..p.names.len() { if p.names[i] == name { return .Some(i) } }
+    .None
+}
+
+pub fn new_fact(pred: porism.table.Pred, points: Vec<u64>) -> Fact {
+    let f = Fact { pred, n: points.len(), p: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], x: 0, y: 0 }
+    for i in 0..points.len() { f.p[i] = points[i] }
+    f
+}
+
+priv fn shape(p: porism.table.Pred) -> (str, u64, u64) {
+    match p {
+        .Coll => ("coll", 3, 0)
+        .Para => ("para", 4, 0)
+        .Perp => ("perp", 4, 0)
+        .Cong => ("cong", 4, 0)
+        .Eqangle => ("eqangle", 8, 0)
+        .Eqratio => ("eqratio", 8, 0)
+        .Cyclic => ("cyclic", 4, 0)
+        .Midp => ("midp", 3, 0)
+        .Simtri => ("simtri", 6, 0)
+        .Contri => ("contri", 6, 0)
+        .Rconst => ("rconst", 4, 2)
+        .Aconst => ("aconst", 3, 1)
+    }
+}
+
+priv fn predicate(name: str) -> Option<porism.table.Pred> {
+    match name {
+        "coll" => .Some(.Coll)
+        "para" => .Some(.Para)
+        "perp" => .Some(.Perp)
+        "cong" => .Some(.Cong)
+        "eqangle" => .Some(.Eqangle)
+        "eqratio" => .Some(.Eqratio)
+        "cyclic" => .Some(.Cyclic)
+        "midp" => .Some(.Midp)
+        "simtri" | "simtrir" => .Some(.Simtri)
+        "contri" | "contrir" => .Some(.Contri)
+        "rconst" => .Some(.Rconst)
+        "aconst" => .Some(.Aconst)
+        _ => .None
+    }
+}
+
+struct Lexer {
+    s: str
+    at: u64
+    tok: str
+}
+
+priv fn is_word(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '@' || c == '.' || c == '-' || c == '\''
+}
+
+priv fn next(mut lx: Lexer) -> bool {
+    let n = lx.s.len()
+    while lx.at < n && (lx.s.byte(lx.at) == ' ' || lx.s.byte(lx.at) == '\t') { lx.at += 1 }
+    let to = lx.at
+    if to < n && lx.s.byte(to) != '\n' && lx.s.byte(to) != '\r' {
+        if is_word(lx.s.byte(to)) {
+            while to < n && is_word(lx.s.byte(to)) { to += 1 }
+        } else {
+            to += 1
+            while to < n && !lx.s.is_char_boundary(to) { to += 1 }
+        }
+    }
+    lx.tok = porism.text.cut(lx.s, lx.at, to)
+    let some = to > lx.at
+    lx.at = to
+    some
+}
+
+priv fn bad(why: str) -> porism.text.Bad { porism.text.Bad { why: why.clone() } }
+
+priv fn count(mask: u64) -> u64 { std.u64.popcount(mask) }
+
+priv fn parse_clause(mut p: Problem, mut lx: Lexer) fails { porism.text.Bad } {
+    if p.clauses.len() >= MAXP { fail bad("too many clauses") }
+    let c = Clause { first: p.npt(), npt: 0, calls: [], fixed: [] }
+    lx.tok = ""
+    while next(mut lx) && lx.tok != "=" {
+        if c.npt >= 8 || p.npt() >= MAXP { fail bad("too many points") }
+        let name = lx.tok.clone()
+        if porism.text.split_once(lx.tok, "@") is .Some(pair) {
+            name = pair.0.clone()
+            let (x, y) = porism.text.split_once(pair.1, "_") ?? (pair.1.clone(), "0")
+            while c.fixed.len() < c.npt { c.fixed.push(Vec2 { x: 0.0, y: 0.0 }) }
+            c.fixed.push(Vec2 { x: std.num.parse_f64(x) ?? 0.0, y: std.num.parse_f64(y) ?? 0.0 })
+        }
+        if name.len() >= 12 { fail bad("point name too long: $name") }
+        if p.find(name) is .Some(_) { fail bad("point defined twice: $name") }
+        p.names.push(name)
+        p.owner.push(p.clauses.len())
+        c.npt += 1
+    }
+    if lx.tok != "=" || c.npt == 0 { fail bad("expected 'points = construction'") }
+    if c.fixed.len() > 0 {
+        while c.fixed.len() < c.npt { c.fixed.push(Vec2 { x: 0.0, y: 0.0 }) }
+    }
+    let more = true
+    while more {
+        if !next(mut lx) { fail bad("expected a construction") }
+        if c.calls.len() >= 4 { fail bad("too many constructions in one clause") }
+        let .Some(def) = porism.table.definition(lx.tok) else { fail bad("unknown construction: ${lx.tok}") }
+        let narg = porism.table.NARG[def]
+        let made = porism.table.MADE[def]
+        let call = Call { def, narg, arg: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], num: 0 }
+        let args: Vec<u64> = []
+        more = false
+        while next(mut lx) {
+            if lx.tok == "," {
+                more = true
+                break
+            }
+            if lx.tok == ";" || lx.tok == "?" { break }
+            if args.len() >= 12 { fail bad("too many arguments") }
+            match p.find(lx.tok) {
+                .Some(q) => args.push(q)
+                .None => {
+                    let number: Option<f64> = try std.num.parse_f64(lx.tok)
+                    let .Some(v) = number else { fail bad("unknown point: ${lx.tok}") }
+                    call.num = v.to_i16().to_i64()
+                    args.push(0)
+                }
+            }
+        }
+        if args.len() == narg {
+            for i in 0..narg { call.arg[i] = args[i] }
+        } else if args.len() + count(made) == narg && count(made) == c.npt {
+            let new = c.first
+            let old: u64 = 0
+            for i in 0..narg {
+                if std.u64.bit(made, i) {
+                    call.arg[i] = new
+                    new += 1
+                } else {
+                    call.arg[i] = args[old]
+                    old += 1
+                }
+            }
+        } else {
+            fail bad("${call.name()} takes $narg arguments")
+        }
+        c.calls.push(call)
+    }
+    p.clauses.push(c)
+}
+
+pub fn Problem.append(mut p: Problem, text: str) fails { porism.text.Bad } {
+    let n = p.npt()
+    let lx = Lexer { s: text.clone(), at: 0, tok: "" }
+    let r = try parse_clause(mut p, mut lx)
+    if r is .Err(e) {
+        p.truncate(n)
+        fail bad(e.why)
+    }
+}
+
+pub fn Problem.truncate(mut p: Problem, n: u64) {
+    if n < p.npt() && n < p.owner.len() { p.clauses.truncate(p.owner[n]) }
+    p.names.truncate(n)
+    p.owner.truncate(n)
+}
+
+pub fn parse(text: str) -> Problem fails { porism.text.Bad } {
+    let p = Problem.new()
+    let lx = Lexer { s: text.clone(), at: 0, tok: "" }
+    while true {
+        parse_clause(mut p, mut lx)?
+        if lx.tok != ";" { break }
+        let to = lx.at
+        while to < text.len() && text.byte(to) == ' ' { to += 1 }
+        if to == text.len() || text.byte(to) == '\n' { return p }
+        if text.byte(to) == '?' {
+            next(mut lx)
+            break
+        }
+    }
+    if lx.tok != "?" { return p }
+    if !next(mut lx) { fail bad("expected a goal") }
+    let .Some(pred) = predicate(lx.tok) else { fail bad("unknown predicate: ${lx.tok}") }
+    let points: Vec<u64> = []
+    let nums: Vec<i64> = []
+    while next(mut lx) {
+        if points.len() >= 12 { fail bad("too many points in the goal") }
+        if p.find(lx.tok) is .Some(q) {
+            points.push(q)
+            continue
+        }
+        let n: Option<i16> = try std.num.parse_i16(lx.tok)
+        let v = (n ?? -1).to_i64()
+        if v < 0 || nums.len() >= 2 { fail bad("unknown point: ${lx.tok}") }
+        nums.push(v)
+    }
+    let (name, npt, nnum) = shape(pred)
+    if points.len() < npt || nums.len() != nnum { fail bad("$name takes $npt points") }
+    let goal = new_fact(pred, points)
+    if nnum > 0 { goal.x = nums[0] }
+    if nnum > 1 { goal.y = nums[1] }
+    p.goal = .Some(goal)
+    p
+}
+
+pub fn Problem.show_fact(p: Problem, f: Fact) -> str {
+    let (name, _, nnum) = shape(f.pred)
+    let s = name.clone()
+    for i in 0..f.n { s.push(" ${p.names[f.p[i]]}") }
+    if nnum > 0 { s.push(" ${f.x}") }
+    if nnum > 1 { s.push(" ${f.y}") }
+    s
+}
+
+pub fn Problem.show_clause(p: Problem, k: u64) -> str {
+    let s = ""
+    for i in 0..p.clauses[k].npt { s.push("${p.names[p.clauses[k].first + i]} ") }
+    s.push("=")
+    for j in 0..p.clauses[k].calls.len() {
+        let q = p.clauses[k].calls[j]
+        s.push(if j > 0 { ", " } else { " " })
+        s.push(q.name())
+        for i in 0..q.narg {
+            if porism.table.NUMBER[q.def] == i { s.push(" ${q.num}") } else { s.push(" ${p.names[q.arg[i]]}") }
+        }
+    }
+    s
+}
+
+pub fn Problem.show(p: Problem) -> str {
+    let clauses: Vec<str> = []
+    for k in 0..p.clauses.len() { clauses.push(p.show_clause(k)) }
+    let text = std.text.join(clauses, "; ")
+    if p.goal is .Some(g) { text.push(" ? ${p.show_fact(g)}") }
+    text
+}
+
+pub fn facts_of(q: Call) -> Vec<Fact> {
+    let out: Vec<Fact> = []
+    for i in porism.table.FROM[q.def]..porism.table.FROM[q.def + 1] {
+        let t = porism.table.PATTERNS[i]
+        let f = Fact { pred: t.pred, n: t.n, p: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], x: if t.x < 0 { q.num } else { t.x }, y: if t.y < 0 { q.num } else { t.y } }
+        for k in 0..t.n { f.p[k] = q.arg[t.a[k]] }
+        out.push(f)
+    }
+    out
+}
+
+pub fn Problem.facts(p: Problem, k: u64) -> Vec<Fact> {
+    let out: Vec<Fact> = []
+    for q in p.clauses[k].calls { out.append_move(facts_of(q)) }
+    out
+}
+
+pub fn Problem.fresh(p: Problem) -> str {
+    let id: u64 = 1
+    while p.find("x$id") is .Some(_) { id += 1 }
+    "x$id"
+}
+
+pub fn Drawing.push(mut d: Drawing, at: Vec2, move clause: Clause) {
+    let n = d.p.npt()
+    clause.first = n
+    d.pts.truncate(n)
+    d.pts.push(at)
+    let name = d.p.fresh()
+    d.p.names.push(name)
+    d.p.owner.push(d.p.clauses.len())
+    d.p.clauses.push(clause)
+}
+
+pub fn Drawing.remove(mut d: Drawing, k: u64) -> bool {
+    let cl = d.p.owner[k]
+    for c in (cl + 1)..d.p.clauses.len() {
+        for q in d.p.clauses[c].calls {
+            for i in 0..q.narg { if q.arg[i] == k { return false } }
+        }
+    }
+    let _ = d.p.names.remove(k) ?? ""
+    let _ = d.p.owner.remove(k) ?? 0
+    let _ = d.pts.remove(k) ?? Vec2 { x: 0.0, y: 0.0 }
+    let clauses: Vec<Clause> = []
+    let all = std.mem.take(mut d.p.clauses)
+    let i: u64 = 0
+    for c in move all {
+        if i > cl {
+            c.first -= 1
+            for q in mut c.calls {
+                for j in 0..q.narg { if q.arg[j] > k { q.arg[j] -= 1 } }
+            }
+        }
+        if i != cl { clauses.push(c) }
+        i += 1
+    }
+    d.p.clauses = move clauses
+    for j in k..d.p.owner.len() { d.p.owner[j] -= 1 }
+    true
+}
+
+test "problems read, print and shrink" {
+    let text = "a b c = triangle a b c; m = midpoint m b c; d = s_angle a b d -60 ? perp a m b c"
+    let p = parse(text)?
+    assert p.show() == text
+    assert p.facts(1).len() == 2 && p.show_fact(p.facts(2)[0]) == "aconst a b d -60"
+    assert parse("a b c = triangle; m = midpoint b c")?.show_clause(1) == "m = midpoint m b c"
+    let d = Drawing { p: move p, pts: Vec.filled(5, Vec2 { x: 0.0, y: 0.0 }) }
+    assert !d.remove(0) && d.remove(3)
+    assert d.p.show_clause(1) == "d = s_angle a b d -60" && d.pts.len() == 4
+    assert d.p.fresh() == "x1"
+}

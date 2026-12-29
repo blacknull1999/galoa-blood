@@ -1,0 +1,829 @@
+namespace porism.figure
+
+pub const NCONST: u64 = 4
+pub const PRIMES: [i64; 4] = [2, 3, 5, 7]
+pub const NONE: u64 = 255
+pub const USE_SINES: u64 = 1
+pub const USE_SQUARES: u64 = 2
+const EPS: f64 = 0.0000001
+const DEG: f64 = 180.0 / std.f64.PI
+
+pub fn var_(i: u64, j: u64) -> u64 {
+    if i < j { 4 + j * (j - 1) / 2 + i } else if j < i { 4 + i * (i - 1) / 2 + j } else { porism.system.NOWHERE }
+}
+
+pub fn pair(k: u64) -> (u64, u64) {
+    let j = (((1 + 8 * k).to_f64().sqrt() + 1.0) / 2.0).to_u64()
+    if j * (j - 1) / 2 > k { j -= 1 }
+    if j * (j + 1) / 2 <= k { j += 1 }
+    (k - j * (j - 1) / 2, j)
+}
+
+pub fn nvars(points: u64) -> u64 { if points < 2 { NCONST } else { NCONST + points * (points - 1) / 2 } }
+
+@derive(Copy, Eq)
+pub enum Rule {
+    Given
+    Line
+    Circle
+    Isosceles
+    Base
+    Centre
+    OnCircle
+    Kite
+    Median
+    Aa
+    Sas
+    Sss
+    Bisector
+    Ratio
+    Split
+    Thales
+    Parallel
+    Between
+    Straight
+    Scale
+    Pythagoras
+    Altitude
+    Stewart
+    Place
+    Power
+    Radical
+    Sines
+    Arcsine
+    Same
+    Ceva
+}
+
+pub fn Rule.name(r: Rule) -> str {
+    match r {
+        .Given => "given"
+        .Line => "line"
+        .Circle => "circle"
+        .Isosceles => "isosceles"
+        .Base => "base-angles"
+        .Centre => "centre"
+        .OnCircle => "on-circle"
+        .Kite => "perpendicular-bisector"
+        .Median => "median"
+        .Aa => "AA"
+        .Sas => "SAS"
+        .Sss => "SSS"
+        .Bisector => "bisector"
+        .Ratio => "bisector-converse"
+        .Split => "split"
+        .Thales => "thales"
+        .Parallel => "thales-converse"
+        .Between => "between"
+        .Straight => "straight"
+        .Scale => "scale"
+        .Pythagoras => "pythagoras"
+        .Altitude => "pythagoras-converse"
+        .Stewart => "stewart"
+        .Place => "stewart-converse"
+        .Power => "power"
+        .Radical => "power-converse"
+        .Sines => "sines"
+        .Arcsine => "arcsine"
+        .Same => "same-point"
+        .Ceva => "ceva"
+    }
+}
+
+@derive(Copy)
+pub struct Triple {
+    pub a: u64
+    pub m: u64
+    pub b: u64
+    pub ok: u64
+}
+
+@derive(Copy)
+pub struct Quad {
+    pub a: u64
+    pub b: u64
+    pub c: u64
+    pub d: u64
+    pub k12: i64
+    pub k13: i64
+}
+
+@derive(Copy)
+pub struct Vee {
+    pub o: u64
+    pub a: u64
+    pub b: u64
+    pub flat: bool
+    pub k: i64
+}
+
+@derive(Copy)
+pub struct Hub {
+    pub o: u64
+    pub a: u64
+    pub b: u64
+    pub c: u64
+    pub flat: bool
+    pub k: i64
+}
+
+@derive(Copy)
+pub struct Kite {
+    pub p: u64
+    pub q: u64
+    pub a: u64
+    pub b: u64
+}
+
+@derive(Copy)
+pub struct Cross {
+    pub p: u64
+    pub q: u64
+    pub a: u64
+    pub b: u64
+    pub positive: bool
+}
+
+@derive(Copy)
+pub struct Twin {
+    pub t: [u64; 3]
+    pub u: [u64; 3]
+    pub sign: i64
+    pub k0: i64
+    pub k1: i64
+}
+
+@derive(Copy)
+pub struct Bisect {
+    pub a: u64
+    pub b: u64
+    pub c: u64
+    pub d: u64
+    pub k: i64
+}
+
+@derive(Copy)
+pub struct Trips {
+    pub t: [u64; 3]
+    pub u: [u64; 3]
+}
+
+@derive(Copy)
+pub struct Gauge {
+    pub s: [u64; 4]
+    pub p: i64
+    pub q: i64
+}
+
+@derive(Copy)
+pub struct Share {
+    pub t: [u64; 3]
+    pub p: i64
+    pub q: i64
+    pub upto: u64
+}
+
+@derive(Copy)
+pub struct Power {
+    pub i: [u64; 4]
+    pub j: [u64; 4]
+    pub s: i64
+}
+
+@derive(Copy)
+struct Shape {
+    smin: f64
+    smid: f64
+    p: [u64; 3]
+}
+
+pub struct Lists {
+    pub triples: Vec<Triple>
+    pub quads: Vec<Quad>
+    pub vees: Vec<Vee>
+    pub hubs: Vec<Hub>
+    pub kites: Vec<Kite>
+    pub crosses: Vec<Cross>
+    pub shapes: Vec<Shape>
+    pub twins: Vec<Twin>
+    pub bisects: Vec<Bisect>
+    pub thales: Vec<Trips>
+    pub splits: Vec<Trips>
+    pub gauges: Vec<Gauge>
+    pub shares: Vec<Share>
+    pub powers: Vec<Power>
+}
+
+pub struct Step {
+    pub rule: Rule
+    pub level: u64
+    pub claim: porism.system.Rel
+    pub points: Vec<u64>
+    pub premises: Vec<porism.system.Rel>
+}
+
+pub struct Figure {
+    pub n: u64
+    pub rules: u64
+    pub recording: bool
+    rng: u64
+    pub pt: Vec<porism.problem.Vec2>
+    pub loc: Vec<u64>
+    pub phantoms: u64
+    pub val: Vec<Vec<f64>>
+    pub sys: Vec<porism.system.System>
+    pub l: Lists
+    pub steps: Vec<Step>
+    pub level: u64
+    pub added: u64
+    pub bad: u64
+}
+
+fn same(a: f64, b: f64) -> bool { (a - b).abs() <= EPS * (a.abs() + b.abs()) }
+
+fn nearest(x: f64) -> f64 { (x + 6755399441055744.0) - 6755399441055744.0 }
+
+fn turns_in(x: f64) -> Option<i64> {
+    let r = nearest(x / 180.0)
+    if (x - 180.0 * r).abs() < 0.00001 { .Some(r.to_i64()) } else { .None }
+}
+
+priv fn small_ratio(x: f64, limit: i64) -> Option<(i64, i64)> {
+    for d in 1..(limit + 1) {
+        let n = x * d.to_f64()
+        let r = n.round()
+        if r > limit.to_f64() { return .None }
+        if r >= 1.0 && (n - r).abs() < 0.0000001 * n { return .Some((r.to_i64(), d)) }
+    }
+    .None
+}
+
+priv fn root(p: i64) -> Option<i64> {
+    let r = p.to_f64().sqrt().round().to_i64()
+    if r * r == p { .Some(r) } else { .None }
+}
+
+pub fn rel_equal(a: u64, b: u64, c: u64, d: u64) -> porism.system.Rel {
+    let r = porism.system.Rel.new(porism.system.LOG)
+    r.put(var_(a, b), 1)
+    r.put(var_(c, d), -1)
+    r
+}
+
+pub fn rel_ratio(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64) -> porism.system.Rel {
+    let r = porism.system.Rel.new(porism.system.LOG)
+    r.put(var_(a, b), 1)
+    r.put(var_(c, d), -1)
+    r.put(var_(e, f), -1)
+    r.put(var_(g, h), 1)
+    r
+}
+
+pub fn rel_scale(sys: u64, s: [u64; 4], up: i64, down: i64) -> Option<porism.system.Rel> {
+    let r = porism.system.Rel.new(sys)
+    let ab = var_(s[0], s[1])
+    let cd = var_(s[2], s[3])
+    let p = up
+    let q = down
+    if sys == porism.system.LOG {
+        let e: [i64; 4] = [0, 0, 0, 0]
+        for i in 0..NCONST {
+            while p % PRIMES[i] == 0 {
+                p /= PRIMES[i]
+                e[i] -= 1
+            }
+            while q % PRIMES[i] == 0 {
+                q /= PRIMES[i]
+                e[i] += 1
+            }
+        }
+        if p != 1 || q != 1 { return .None }
+        let k: i64 = 1
+        for i in 0..NCONST { if e[i] % 2 != 0 { k = 2 } }
+        r.put(ab, k)
+        r.put(cd, -k)
+        for i in 0..NCONST { r.put(i, e[i] * k / 2) }
+        return .Some(r)
+    }
+    if sys == porism.system.LEN {
+        let .Some(x) = root(p) else { return .None }
+        let .Some(y) = root(q) else { return .None }
+        p = x
+        q = y
+    }
+    r.put(ab, q)
+    r.put(cd, -p)
+    .Some(r)
+}
+
+priv fn no_lists() -> Lists {
+    Lists { triples: [], quads: [], vees: [], hubs: [], kites: [], crosses: [], shapes: [], twins: [], bisects: [], thales: [], splits: [], gauges: [], shares: [], powers: [] }
+}
+
+pub fn Figure.new(rules: u64, seed: u64) -> Figure {
+    let rng = seed.wrapping_mul(0x9E3779B97F4A7C15).wrapping_add(0x5DEECE66D)
+    let log = porism.system.System.fixed([])
+    log.grow(NCONST, mut rng)
+    let val: Vec<Vec<f64>> = []
+    val.push([1.0, 0.0, 0.0, 0.0])
+    let logs: Vec<f64> = []
+    for p in PRIMES { logs.push(p.to_f64().ln()) }
+    val.push(move logs)
+    val.push([0.0, 0.0, 0.0, 0.0])
+    val.push([0.0, 0.0, 0.0, 0.0])
+    let sys: Vec<porism.system.System> = []
+    sys.push(porism.system.System.fixed([1, 0, 0, 0]))
+    sys.push(move log)
+    sys.push(porism.system.System.fixed([0, 0, 0, 0]))
+    sys.push(porism.system.System.fixed([0, 0, 0, 0]))
+    Figure { n: 0, rules, recording: false, rng, pt: [], loc: [], phantoms: 0, val: move val, sys: move sys, l: no_lists(), steps: [], level: 0, added: 0, bad: 0 }
+}
+
+pub fn load(p: porism.problem.Problem, pts: Vec<porism.problem.Vec2>, rules: u64, seed: u64, recording: bool) -> Figure {
+    let f = Figure.new(rules, seed)
+    f.recording = recording
+    f.place(pts)
+    for k in 0..p.clauses.len() {
+        for h in p.facts(k) { f.given(h) }
+    }
+    f
+}
+
+pub fn Figure.duplicate(f: Figure, n: u64) -> Figure {
+    let nv = nvars(n)
+    let val: Vec<Vec<f64>> = []
+    let sys: Vec<porism.system.System> = []
+    for s in 0..4 {
+        let v: Vec<f64> = Vec.with_capacity(nv)
+        for x in f.val[s] { v.push(x) }
+        val.push(move v)
+        sys.push(f.sys[s].wider(nv))
+    }
+    let l = Lists { triples: f.l.triples.clone(), quads: f.l.quads.clone(), vees: f.l.vees.clone(), hubs: f.l.hubs.clone(), kites: f.l.kites.clone(), crosses: f.l.crosses.clone(), shapes: f.l.shapes.clone(), twins: f.l.twins.clone(), bisects: f.l.bisects.clone(), thales: f.l.thales.clone(), splits: f.l.splits.clone(), gauges: f.l.gauges.clone(), shares: f.l.shares.clone(), powers: f.l.powers.clone() }
+    Figure { n: f.n, rules: f.rules, recording: false, rng: f.rng, pt: f.pt.clone(), loc: f.loc.clone(), phantoms: f.phantoms, val: move val, sys: move sys, l: move l, steps: [], level: f.level, added: f.added, bad: f.bad }
+}
+
+pub fn Figure.x(f: Figure, s: u64, i: u64, j: u64) -> u64 { f.sys[s].x[var_(i, j)] }
+pub fn Figure.d(f: Figure, i: u64, j: u64) -> u64 { f.sys[0].x[var_(i, j)] }
+pub fn Figure.log(f: Figure, i: u64, j: u64) -> u64 { f.sys[1].x[var_(i, j)] }
+pub fn Figure.dir(f: Figure, i: u64, j: u64) -> f64 { f.val[0][var_(i, j)] }
+priv fn len(f: Figure, i: u64, j: u64) -> f64 { f.val[2][var_(i, j)] }
+priv fn void_(f: Figure, i: u64, j: u64) -> bool { f.loc[i] == f.loc[j] }
+
+pub fn turns(k: i64) -> u64 { porism.field.whole(180 * k) }
+
+pub fn Figure.angle(f: Figure, mut r: porism.system.Rel, degrees: i64) -> bool {
+    let s: f64 = 0.0
+    for i in 0..r.n { s += r.t[i].c.to_f64() * f.val[0][r.t[i].v.to_u64()] }
+    let k = ((s - degrees.to_f64()) / 180.0).round()
+    r.put(0, -(degrees + 180 * k.to_i64()))
+    (s - degrees.to_f64() - 180.0 * k).abs() < 0.0001
+}
+
+pub fn Figure.error(f: Figure, r: porism.system.Rel) -> f64 {
+    let s: f64 = 0.0
+    let m: f64 = 0.0
+    for i in 0..r.n {
+        let x = r.t[i].c.to_f64() * f.val[r.sys][r.t[i].v.to_u64()]
+        s += x
+        m += x.abs()
+    }
+    if r.sys < 2 { s.abs() } else if m > 0.0 { s.abs() / m } else { 0.0 }
+}
+
+pub fn Figure.parallel(f: Figure, a: u64, b: u64, c: u64, d: u64) -> porism.system.Rel { f.dirs([(1, a, b), (-1, c, d)], 0) }
+pub fn Figure.perp(f: Figure, a: u64, b: u64, c: u64, d: u64) -> porism.system.Rel { f.dirs([(1, a, b), (-1, c, d)], 90) }
+
+pub fn Figure.dirs(f: Figure, terms: [(i64, u64, u64)], degrees: i64) -> porism.system.Rel {
+    let r = porism.system.Rel.new(0)
+    for t in terms { r.put(var_(t.1, t.2), t.0) }
+    f.angle(mut r, degrees)
+    r
+}
+
+pub fn Figure.corner(f: Figure, a: u64, b: u64, c: u64, p: u64, q: u64, s: u64, sign: i64) -> porism.system.Rel {
+    f.dirs([(1, a, c), (-1, a, b), (-sign, p, s), (sign, p, q)], 0)
+}
+
+pub fn Figure.implies(f: Figure, r: porism.system.Rel) -> bool { f.sys[r.sys].eval(r) == 0 }
+
+pub fn Figure.add(mut f: Figure, r: porism.system.Rel, rule: Rule, points: [u64], premises: [porism.system.Rel]) -> bool {
+    let value = f.sys[r.sys].eval(r)
+    if value == 0 { return false }
+    if !(f.error(r) <= 0.00001) {
+        f.bad += 1
+        return false
+    }
+    if f.recording {
+        f.steps.push(Step { rule, level: f.level, claim: r, points: points.to_vec(), premises: premises.to_vec() })
+    } else {
+        f.sys[r.sys].add(r, value)
+    }
+    f.added += 1
+    true
+}
+
+pub fn Figure.apply_level(mut f: Figure) {
+    let i = f.steps.len()
+    while i > 0 && f.steps[i - 1].level == f.level {
+        i -= 1
+        let r = f.steps[i].claim
+        let v = f.sys[r.sys].eval(r)
+        if v != 0 { f.sys[r.sys].add(r, v) }
+    }
+    f.level += 1
+}
+
+priv fn flatness(f: Figure, i: u64, j: u64, k: u64) -> f64 {
+    let o = f.pt[i]
+    let a = f.pt[j].minus(o)
+    let b = f.pt[k].minus(o)
+    let u = a.x * b.y
+    let v = a.y * b.x
+    let m = u.abs() + v.abs()
+    if m > 0.0 { (u - v) / m } else { 0.0 }
+}
+
+pub fn Figure.turn(f: Figure, i: u64, j: u64, k: u64) -> i64 {
+    let c = flatness(f, i, j, k)
+    if c.abs() <= EPS { 0 } else if c > 0.0 { 1 } else { -1 }
+}
+
+priv fn shape(f: Figure, p: [u64; 3]) -> Shape {
+    let a: [f64; 3] = [0.0, 0.0, 0.0]
+    let q = p
+    let back = f.turn(p[0], p[1], p[2]) < 0
+    for e in 0..3 {
+        let x = f.dir(p[e], p[(e + 2) % 3]) - f.dir(p[e], p[(e + 1) % 3])
+        if x < 0.0 { x += 180.0 }
+        a[e] = if back { 180.0 - x } else { x }
+    }
+    for i in [0u64, 1, 0] {
+        if a[i] > a[i + 1] {
+            let x = a[i]
+            a[i] = a[i + 1]
+            a[i + 1] = x
+            let y = q[i]
+            q[i] = q[i + 1]
+            q[i + 1] = y
+        }
+    }
+    Shape { smin: a[0], smid: a[1], p: q }
+}
+
+const PERM: [[u64; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
+
+priv fn gap(f: Figure, t: [u64; 3], u: [u64; 3], sign: i64, i: u64, j: u64, k: u64) -> Option<i64> {
+    let x = f.dir(t[i], t[k]) - f.dir(t[i], t[j])
+    let y = f.dir(u[i], u[k]) - f.dir(u[i], u[j])
+    turns_in(x - sign.to_f64() * y)
+}
+
+priv fn add_twins(mut f: Figure, s: Shape, t: Shape) {
+    let ta: [f64; 3] = [t.smin, t.smid, 180.0 - t.smin - t.smid]
+    let turn = f.turn(s.p[0], s.p[1], s.p[2])
+    for q in PERM {
+        if (s.smin - ta[q[0]]).abs() > 0.00001 || (s.smid - ta[q[1]]).abs() > 0.00001 { continue }
+        let u: [u64; 3] = [t.p[q[0]], t.p[q[1]], t.p[q[2]]]
+        let sign = turn * f.turn(u[0], u[1], u[2])
+        let .Some(k0) = gap(f, s.p, u, sign, 0, 1, 2) else { continue }
+        let .Some(k1) = gap(f, s.p, u, sign, 1, 2, 0) else { continue }
+        f.l.twins.push(Twin { t: s.p, u, sign, k0, k1 })
+    }
+}
+
+pub fn Figure.place(mut f: Figure, pts: Vec<porism.problem.Vec2>) {
+    let first = f.n
+    f.n += pts.len()
+    for p in pts { f.pt.push(p) }
+    for j in first..f.n {
+        f.loc.push(j)
+        for i in 0..j {
+            let d = f.pt[j].minus(f.pt[i])
+            let q = d.dot(d)
+            if q < 1.0e-16 {
+                if f.loc[j] == j {
+                    f.loc[j] = f.loc[i]
+                    f.phantoms += 1
+                }
+                f.pt[j] = f.pt[i]
+                for s in 0..4 { f.val[s].push(std.f64.NAN) }
+                continue
+            }
+            let a = d.y.atan2(d.x) * DEG
+            if a < 0.0 { a += 180.0 }
+            if a >= 180.0 { a -= 180.0 }
+            f.val[0].push(a)
+            f.val[1].push(0.5 * q.ln())
+            f.val[2].push(q.sqrt())
+            f.val[3].push(q)
+        }
+    }
+    let nv = nvars(f.n)
+    for s in 0..4 { f.sys[s].grow(nv, mut f.rng) }
+    scan(mut f, first)
+}
+
+priv fn scan(mut f: Figure, first: u64) {
+    let old = f.l.triples.len()
+    scan_lines(mut f, first)
+    scan_circles(mut f, first)
+    scan_equal(mut f, first)
+    scan_ratios(mut f, first)
+    scan_similar(mut f, first)
+    scan_triples(mut f, old)
+    for a in first..f.n {
+        for i in 0..old {
+            let t = f.l.triples[i]
+            scan_bisector(mut f, a, t)
+        }
+    }
+    if f.rules & USE_SQUARES != 0 { scan_powers(mut f, first, old) }
+}
+
+priv fn scan_lines(mut f: Figure, first: u64) {
+    for k in first..f.n {
+        for j in 1..k {
+            for i in 0..j {
+                let flat = flatness(f, i, j, k).abs()
+                if flat > EPS || void_(f, i, j) || void_(f, j, k) || void_(f, i, k) {
+                    if flat > EPS && flat < 10.0 * EPS { f.bad += 1 }
+                    continue
+                }
+                if flat > EPS / 100.0 { f.bad += 1 }
+                let ij = len(f, i, j)
+                let jk = len(f, j, k)
+                let ik = len(f, i, k)
+                f.l.triples.push(if ij > ik && ij > jk {
+                    Triple { a: i, m: k, b: j, ok: 0 }
+                } else if jk > ik && jk > ij {
+                    Triple { a: j, m: i, b: k, ok: 0 }
+                } else {
+                    Triple { a: i, m: j, b: k, ok: 0 }
+                })
+            }
+        }
+    }
+}
+
+priv fn scan_circles(mut f: Figure, first: u64) {
+    for d in std.num.max(first, 3)..f.n {
+        for c in 2..d {
+            for b in 1..c {
+                let gap = f.dir(b, d) - f.dir(b, c)
+                let to_c = var_(0, c)
+                let to_d = var_(0, d)
+                for a in 0..b {
+                    let t = (f.val[0][to_c + a] - f.val[0][to_d + a] + gap) * (1.0 / 180.0)
+                    if !((t - nearest(t)).abs() <= 0.0000001001) { continue }
+                    if f.turn(a, b, c) == 0 || f.turn(a, b, d) == 0 { continue }
+                    let s1 = f.dir(a, b) + f.dir(c, d)
+                    let s2 = f.dir(a, c) + f.dir(b, d)
+                    let s3 = f.dir(a, d) + f.dir(b, c)
+                    let .Some(k12) = turns_in(s1 - s2) else { continue }
+                    let .Some(k13) = turns_in(s1 - s3) else { continue }
+                    f.l.quads.push(Quad { a, b, c, d, k12, k13 })
+                }
+            }
+        }
+    }
+}
+
+priv fn scan_equal(mut f: Figure, first: u64) {
+    let n = f.n
+    let row: Vec<u64> = []
+    for b in 1..n {
+        for a in 0..b {
+            if void_(f, a, b) { continue }
+            row.clear()
+            for o in 0..n {
+                if o == a || o == b { continue }
+                if !same(len(f, o, a), len(f, o, b)) { continue }
+                if o >= first || b >= first {
+                    for p in row {
+                        if !void_(f, p, o) { f.l.kites.push(Kite { p, q: o, a, b }) }
+                    }
+                    let k = 2.0 * f.dir(a, b) - f.dir(o, a) - f.dir(o, b)
+                    f.l.vees.push(Vee { o, a, b, flat: f.turn(o, a, b) == 0, k: nearest(k / 180.0).to_i64() })
+                }
+                row.push(o)
+            }
+        }
+    }
+    for o in 0..n {
+        for a in 0..n {
+            if a == o { continue }
+            row.clear()
+            for b in 0..n {
+                if b == o || b == a { continue }
+                if !same(len(f, o, a), len(f, o, b)) { continue }
+                for c in row {
+                    if (o < first && a < first && b < first && c < first) || void_(f, a, b) || void_(f, a, c) || void_(f, b, c) { continue }
+                    let k = f.dir(o, a) + f.dir(b, c) - f.dir(a, b) - f.dir(a, c)
+                    f.l.hubs.push(Hub { o, a, b, c, flat: f.turn(o, b, c) == 0, k: nearest((k - 90.0) / 180.0).to_i64() })
+                }
+                row.push(b)
+            }
+        }
+    }
+}
+
+priv fn two(f: Figure, i: u64, j: u64) -> bool { i != j && void_(f, i, j) }
+
+priv fn scan_ratios(mut f: Figure, first: u64) {
+    for v in nvars(first)..nvars(f.n) {
+        let (a, b) = pair(v - NCONST)
+        let dir = f.val[0][v]
+        for w in NCONST..v {
+            let x = f.val[0][w]
+            if !(((x - dir).abs() - 90.0).abs() < 0.00001) { continue }
+            let (p, q) = pair(w - NCONST)
+            if f.phantoms > 0 && (two(f, p, a) || two(f, p, b) || two(f, q, a) || two(f, q, b)) { continue }
+            f.l.crosses.push(Cross { p, q, a, b, positive: x > dir })
+        }
+        let x = f.val[3][v]
+        for w in NCONST..v {
+            let y = f.val[3][w]
+            let big = x >= y
+            let r = if big { x / y } else { y / x }
+            let t = r * 2520.0
+            if !((t - nearest(t)).abs() < 0.003) { continue }
+            let .Some(ratio) = small_ratio(r, 9) else { continue }
+            let (c, d) = pair(w - NCONST)
+            f.l.gauges.push(Gauge { s: [a, b, c, d], p: if big { ratio.0 } else { ratio.1 }, q: if big { ratio.1 } else { ratio.0 } })
+        }
+    }
+}
+
+priv fn scan_similar(mut f: Figure, first: u64) {
+    let tol = 0.00001
+    let fresh: Vec<Shape> = []
+    for k in first..f.n {
+        for j in 1..k {
+            for i in 0..j {
+                if f.turn(i, j, k) != 0 { fresh.push(shape(f, [i, j, k])) }
+            }
+        }
+    }
+    std.slice.sort_by(mut fresh, |a, b| porism.field.order(a.smin, b.smin))
+    let shapes = std.mem.take(mut f.l.shapes)
+    let lo: u64 = 0
+    for i in 0..fresh.len() {
+        let s = fresh[i]
+        for j in (i + 1)..fresh.len() {
+            let t = fresh[j]
+            if !(t.smin < s.smin + tol) { break }
+            if (t.smid - s.smid).abs() < tol { add_twins(mut f, s, t) }
+        }
+        while lo < shapes.len() && shapes[lo].smin < s.smin - tol { lo += 1 }
+        for j in lo..shapes.len() {
+            let t = shapes[j]
+            if !(t.smin < s.smin + tol) { break }
+            if (t.smid - s.smid).abs() < tol { add_twins(mut f, s, t) }
+        }
+    }
+    let all: Vec<Shape> = Vec.with_capacity(shapes.len() + fresh.len())
+    let k: u64 = 0
+    for s in shapes {
+        while k < fresh.len() && fresh[k].smin < s.smin {
+            all.push(fresh[k])
+            k += 1
+        }
+        all.push(s)
+    }
+    while k < fresh.len() {
+        all.push(fresh[k])
+        k += 1
+    }
+    f.l.shapes = move all
+}
+
+priv fn scan_bisector(mut f: Figure, a: u64, t: Triple) {
+    if a == t.a || a == t.m || a == t.b || f.turn(a, t.a, t.b) == 0 { return }
+    for (d, b, c) in [(t.m, t.a, t.b), (t.a, t.m, t.b), (t.b, t.a, t.m)] {
+        if !same(len(f, a, b) * len(f, d, c), len(f, a, c) * len(f, d, b)) { continue }
+        if turns_in(2.0 * f.dir(a, d) - f.dir(a, b) - f.dir(a, c)) is .Some(k) { f.l.bisects.push(Bisect { a, b, c, d, k }) }
+    }
+}
+
+priv fn scan_triples(mut f: Figure, old: u64) {
+    let ratios: Vec<f64> = []
+    for t in f.l.triples { ratios.push(len(f, t.a, t.m) / len(f, t.m, t.b)) }
+    for i in old..ratios.len() {
+        let t = f.l.triples[i]
+        let r = ratios[i]
+        let tt: [u64; 3] = [t.a, t.m, t.b]
+        if small_ratio(r, 6) is .Some(pq) { f.l.shares.push(Share { t: tt, p: pq.0, q: pq.1, upto: 0 }) }
+        for a in 0..f.n { scan_bisector(mut f, a, t) }
+        for j in 0..i {
+            for flip in [false, true] {
+                if !same(r, if flip { 1.0 / ratios[j] } else { ratios[j] }) { continue }
+                let w = f.l.triples[j]
+                let u: [u64; 3] = if flip { [w.b, w.m, w.a] } else { [w.a, w.m, w.b] }
+                f.l.splits.push(Trips { t: tt, u })
+                if void_(f, tt[0], u[0]) || void_(f, tt[1], u[1]) || void_(f, tt[2], u[2]) { continue }
+                if f.turn(t.a, t.b, u[0]) == 0 && f.turn(t.a, t.b, u[2]) == 0 { continue }
+                let d = f.dir(t.a, u[0])
+                if turns_in(d - f.dir(t.b, u[2])) is .Some(_) && turns_in(d - f.dir(t.m, u[1])) is .Some(_) {
+                    f.l.thales.push(Trips { t: tt, u })
+                }
+            }
+        }
+    }
+}
+
+@derive(Copy)
+struct Item {
+    w: f64
+    p: [u64; 4]
+    s: i64
+    fresh: bool
+}
+
+priv fn scan_powers(mut f: Figure, first: u64, old: u64) {
+    let it: Vec<Item> = []
+    for v in NCONST..nvars(f.n) {
+        let (a, b) = pair(v - NCONST)
+        if !void_(f, a, b) { it.push(Item { w: f.val[3][v], p: [a, b, NONE, NONE], s: 1, fresh: b >= first }) }
+    }
+    for i in 0..f.l.triples.len() {
+        let t = f.l.triples[i]
+        let s: i64 = -1
+        for (p, a, b) in [(t.m, t.a, t.b), (t.a, t.m, t.b), (t.b, t.a, t.m)] {
+            let w = len(f, p, a) * len(f, p, b)
+            for o in 0..f.n {
+                if o == a || o == b || o == p || !same(len(f, o, a), len(f, o, b)) || void_(f, o, p) { continue }
+                it.push(Item { w, p: [p, a, b, o], s, fresh: i >= old || o >= first })
+            }
+            s = 1
+        }
+    }
+    std.slice.sort_by(mut it, |a, b| porism.field.order(a.w, b.w))
+    for i in 0..it.len() {
+        for j in (i + 1)..it.len() {
+            if !same(it[i].w, it[j].w) { break }
+            if (it[i].fresh || it[j].fresh) && (it[i].p[2] != NONE || it[j].p[2] != NONE) {
+                f.l.powers.push(Power { i: it[i].p, j: it[j].p, s: it[i].s * it[j].s })
+            }
+        }
+    }
+}
+
+pub fn Figure.relations(f: Figure, g: porism.problem.Fact) -> Vec<porism.system.Rel> {
+    let p = g.p
+    let out: Vec<porism.system.Rel> = []
+    match g.pred {
+        .Coll => { for i in 2..g.n { out.push(f.parallel(p[0], p[1], p[0], p[i])) } }
+        .Para => out.push(f.parallel(p[0], p[1], p[2], p[3]))
+        .Perp => out.push(f.perp(p[0], p[1], p[2], p[3]))
+        .Cong => out.push(rel_equal(p[0], p[1], p[2], p[3]))
+        .Eqangle => out.push(f.dirs([(1, p[2], p[3]), (-1, p[0], p[1]), (-1, p[6], p[7]), (1, p[4], p[5])], 0))
+        .Eqratio => out.push(rel_ratio(p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]))
+        .Cyclic => { for i in 3..g.n { out.push(f.dirs([(1, p[2], p[0]), (-1, p[2], p[1]), (-1, p[i], p[0]), (1, p[i], p[1])], 0)) } }
+        .Midp => {
+            out.push(f.parallel(p[0], p[1], p[0], p[2]))
+            out.push(rel_equal(p[0], p[1], p[0], p[2]))
+        }
+        .Simtri | .Contri => {
+            let s = f.turn(p[0], p[1], p[2]) * f.turn(p[3], p[4], p[5])
+            out.push(f.corner(p[0], p[1], p[2], p[3], p[4], p[5], s))
+            out.push(f.corner(p[1], p[2], p[0], p[4], p[5], p[3], s))
+            out.push(rel_ratio(p[0], p[1], p[1], p[2], p[3], p[4], p[4], p[5]))
+            if g.pred == .Contri { out.push(rel_equal(p[0], p[1], p[3], p[4])) }
+        }
+        .Rconst => {
+            if rel_scale(1, [p[0], p[1], p[2], p[3]], g.x * g.x, g.y * g.y) is .Some(r) { out.push(r) }
+        }
+        .Aconst => out.push(f.dirs([(1, p[1], p[2]), (-1, p[1], p[0])], g.x))
+    }
+    out
+}
+
+pub fn Figure.given(mut f: Figure, h: porism.problem.Fact) {
+    let r = f.relations(h)
+    let p = h.p
+    match h.pred {
+        .Coll | .Midp => { for i in 2..h.n { r.push(f.parallel(p[0], p[1], p[1], p[i])) } }
+        .Cyclic => { for i in 3..h.n { r.push(f.dirs([(1, p[0], p[1]), (1, p[2], p[i]), (-1, p[0], p[2]), (-1, p[1], p[i])], 0)) } }
+        _ => {}
+    }
+    let points: Vec<u64> = []
+    for i in 0..h.n { points.push(p[i]) }
+    for x in r { f.add(x, .Given, points, []) }
+}
+
+pub fn Figure.knows(f: Figure, g: porism.problem.Fact) -> bool {
+    let r = f.relations(g)
+    for x in r { if !f.implies(x) { return false } }
+    r.len() > 0
+}
+
+test "pairs count every segment once" {
+    let k: u64 = 0
+    for j in 1..64 {
+        for i in 0..j {
+            assert pair(k) == (i, j) && var_(j, i) == k + 4
+            k += 1
+        }
+    }
+}

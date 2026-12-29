@@ -1,0 +1,558 @@
+namespace porism.sines
+
+const NSPECIAL: u64 = 4
+const SPECIAL: [i64; 4] = [90, 30, 45, 60]
+const MAXPATH: u64 = 12
+const NO: u64 = 18446744073709551615
+
+@derive(Copy)
+struct Visit {
+    t: u64
+    enter: i64
+    leave: i64
+}
+
+@derive(Copy)
+struct Hop {
+    seen: u64
+    next: u64
+    by: Visit
+    depth: u64
+}
+
+@derive(Copy)
+struct Angle {
+    p: u64
+    y: u64
+    z: u64
+}
+
+struct Index {
+    keys: Vec<u64>
+    ids: Vec<u64>
+}
+
+priv fn new_index(n: u64) -> Index {
+    let size: u64 = 1
+    while size < 2 * n { size *= 2 }
+    Index { keys: Vec.filled(size, 0), ids: Vec.filled(size, NO) }
+}
+
+priv fn put(mut x: Index, key: u64, id: u64) -> u64 {
+    let mask = x.keys.len() - 1
+    let h = (key.wrapping_mul(0x9E3779B97F4A7C15) >> 40) & mask
+    while true {
+        if x.ids[h] == NO {
+            x.keys[h] = key
+            x.ids[h] = id
+            return id
+        }
+        if x.keys[h] == key { return x.ids[h] }
+        h = (h + 1) & mask
+    }
+    id
+}
+
+struct Graph {
+    n: u64
+    v: Vec<[u64; 3]>
+    cls: Vec<[u64; 3]>
+    opp: Vec<[u64; 3]>
+    tpot: Vec<u64>
+    tcomp: Vec<u64>
+    tup: Vec<u64>
+    size: Vec<f64>
+    cpot: Vec<u64>
+    ccomp: Vec<u64>
+    cup: Vec<u64>
+    start: Vec<u64>
+    edge: Vec<u64>
+    angle: Vec<u64>
+    mark: u64
+    hops: Vec<Hop>
+}
+
+pub fn apply(mut f: porism.figure.Figure, before: u64) {
+    let w = build(f)
+    search(mut w, mut f)
+    if f.added == before { ceva(mut w, mut f) }
+}
+
+priv fn special_log(mut r: porism.system.Rel, angle: i64, k: i64) {
+    match angle {
+        30 => r.put(0, -2 * k)
+        45 => r.put(0, -k)
+        60 => {
+            r.put(0, -2 * k)
+            r.put(1, k)
+        }
+        _ => {}
+    }
+}
+
+priv fn factor(p: Vec<Visit>) -> i64 {
+    for v in p { if v.t == NO { return 2 } }
+    1
+}
+
+priv fn class_of(x: u64, half_turn: u64) -> u64 { std.num.min(x, porism.field.sub(half_turn, x)) }
+
+priv fn build(f: porism.figure.Figure) -> Graph {
+    let n = f.n
+    let most: u64 = if n < 3 { 0 } else { n * (n - 1) * (n - 2) / 6 }
+    let g = Graph { n, v: Vec.with_capacity(most), cls: Vec.with_capacity(most), opp: Vec.with_capacity(most), tpot: [], tcomp: [], tup: [], size: [], cpot: [], ccomp: [], cup: [], start: [], edge: [], angle: Vec.filled(n * n * n, 0), mark: 0, hops: [] }
+    let index = new_index(3 * most + NSPECIAL)
+    let half_turn = porism.figure.turns(1)
+    for a in SPECIAL {
+        let _ = put(mut index, class_of(porism.field.whole(a), half_turn), g.size.len())
+        g.size.push(a.to_f64())
+    }
+    for k in 2..n {
+        for j in 1..k {
+            for i in 0..j {
+                if f.turn(i, j, k) == 0 { continue }
+                let ij = porism.figure.var_(i, j)
+                let ik = porism.figure.var_(i, k)
+                let jk = porism.figure.var_(j, k)
+                let cls: [u64; 3] = [0, 0, 0]
+                let e: u64 = 0
+                for (b, c) in [(ij, ik), (jk, ij), (ik, jk)] {
+                    let v = porism.field.sub(f.sys[0].x[c], f.sys[0].x[b])
+                    if !(f.val[0][c] > f.val[0][b]) { v = porism.field.add(v, half_turn) }
+                    let id = put(mut index, class_of(v, half_turn), g.size.len())
+                    if id == g.size.len() {
+                        let x = (f.val[0][c] - f.val[0][b]).abs()
+                        g.size.push(if x < 90.0 { x } else { 180.0 - x })
+                    }
+                    cls[e] = id
+                    e += 1
+                }
+                g.v.push([i, j, k])
+                g.opp.push([f.sys[1].x[jk], f.sys[1].x[ik], f.sys[1].x[ij]])
+                g.cls.push(cls)
+                g.angle[(i * n + j) * n + k] = cls[0]
+                g.angle[(i * n + k) * n + j] = cls[0]
+                g.angle[(j * n + k) * n + i] = cls[1]
+                g.angle[(j * n + i) * n + k] = cls[1]
+                g.angle[(k * n + i) * n + j] = cls[2]
+                g.angle[(k * n + j) * n + i] = cls[2]
+            }
+        }
+    }
+    let nc = g.size.len()
+    g.start = Vec.filled(nc + 1, 0)
+    for t in g.cls { for e in 0..3 { g.start[t[e] + 1] += 1 } }
+    for c in 0..nc { g.start[c + 1] += g.start[c] }
+    let to = g.start.clone()
+    g.edge = Vec.filled(3 * g.cls.len(), 0)
+    for t in 0..g.cls.len() {
+        for e in 0..3 {
+            let c = g.cls[t][e]
+            g.edge[to[c]] = 3 * t + e
+            to[c] += 1
+        }
+    }
+    g
+}
+
+priv fn search(mut g: Graph, mut f: porism.figure.Figure) {
+    let nt = g.v.len()
+    let nc = g.size.len()
+    g.tpot = Vec.filled(nt, 0)
+    g.tup = Vec.filled(nt, 0)
+    g.tcomp = Vec.filled(nt, NO)
+    g.cpot = Vec.filled(nc, 0)
+    g.ccomp = Vec.filled(nc, NO)
+    g.cup = Vec.filled(nc, NO)
+    let queue: Vec<u64> = Vec.with_capacity(nc + nt)
+    let half = porism.field.inv(2)
+    let l2 = f.sys[1].x[0]
+    let l3 = f.sys[1].x[1]
+    g.cpot[1] = porism.field.neg(l2)
+    g.cpot[2] = porism.field.neg(porism.field.mul(half, l2))
+    g.cpot[3] = porism.field.sub(porism.field.mul(half, l3), l2)
+    for c in 0..NSPECIAL {
+        g.ccomp[c] = 0
+        queue.push(c)
+    }
+    let head: u64 = 0
+    let comp: u64 = 0
+    let next = NSPECIAL
+    while true {
+        while head < queue.len() {
+            let x = queue[head]
+            head += 1
+            if x < nc {
+                for i in g.start[x]..g.start[x + 1] {
+                    let t = g.edge[i] / 3
+                    let e = g.edge[i] % 3
+                    if g.tcomp[t] == NO {
+                        g.tcomp[t] = comp
+                        g.tpot[t] = porism.field.sub(g.opp[t][e], g.cpot[x])
+                        g.tup[t] = e
+                        queue.push(nc + t)
+                    } else if porism.field.add(g.tpot[t], g.cpot[x]) != g.opp[t][e] {
+                        add_cycle(mut g, mut f, x, t, e)
+                    }
+                }
+            } else {
+                let t = x - nc
+                for e in 0..3 {
+                    let c = g.cls[t][e]
+                    if g.ccomp[c] == NO {
+                        g.ccomp[c] = comp
+                        g.cpot[c] = porism.field.sub(g.opp[t][e], g.tpot[t])
+                        g.cup[c] = 3 * t + e
+                        queue.push(c)
+                    }
+                }
+            }
+        }
+        while next < nc && (g.ccomp[next] != NO || g.start[next + 1] - g.start[next] < 2) { next += 1 }
+        if next == nc { break }
+        comp += 1
+        g.ccomp[next] = comp
+        queue.push(next)
+    }
+    let index = new_index(nc)
+    for c in 0..nc {
+        if g.ccomp[c] == NO { continue }
+        let tag = porism.field.mul(porism.field.whole(g.ccomp[c].to_i64()), 0x0123456789ABCDEF)
+        let d = put(mut index, porism.field.add(g.cpot[c], tag), c)
+        if d != c && g.ccomp[d] == g.ccomp[c] { add_arcsine(mut g, mut f, c, d) }
+    }
+}
+
+priv fn climb(g: Graph, from: u64, mut out: Vec<Visit>) -> Option<u64> {
+    let c = from
+    while g.cup[c] != NO {
+        if out.len() == 32 { return .None }
+        let t = g.cup[c] / 3
+        let up = g.tup[t]
+        out.push(Visit { t, enter: (g.cup[c] % 3).to_i64(), leave: up.to_i64() })
+        c = g.cls[t][up]
+    }
+    .Some(c)
+}
+
+priv fn special(c: u64) -> i64 { SPECIAL[c] }
+
+priv fn tree_path(g: Graph, a: u64, b: u64, max: u64) -> Option<Vec<Visit>> {
+    let x: Vec<Visit> = Vec.with_capacity(32)
+    let y: Vec<Visit> = Vec.with_capacity(32)
+    let .Some(ra) = climb(g, a, mut x) else { return .None }
+    let .Some(rb) = climb(g, b, mut y) else { return .None }
+    if ra == rb {
+        let meet: Option<Visit> = .None
+        while x.len() > 0 && y.len() > 0 {
+            let p = x[x.len() - 1]
+            let q = y[y.len() - 1]
+            if p.t != q.t { break }
+            x.truncate(x.len() - 1)
+            y.truncate(y.len() - 1)
+            if p.enter != q.enter {
+                meet = .Some(Visit { t: p.t, enter: p.enter, leave: q.enter })
+                break
+            }
+        }
+        if x.len() + y.len() + 1 > max { return .None }
+        if meet is .Some(m) { x.push(m) }
+    } else {
+        if x.len() + y.len() + 1 > max { return .None }
+        x.push(Visit { t: NO, enter: special(ra), leave: special(rb) })
+    }
+    let i = y.len()
+    while i > 0 {
+        i -= 1
+        x.push(Visit { t: y[i].t, enter: y[i].leave, leave: y[i].enter })
+    }
+    .Some(x)
+}
+
+priv fn agrees(g: Graph, t: u64, e: u64) -> bool { porism.field.add(g.tpot[t], g.cpot[g.cls[t][e]]) == g.opp[t][e] }
+
+priv fn hop_to(mut g: Graph, mut walk: Vec<u64>, c: u64, x: u64, by: Visit) {
+    if g.hops[c].seen != g.mark {
+        g.hops[c] = Hop { seen: g.mark, next: x, by, depth: g.hops[x].depth + 1 }
+        walk.push(c)
+    }
+}
+
+priv fn short_path(mut g: Graph, a: u64, b: u64, max: u64) -> Vec<Visit> {
+    let by = Visit { t: NO, enter: 0, leave: 0 }
+    if g.hops.len() < g.size.len() { g.hops = Vec.filled(g.size.len(), Hop { seen: 0, next: NO, by, depth: 0 }) }
+    g.mark += 1
+    g.hops[b] = Hop { seen: g.mark, next: NO, by, depth: 0 }
+    let walk: Vec<u64> = [b]
+    let head: u64 = 0
+    while head < walk.len() && g.hops[a].seen != g.mark {
+        let x = walk[head]
+        head += 1
+        if g.hops[x].depth == max { return [] }
+        if x < NSPECIAL {
+            for c in 0..NSPECIAL { hop_to(mut g, mut walk, c, x, Visit { t: NO, enter: special(c), leave: special(x) }) }
+        }
+        for i in g.start[x]..g.start[x + 1] {
+            let t = g.edge[i] / 3
+            let e = g.edge[i] % 3
+            if g.tcomp[t] != g.ccomp[x] || !agrees(g, t, e) { continue }
+            for k in 0..3 {
+                if k == e { continue }
+                let c = g.cls[t][k]
+                if g.ccomp[c] == g.ccomp[x] && agrees(g, t, k) { hop_to(mut g, mut walk, c, x, Visit { t, enter: k.to_i64(), leave: e.to_i64() }) }
+            }
+        }
+    }
+    if g.hops[a].seen != g.mark { return [] }
+    let out: Vec<Visit> = []
+    let c = a
+    while c != b {
+        out.push(g.hops[c].by)
+        c = g.hops[c].next
+    }
+    out
+}
+
+priv fn path(mut g: Graph, f: porism.figure.Figure, a: u64, b: u64, max: u64) -> Vec<Visit> {
+    if !f.recording {
+        if tree_path(g, a, b, max) is .Some(p) {
+            if p.len() > 0 { return p.clone() }
+        }
+    }
+    short_path(mut g, a, b, max)
+}
+
+priv fn put_path(g: Graph, mut r: porism.system.Rel, p: Vec<Visit>, sign: i64, k: i64) {
+    for x in p {
+        if x.t == NO {
+            special_log(mut r, x.enter, sign * k / 2)
+            special_log(mut r, x.leave, -sign * k / 2)
+            continue
+        }
+        let v = g.v[x.t]
+        let c = v[(3 - x.enter - x.leave).to_u64()]
+        r.put(porism.figure.var_(v[x.leave.to_u64()], c), sign * k)
+        r.put(porism.figure.var_(v[x.enter.to_u64()], c), -sign * k)
+    }
+}
+
+priv fn put_points(g: Graph, p: Vec<Visit>, mut out: Vec<u64>) {
+    for x in p {
+        if x.t == NO {
+            out.push(porism.figure.NONE)
+            out.push(x.enter.to_u64())
+            out.push(x.leave.to_u64())
+            continue
+        }
+        let v = g.v[x.t]
+        out.push(v[x.enter.to_u64()])
+        out.push(v[x.leave.to_u64()])
+        out.push(v[(3 - x.enter - x.leave).to_u64()])
+    }
+}
+
+priv fn corner(g: Graph, t: u64, e: i64) -> Angle {
+    let v = g.v[t]
+    let i = e.to_u64()
+    Angle { p: v[i], y: v[(i + 1) % 3], z: v[(i + 2) % 3] }
+}
+
+priv fn alike(f: porism.figure.Figure, a: Angle, b: Angle, known: bool) -> Option<porism.system.Rel> {
+    for s in [1i64, -1] {
+        let r = f.corner(a.p, a.y, a.z, b.p, b.y, b.z, s)
+        if f.error(r) < 0.0001 && (!known || f.implies(r)) { return .Some(r) }
+    }
+    .None
+}
+
+priv fn constant(f: porism.figure.Figure, a: Angle, size: i64, known: bool) -> Option<porism.system.Rel> {
+    for g in [size, -size] {
+        let r = porism.system.Rel.new(0)
+        r.put(porism.figure.var_(a.p, a.z), 1)
+        r.put(porism.figure.var_(a.p, a.y), -1)
+        if f.angle(mut r, g) && (!known || f.implies(r)) { return .Some(r) }
+    }
+    .None
+}
+
+priv fn same_angle(g: Graph, f: porism.figure.Figure, at: u64, ae: i64, bt: u64, be: i64, known: bool) -> Option<porism.system.Rel> {
+    if at == NO && bt == NO { return .None }
+    if at == NO { return constant(f, corner(g, bt, be), ae, known) }
+    if bt == NO { return constant(f, corner(g, at, ae), be, known) }
+    alike(f, corner(g, at, ae), corner(g, bt, be), known)
+}
+
+priv fn push_some(mut out: Vec<porism.system.Rel>, r: Option<porism.system.Rel>) {
+    if r is .Some(x) { if x.n > 0 { out.push(x) } }
+}
+
+priv fn links(g: Graph, f: porism.figure.Figure, p: Vec<Visit>, closed: bool, mut out: Vec<porism.system.Rel>) {
+    for i in 0..(if closed { p.len() } else { p.len() - 1 }) {
+        let a = p[i]
+        let b = p[(i + 1) % p.len()]
+        if a.t == b.t && a.leave == b.enter { continue }
+        push_some(mut out, same_angle(g, f, a.t, a.leave, b.t, b.enter, true))
+    }
+}
+
+priv fn add_cycle(mut g: Graph, mut f: porism.figure.Figure, c: u64, t: u64, e: u64) {
+    let up = g.tup[t]
+    let from = g.cls[t][up]
+    let rest = path(mut g, f, from, c, MAXPATH)
+    if rest.len() == 0 { return }
+    let p: Vec<Visit> = [Visit { t, enter: e.to_i64(), leave: up.to_i64() }]
+    for v in rest { p.push(v) }
+    let r = porism.system.Rel.new(1)
+    put_path(g, mut r, p, 1, factor(p))
+    let points: Vec<u64> = []
+    let why: Vec<porism.system.Rel> = []
+    if f.recording {
+        put_points(g, p, mut points)
+        links(g, f, p, true, mut why)
+    }
+    let _ = f.add(r, .Sines, points, why)
+}
+
+priv fn add_arcsine(mut g: Graph, mut f: porism.figure.Figure, a: u64, b: u64) {
+    let right = (g.size[b] - 90.0).abs() < 0.0001
+    if right && b >= NSPECIAL { return }
+    let p = path(mut g, f, a, b, MAXPATH)
+    if p.len() == 0 { return }
+    let end = p[p.len() - 1]
+    let .Some(r) = same_angle(g, f, p[0].t, p[0].enter, end.t, end.leave, false) else { return }
+    let points: Vec<u64> = []
+    let why: Vec<porism.system.Rel> = []
+    if f.recording {
+        put_points(g, p, mut points)
+        links(g, f, p, false, mut why)
+        if right && end.t != NO {
+            if same_angle(g, f, end.t, end.leave, NO, 90, true) is .Some(x) { why.push(x) }
+        }
+        let lengths = porism.system.Rel.new(1)
+        put_path(g, mut lengths, p, 1, factor(p))
+        why.push(lengths)
+    }
+    let _ = f.add(r, .Arcsine, points, why)
+}
+
+priv fn tie(g: Graph, f: porism.figure.Figure, t: u64, e: i64, a: Angle) -> Option<porism.system.Rel> {
+    if t == NO { constant(f, a, e, true) } else { alike(f, a, corner(g, t, e), true) }
+}
+
+priv fn class_at(g: Graph, a: u64, b: u64, c: u64) -> u64 { g.angle[(a * g.n + b) * g.n + c] }
+
+priv fn cut_alike(mut g: Graph, mut f: porism.figure.Figure, one: Angle, b: u64, two: Angle, d: u64) -> bool {
+    let p = one.p
+    let a = one.y
+    let x = one.z
+    let q = two.p
+    let c = two.y
+    let y = two.z
+    let k: [u64; 4] = [class_at(g, p, a, x), class_at(g, p, x, b), class_at(g, q, c, y), class_at(g, q, y, d)]
+    let comp: [u64; 4] = [g.ccomp[k[0]], g.ccomp[k[1]], g.ccomp[k[2]], g.ccomp[k[3]]]
+    for i in 0..4 { if comp[i] == NO { return false } }
+    if porism.field.add(g.cpot[k[0]], g.cpot[k[3]]) != porism.field.add(g.cpot[k[1]], g.cpot[k[2]]) { return false }
+    let from: [u64; 2] = if comp[0] != comp[1] { [0, 1] } else { [0, 2] }
+    let to: [u64; 2] = if comp[0] != comp[1] { [2, 3] } else { [1, 3] }
+    if comp[from[0]] != comp[to[0]] || comp[from[1]] != comp[to[1]] { return false }
+    let whole = porism.system.Rel.new(0)
+    let r = porism.system.Rel.new(0)
+    let found = false
+    for s in [1i64, -1] {
+        whole = f.corner(p, a, b, q, c, d, s)
+        r = f.corner(p, a, x, q, c, y, s)
+        if f.error(whole) < 0.0001 && f.implies(whole) && f.error(r) < 0.0001 {
+            found = true
+            break
+        }
+    }
+    if !found || f.implies(r) { return false }
+    let u = path(mut g, f, k[from[0]], k[to[0]], MAXPATH - 1)
+    if u.len() == 0 { return false }
+    let v = path(mut g, f, k[from[1]], k[to[1]], MAXPATH - 1)
+    if v.len() == 0 { return false }
+    if u.len() + v.len() > MAXPATH {
+        u = short_path(mut g, k[from[0]], k[to[0]], MAXPATH - 1)
+        v = short_path(mut g, k[from[1]], k[to[1]], MAXPATH - 1)
+        if u.len() + v.len() > MAXPATH || u.len() == 0 || v.len() == 0 { return false }
+    }
+    let points: Vec<u64> = []
+    let why: Vec<porism.system.Rel> = []
+    if f.recording {
+        for i in [p, a, x, b, q, c, y, d, u.len()] { points.push(i) }
+        put_points(g, u, mut points)
+        put_points(g, v, mut points)
+        let part: [Angle; 4] = [Angle { p, y: a, z: x }, Angle { p, y: x, z: b }, Angle { p: q, y: c, z: y }, Angle { p: q, y, z: d }]
+        let lengths = porism.system.Rel.new(1)
+        let times = std.num.max(factor(u), factor(v))
+        push_some(mut why, .Some(whole))
+        push_some(mut why, tie(g, f, u[0].t, u[0].enter, part[from[0]]))
+        links(g, f, u, false, mut why)
+        push_some(mut why, tie(g, f, u[u.len() - 1].t, u[u.len() - 1].leave, part[to[0]]))
+        put_path(g, mut lengths, u, 1, times)
+        push_some(mut why, tie(g, f, v[0].t, v[0].enter, part[from[1]]))
+        links(g, f, v, false, mut why)
+        push_some(mut why, tie(g, f, v[v.len() - 1].t, v[v.len() - 1].leave, part[to[1]]))
+        put_path(g, mut lengths, v, -1, times)
+        push_some(mut why, .Some(lengths))
+    }
+    f.add(r, .Ceva, points, why)
+}
+
+priv fn rays(g: Graph, f: porism.figure.Figure, c: u64) -> Vec<Angle> {
+    let out: Vec<Angle> = []
+    for i in g.start[c]..g.start[c + 1] {
+        if out.len() == 12 { break }
+        let a = corner(g, g.edge[i] / 3, (g.edge[i] % 3).to_i64())
+        let dy = f.d(a.p, a.y)
+        let dz = f.d(a.p, a.z)
+        let seen = false
+        for b in out {
+            if b.p != a.p { continue }
+            let by = f.d(a.p, b.y)
+            let bz = f.d(a.p, b.z)
+            if (dy == by && dz == bz) || (dy == bz && dz == by) { seen = true }
+        }
+        if !seen { out.push(a) }
+    }
+    out
+}
+
+@derive(Copy)
+struct Sized {
+    size: f64
+    c: u64
+}
+
+priv fn ceva(mut g: Graph, mut f: porism.figure.Figure) {
+    let order: Vec<Sized> = []
+    for c in NSPECIAL..g.size.len() { if g.ccomp[c] != NO { order.push(Sized { size: g.size[c], c }) } }
+    std.slice.sort_by(mut order, |a, b| porism.field.order(a.size, b.size))
+    for i in 0..order.len() {
+        for j in (i + 1)..order.len() {
+            if order[j].size - order[i].size >= 0.00001 { break }
+            let s = rays(g, f, order[i].c)
+            let t = rays(g, f, order[j].c)
+            compare(mut g, mut f, s, t)
+        }
+    }
+}
+
+priv fn compare(mut g: Graph, mut f: porism.figure.Figure, s: Vec<Angle>, t: Vec<Angle>) {
+    let n = f.n
+    for k in 0..(s.len() * t.len() * 4) {
+        let a = s[k / 4 / t.len()]
+        let c = t[k / 4 % t.len()]
+        if k & 1 != 0 { a = Angle { p: a.p, y: a.z, z: a.y } }
+        if k & 2 != 0 { c = Angle { p: c.p, y: c.z, z: c.y } }
+        for b in 0..n {
+            if b == a.p || f.turn(a.p, a.y, b) == 0 || f.turn(a.p, a.z, b) == 0 { continue }
+            let whole = class_at(g, a.p, a.y, b)
+            for d in 0..n {
+                if class_at(g, c.p, c.y, d) == whole && d != c.p && f.turn(c.p, c.y, d) != 0 && f.turn(c.p, c.z, d) != 0 {
+                    if cut_alike(mut g, mut f, a, b, c, d) { return }
+                }
+            }
+        }
+    }
+}

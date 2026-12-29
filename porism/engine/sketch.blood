@@ -1,0 +1,10 @@
+namespace porism.sketch
+
+pub fn remainder(x: f64, y: f64) -> f64 {
+    let r = x.abs() % (y + y)
+    if r + r > y {
+        r -= y
+        if r + r >= y { r -= y }
+    }
+    if x < 0.0 { -r } else { r }
+}
