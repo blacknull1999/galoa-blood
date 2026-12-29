@@ -1,0 +1,434 @@
+namespace porism.board
+
+const NOWHERE: porism.problem.Vec2 = porism.sketch.NOWHERE
+
+@derive(Copy, Eq)
+enum Habit {
+    Free
+    Along
+    Place(u64)
+    Apart(u64)
+    Together(u64)
+    Direct(u64)
+    Shape
+}
+
+struct Pose {
+    at: Vec<porism.problem.Vec2>
+    along: Vec<f64>
+}
+
+pub struct Board {
+    pub p: porism.problem.Problem
+    now: Pose
+    how: Vec<Habit>
+}
+
+priv fn unit(q: porism.problem.Call, u: porism.problem.Vec2) -> f64 {
+    if q.sketch() == .Line { 1.0 } else { 1.0 / u.norm() }
+}
+
+priv fn place_of(q: porism.problem.Call, l: porism.sketch.Locus, p: porism.problem.Vec2) -> f64 {
+    let d = p.minus(l.a)
+    match l.kind {
+        .Circle => d.arg()
+        .Line => d.dot(l.b) / l.b.dot(l.b) / unit(q, l.b)
+        .Ray => (d.dot(l.b) / l.b.dot(l.b) / unit(q, l.b)).max(0.0)
+        .One | .Two => 0.0
+    }
+}
+
+priv fn at_place(q: porism.problem.Call, l: porism.sketch.Locus, t: f64) -> porism.problem.Vec2 {
+    match l.kind {
+        .Circle => l.a.plus(porism.sketch.polar(t).by(l.r))
+        .Line | .Ray => l.a.plus(l.b.by(t * unit(q, l.b)))
+        .One | .Two => l.a
+    }
+}
+
+@derive(Copy)
+enum Found {
+    Curve(porism.sketch.Locus)
+    Places(porism.sketch.Places)
+    Put
+    Nothing
+}
+
+priv fn solve(c: porism.problem.Clause, mut pts: Vec<porism.problem.Vec2>, seed: u64) -> Found {
+    let scale = porism.sketch.size(pts, c.first)
+    let rng = seed
+    let got = porism.sketch.curves(c, c.calls.len(), mut pts, scale, mut rng)
+    if got.kind == porism.sketch.FAILED { return .Nothing }
+    if got.kind == porism.sketch.PUT { return .Put }
+    if got.l.len() == 1 && !got.l[0].fixed() { return .Curve(got.l[0]) }
+    .Places(porism.sketch.meeting(got.l, scale))
+}
+
+priv fn direct(c: porism.problem.Clause, pts: Vec<porism.problem.Vec2>, near: f64) -> Option<u64> {
+    if porism.sketch.own_shape(c) { return .None }
+    let ways: Vec<porism.problem.Vec2> = []
+    let best: Option<u64> = .None
+    for seed in 1..64 {
+        let q = pts.clone()
+        let put = solve(c, mut q, seed) is .Put
+        if !put { return .None }
+        let first = q[c.first]
+        let new = true
+        for w in ways { if w.dist(first) <= 1.0e-9 { new = false } }
+        if new {
+            if ways.len() == 8 { return .None }
+            ways.push(first)
+        }
+        let off: f64 = 0.0
+        for i in c.first..(c.first + c.npt) { off = off.max(q[i].dist(pts[i])) }
+        if best is .None && off < near { best = .Some(seed) }
+    }
+    best
+}
+
+priv fn speaks_of(c: porism.problem.Clause, j: u64) -> bool {
+    for q in c.calls { for i in 0..q.narg { if q.arg[i] == j { return true } } }
+    false
+}
+
+priv fn settle(c: porism.problem.Clause, mut pts: Vec<porism.problem.Vec2>, size: f64, mut other: u64) -> bool {
+    let first = c.first
+    match solve(c, mut pts, 1) {
+        .Nothing => false
+        .Put => true
+        .Curve(l) => {
+            let t = if l.kind == .Circle { 2.0 } else if unit(c.calls[0], l.b) == 1.0 { 0.4 } else { 0.4 * size }
+            pts[first] = at_place(c.calls[0], l, t)
+            true
+        }
+        .Places(place) => {
+            let most: f64 = -1.0
+            let best: u64 = 0
+            for i in 0..place.n {
+                let room = std.f64.INFINITY
+                let old = false
+                for j in 0..first {
+                    let d = place.at[i].dist(pts[j])
+                    room = room.min(d)
+                    old = old || (d < 1.0e-7 * size && speaks_of(c, j))
+                }
+                if !old { room += size }
+                if room > most {
+                    most = room
+                    best = i
+                }
+            }
+            if place.n == 2 {
+                best = best ^ (other & 1)
+                other = other >> 1
+            }
+            if best < place.n { pts[first] = place.at[best] }
+            place.n > 0
+        }
+    }
+}
+
+priv fn begin(p: porism.problem.Problem) -> Board {
+    let n = p.npt()
+    Board { p: p.clone(), now: Pose { at: Vec.filled(n, NOWHERE), along: Vec.filled(n, 0.0) }, how: Vec.filled(p.clauses.len(), .Free) }
+}
+
+pub fn open(text: str, at: Vec<porism.problem.Vec2>) -> Board fails { porism.text.Bad } {
+    let p = porism.problem.parse(text)?
+    let n = p.npt()
+    let pts = at.clone()
+    pts.truncate(n)
+    while pts.len() < n { pts.push(if at.is_empty() { NOWHERE } else { porism.sketch.v2(0.0, 0.0) }) }
+    let some = false
+    for q in pts { if q.finite() { some = true } }
+    if !some {
+        let rng: u64 = 1
+        let free = p.clone()
+        free.goal = .None
+        let drawn = porism.sketch.draw(p, mut rng, 5000, 20)
+        if drawn is .None { drawn = porism.sketch.draw(free, mut rng, 5000, 20) }
+        if drawn is .None { drawn = porism.sketch.loose(free, mut rng, 5000, 20) }
+        let .Some(found) = move drawn else { fail porism.text.Bad { why: "the figure cannot be drawn" } }
+        pts = found
+    }
+    let unknown: u64 = 0
+    for q in pts { if !q.finite() { unknown += 1 } }
+    let ways: u64 = if p.goal is .Some(_) { 1u64 << std.num.min(unknown, 6) } else { 1 }
+    let first: Option<Board> = .None
+    for way in 0..ways {
+        let b = begin(p)
+        let got = b.learn_all(pts, way)
+        if got == .Some(true) { return b }
+        if got == .Some(false) && way == 0 { first = .Some(b) }
+    }
+    let .Some(b) = move first else { fail porism.text.Bad { why: "the figure cannot be drawn there" } }
+    b
+}
+
+priv fn finite(pts: Vec<porism.problem.Vec2>, from: u64, to: u64) -> bool {
+    for i in from..to { if !pts[i].finite() { return false } }
+    true
+}
+
+priv fn Board.draw_clause(mut b: Board, k: u64, mut pts: Vec<porism.problem.Vec2>) {
+    let first = b.p.clauses[k].first
+    let last = first + b.p.clauses[k].npt
+    let ok = true
+    let how = b.how[k]
+    match how {
+        .Free => { for i in first..last { pts[i] = b.now.at[i] } }
+        .Shape => {
+            for i in first..last { pts[i] = b.now.at[i] }
+            ok = porism.sketch.pull(b.p, k, mut pts)
+            if ok { for i in first..last { b.now.at[i] = pts[i] } }
+        }
+        _ => {
+            let seed: u64 = match how { .Direct(s) => s, _ => 1 }
+            match solve(b.p.clauses[k], mut pts, seed) {
+                .Curve(l) => { pts[first] = at_place(b.p.clauses[k].calls[0], l, b.now.along[first]) }
+                .Put => {}
+                .Nothing => { ok = false }
+                .Places(place) => {
+                    let i: u64 = 0
+                    if place.n > 0 {
+                        i = match how {
+                            .Place(x) => x
+                            .Apart(j) => place.nearest(pts[j]) ^ (if place.n > 1 { 1 } else { 0 })
+                            .Together(j) => place.nearest(pts[j])
+                            _ => 0
+                        }
+                    }
+                    if i < place.n { pts[first] = place.at[i] } else { ok = false }
+                }
+            }
+        }
+    }
+    for i in first..last { if !pts[i].finite() || !(pts[i].norm() < 1.0e6) { ok = false } }
+    if !ok { for i in first..last { pts[i] = NOWHERE } }
+}
+
+pub fn Board.draw(mut b: Board) -> Vec<porism.problem.Vec2> {
+    let pts: Vec<porism.problem.Vec2> = Vec.filled(b.p.npt(), NOWHERE)
+    for k in 0..b.how.len() { b.draw_clause(k, mut pts) }
+    pts
+}
+
+priv fn Board.learn(mut b: Board, k: u64, mut pts: Vec<porism.problem.Vec2>, mut other: u64) -> bool {
+    let c = b.p.clauses[k].clone()
+    let first = c.first
+    let last = first + c.npt
+    let size = porism.sketch.size(pts, pts.len())
+    if !finite(pts, first, last) && !settle(c, mut pts, size, mut other) { return false }
+    let was = pts[first]
+    for i in first..last { b.now.at[i] = pts[i] }
+    if porism.sketch.states_nothing(c) {
+        b.how[k] = .Free
+        return true
+    }
+    let found: Found = if c.npt > 1 { .Put } else { solve(c, mut pts, 1) }
+    pts[first] = was
+    match found {
+        .Nothing => { return false }
+        .Put => { b.how[k] = match direct(c, pts, 0.02 * size) { .Some(s) => .Direct(s), .None => .Shape } }
+        .Curve(l) => {
+            b.now.along[first] = place_of(c.calls[0], l, was)
+            b.how[k] = .Along
+        }
+        .Places(place) => {
+            if place.n == 0 { return false }
+            let i = place.nearest(was)
+            let how: Habit = .Place(i)
+            if place.n > 1 {
+                for j in 0..first {
+                    let here = place.at[i].dist(pts[j]) < 1.0e-7 * size
+                    if here || place.at[1 - i].dist(pts[j]) < 1.0e-7 * size {
+                        how = if here { .Together(j) } else { .Apart(j) }
+                        break
+                    }
+                }
+            }
+            b.how[k] = how
+        }
+    }
+    b.draw_clause(k, mut pts)
+    pts[first].finite()
+}
+
+priv fn Board.learn_all(mut b: Board, picture: Vec<porism.problem.Vec2>, ways: u64) -> Option<bool> {
+    let pts = picture.clone()
+    let other = ways
+    for k in 0..b.how.len() { if !b.learn(k, mut pts, mut other) { return .None } }
+    match b.p.goal {
+        .Some(g) => .Some(porism.sketch.holds(g, pts, 1.0e-7))
+        .None => .Some(false)
+    }
+}
+
+pub fn Board.freedom(b: Board, point: u64) -> u64 {
+    match b.how[b.p.owner[point]] {
+        .Free | .Shape => 2
+        .Along => 1
+        _ => 0
+    }
+}
+
+priv fn Board.put_shape(mut b: Board, k: u64, point: u64, to: porism.problem.Vec2) {
+    let first = b.p.clauses[k].first
+    let last = first + b.p.clauses[k].npt
+    let own = porism.sketch.own_shape(b.p.clauses[k])
+    for _ in 0..50 {
+        let shape: Vec<porism.problem.Vec2> = []
+        for i in first..last { shape.push(b.now.at[i]) }
+        let way = to.minus(b.now.at[point])
+        let most = 0.1 * porism.sketch.size(shape, shape.len())
+        let there = way.norm() <= most
+        let want = if there { to } else { b.now.at[point].plus(way.by(most / way.norm())) }
+        b.now.at[point] = want
+        let drawn = b.draw()
+        let got = drawn[point]
+        if !got.finite() {
+            for i in first..last { b.now.at[i] = shape[i - first] }
+            return
+        }
+        if own { for i in first..last { b.now.at[i] = b.now.at[i].plus(want.minus(got)) } }
+        if there { return }
+    }
+}
+
+pub fn Board.put(mut b: Board, point: u64, to: porism.problem.Vec2) {
+    let k = b.p.owner[point]
+    match b.how[k] {
+        .Free => { b.now.at[point] = to }
+        .Shape => b.put_shape(k, point, to)
+        .Along => {
+            let pts = b.draw()
+            if solve(b.p.clauses[k], mut pts, 1) is .Curve(l) { b.now.along[point] = place_of(b.p.clauses[k].calls[0], l, to) }
+        }
+        _ => {}
+    }
+}
+
+pub fn Board.place(mut b: Board, at: Vec<porism.problem.Vec2>) {
+    let pts: Vec<porism.problem.Vec2> = Vec.filled(b.p.npt(), NOWHERE)
+    for k in 0..b.how.len() {
+        let first = b.p.clauses[k].first
+        for i in first..(first + b.p.clauses[k].npt) { if at[i].finite() { b.now.at[i] = at[i] } }
+        if b.how[k] == .Along && at[first].finite() {
+            if solve(b.p.clauses[k], mut pts, 1) is .Curve(l) { b.now.along[first] = place_of(b.p.clauses[k].calls[0], l, at[first]) }
+        }
+        b.draw_clause(k, mut pts)
+    }
+}
+
+@derive(Copy)
+struct Knob {
+    way: u64
+    point: u64
+    unit: f64
+}
+
+priv fn Board.turn(mut b: Board, q: Knob, by: f64) {
+    match q.way {
+        0 => { b.now.at[q.point].x += by }
+        1 => { b.now.at[q.point].y += by }
+        _ => { b.now.along[q.point] += by * q.unit }
+    }
+}
+
+priv fn Board.knobs(b: Board, before: u64, pts: Vec<porism.problem.Vec2>) -> Vec<Knob> {
+    let out: Vec<Knob> = []
+    for i in 0..before {
+        let k = b.p.owner[i]
+        match b.how[k] {
+            .Free | .Shape => {
+                out.push(Knob { way: 0, point: i, unit: 1.0 })
+                out.push(Knob { way: 1, point: i, unit: 1.0 })
+            }
+            .Along => {
+                let q = pts.clone()
+                if solve(b.p.clauses[k], mut q, 1) is .Curve(l) {
+                    let per = if l.kind == .Circle { l.r } else { l.b.norm() * unit(b.p.clauses[k].calls[0], l.b) }
+                    out.push(Knob { way: 2, point: i, unit: 1.0 / per })
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+pub fn Board.pull(mut b: Board, point: u64, to: porism.problem.Vec2) -> bool {
+    if b.freedom(point) > 0 {
+        b.put(point, to)
+        return true
+    }
+    let kept = b.now.clone()
+    let pts = b.draw()
+    if !pts[point].finite() { return false }
+    let size = porism.sketch.size(pts, pts.len())
+    let h = 1.0e-6 * size
+    let off = to.dist(pts[point])
+    for _ in 0..12 {
+        if off <= 1.0e-7 * size { break }
+        let q = b.knobs(point, pts)
+        let before = b.now.clone()
+        let j: Vec<porism.problem.Vec2> = []
+        for x in q {
+            b.turn(x, h)
+            let moved = b.draw()
+            b.now = before.clone()
+            j.push(if moved[point].finite() { moved[point].minus(pts[point]).by(1.0 / h) } else { porism.sketch.v2(0.0, 0.0) })
+        }
+        let xx: f64 = 1.0e-6
+        let xy: f64 = 0.0
+        let yy: f64 = 1.0e-6
+        for d in j {
+            xx += d.x * d.x
+            xy += d.x * d.y
+            yy += d.y * d.y
+        }
+        let r = to.minus(pts[point])
+        if r.norm() > 0.1 * size { r = r.by(0.1 * size / r.norm()) }
+        let det = xx * yy - xy * xy
+        let y = porism.sketch.v2((yy * r.x - xy * r.y) / det, (xx * r.y - xy * r.x) / det)
+        let longest: f64 = 0.0
+        for d in j { longest = longest.max(d.dot(y).abs()) }
+        let step = if longest > 0.2 * size { 0.2 * size / longest } else { 1.0 }
+        let better = false
+        for _ in 0..6 {
+            for i in 0..q.len() { b.turn(q[i], step * j[i].dot(y)) }
+            let now = b.draw()
+            if now[point].finite() && to.dist(now[point]) < off {
+                pts = now
+                better = true
+                break
+            }
+            b.now = before.clone()
+            step /= 2.0
+        }
+        if !better { break }
+        off = to.dist(pts[point])
+    }
+    let ok = finite(pts, 0, pts.len())
+    if !ok { b.now = kept }
+    ok
+}
+
+pub fn complete(text: str, at: Vec<porism.problem.Vec2>) -> Option<Vec<porism.problem.Vec2>> {
+    let opened: Option<Board> = try open(text, at)
+    let .Some(b) = move opened else { return .None }
+    let pts = b.draw()
+    if finite(pts, 0, pts.len()) { .Some(pts) } else { .None }
+}
+
+test "points move and the figure follows" {
+    let b = open("a b c = triangle a b c; d = on_line d b c; m = midpoint m a d", [])?
+    assert b.freedom(0) == 2 && b.freedom(3) == 1 && b.freedom(4) == 0
+    let to = porism.sketch.v2(0.3, 0.2)
+    assert b.pull(4, to)
+    let pts = b.draw()
+    assert pts[4].dist(to) < 1.0e-5
+    assert porism.sketch.holds(b.p.facts(1)[0], pts, 1.0e-7)
+    b.put(0, porism.sketch.v2(0.5, 0.9))
+    assert b.draw()[0].dist(porism.sketch.v2(0.5, 0.9)) < 1.0e-12
+}

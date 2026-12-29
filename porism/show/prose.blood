@@ -1,0 +1,466 @@
+namespace porism.prose
+
+const RULES: [(str, str); 29] = [
+    ("line", "parallels through one point")
+    ("circle", "inscribed angles")
+    ("isosceles", "equal sides, equal base angles")
+    ("base-angles", "equal base angles, equal sides")
+    ("centre", "angle at the centre")
+    ("on-circle", "angle at the centre, converse")
+    ("perpendicular-bisector", "perpendicular bisector")
+    ("median", "midpoint of the hypotenuse")
+    ("AA", "similar triangles, AA")
+    ("SAS", "similar triangles, SAS")
+    ("SSS", "similar triangles, SSS")
+    ("bisector", "angle bisector theorem")
+    ("bisector-converse", "angle bisector theorem, converse")
+    ("split", "ratios on a line")
+    ("thales", "parallels cut proportional segments")
+    ("thales-converse", "proportional segments, parallels")
+    ("between", "a point between two others")
+    ("straight", "equality in the triangle inequality")
+    ("scale", "a rational ratio")
+    ("pythagoras", "Pythagoras, twice")
+    ("pythagoras-converse", "Pythagoras, converse")
+    ("stewart", "Stewart's theorem")
+    ("stewart-converse", "Stewart's theorem, converse")
+    ("power", "power of a point")
+    ("power-converse", "power of a point, converse")
+    ("sines", "law of sines around a cycle")
+    ("arcsine", "equal sines, equal angles")
+    ("same-point", "two curves cross once here")
+    ("ceva", "equal angles cut in the same ratio of sines")
+]
+
+pub fn rule(name: str) -> str {
+    for r in RULES { if r.0 == name { return r.1.clone() } }
+    name.clone()
+}
+
+pub fn point(name: str) -> str {
+    let out = ""
+    let first = true
+    for c in name.chars() {
+        let u: u32 = c
+        if u >= 48 && u < 58 {
+            out.push(std.text.from_scalar(0x2080 + u - 48))
+        } else if first {
+            out.push(std.text.upper(std.text.from_scalar(u)))
+        } else {
+            out.push(std.text.from_scalar(u))
+        }
+        first = false
+    }
+    out
+}
+
+pub fn segment(x: str, y: str) -> str {
+    let a = point(x)
+    let b = point(y)
+    if std.text.cmp(a, b) is .Greater { "$b$a" } else { "$a$b" }
+}
+
+priv fn points(names: Vec<str>) -> str {
+    let out = ""
+    for n in names { out.push(point(n)) }
+    out
+}
+
+priv fn listed(names: Vec<str>) -> str {
+    let all: Vec<str> = [point(n) for n in names]
+    std.text.join(all, ", ")
+}
+
+priv fn both(words: Vec<str>) -> str {
+    if words.len() == 0 { return "" }
+    let first = words.clone()
+    let last = first.pop() ?? ""
+    "${std.text.join(first, ", ")} and $last"
+}
+
+pub fn claim(c: porism.show.Claim) -> str {
+    match c.system {
+        .Dir => direction(c)
+        .Log => product(c)
+        .Len => sum(c, "")
+        .Sqr => sum(c, "²")
+    }
+}
+
+pub fn hypothesis(fact: porism.language.Fact) -> str {
+    let all: Vec<str> = []
+    let said = porism.relation.statements(fact) catch { _ => return fact.show() }
+    for forms in said {
+        let terms: Vec<porism.show.Term> = []
+        for t in forms[0].terms {
+            match t.key {
+                .Pair(a, b) => terms.push(.Pair(t.c.num, a.clone(), b.clone()))
+                .Number(n) => terms.push(.Number(t.c.num, n))
+            }
+        }
+        all.push(claim(porism.show.Claim { system: forms[0].system, terms: move terms }))
+    }
+    std.text.join(all, " and ")
+}
+
+priv fn text_of(j: porism.json.Json, key: str) -> Option<str> {
+    match j.get(key) {
+        .Some(x) => x.string()
+        .None => .None
+    }
+}
+
+priv fn corner(a: str, b: str, c: str) -> str { "∠${point(a)}${point(b)}${point(c)}" }
+
+pub fn finding(fact: porism.json.Json) -> str {
+    let sets: Vec<Vec<str>> = []
+    if fact.get("points") is .Some(all) {
+        if all is .List(items) { for s in items { sets.push(s.strings()) } }
+    }
+    let p: Vec<str> = if sets.len() > 0 { sets[0].clone() } else { [] }
+    let segments: Vec<str> = []
+    for s in sets { if s.len() == 2 { segments.push(segment(s[0], s[1])) } }
+    let at = match text_of(fact, "touch") { .Some(t) => " in ${point(t)}", .None => "" }
+    let kind = text_of(fact, "kind") ?? ""
+    match kind {
+        "same" => if p.len() == 2 { "${point(p[0])} and ${point(p[1])} are the same point" } else { kind.clone() }
+        "line" => "${listed(p)} on a line"
+        "circle" => {
+            let centre = match text_of(fact, "centre") { .Some(c) => " around ${point(c)}", .None => "" }
+            "${listed(p)} on a circle$centre"
+        }
+        "meet" => "${both(curves(fact, sets))} meet in one point"
+        "tangent" => "${std.text.join(curves(fact, sets), " touches ")}$at"
+        "touch" => "${both(curves(fact, sets))} touch$at"
+        "square" | "rectangle" | "rhombus" | "parallelogram" => "${points(p)} is a $kind"
+        "equilateral" => "${points(p)} is equilateral"
+        "midpoint" => if p.len() == 3 { "${point(p[0])} is the midpoint of ${segment(p[1], p[2])}" } else { kind.clone() }
+        "bisector" => if p.len() == 4 { "${point(p[0])}${point(p[1])} bisects ${corner(p[2], p[0], p[3])}" } else { kind.clone() }
+        "isogonal" => if p.len() == 5 { "${corner(p[1], p[0], p[3])} = ${corner(p[4], p[0], p[2])}" } else { kind.clone() }
+        "perpendicular" => std.text.join(segments, " ⟂ ")
+        "parallel" => std.text.join(segments, " ∥ ")
+        "equal" => std.text.join(segments, " = ")
+        "angle" => {
+            let degrees = match fact.get("degrees") { .Some(d) => d.int() ?? 0, .None => 0 }
+            "∠${points(p)} = $degrees°"
+        }
+        "ratio" => {
+            let ratio: Vec<i64> = []
+            if fact.get("ratio") is .Some(l) {
+                if l is .List(items) { for x in items { if x.int() is .Some(n) { ratio.push(n) } } }
+            }
+            let sides: Vec<str> = []
+            for i in 0..std.num.min(segments.len(), ratio.len()) { sides.push(times(ratio[ratio.len() - 1 - i], segments[i])) }
+            std.text.join(sides, " = ")
+        }
+        "similar" => {
+            let all: Vec<str> = [points(s) for s in sets]
+            std.text.join(all, " ∼ ")
+        }
+        "corners" => {
+            let all: Vec<str> = ["∠${points(s)}" for s in sets]
+            std.text.join(all, " = ")
+        }
+        _ => kind.clone()
+    }
+}
+
+priv fn curves(fact: porism.json.Json, sets: Vec<Vec<str>>) -> Vec<str> {
+    let kinds: Vec<str> = match fact.get("curves") { .Some(c) => c.strings(), .None => [] }
+    let out: Vec<str> = []
+    for i in 0..std.num.min(kinds.len(), sets.len()) {
+        let p = sets[i].clone()
+        out.push(match kinds[i] {
+            "line" => if p.len() == 2 { segment(p[0], p[1]) } else { "" }
+            "circle" => {
+                p.truncate(3)
+                "the circle ${points(p)}"
+            }
+            _ => if p.len() > 1 { "the circle around ${point(p[0])} through ${point(p[1])}" } else { "" }
+        })
+    }
+    out
+}
+
+priv fn times(c: i64, what: str) -> str { if c == 1 { what.clone() } else { "$c $what" } }
+
+@derive(Eq)
+struct Seg {
+    a: str
+    b: str
+}
+
+struct Weighed {
+    c: i64
+    s: Seg
+}
+
+priv fn shared(p: Seg, q: Seg) -> u64 {
+    let first = p.a == q.a || p.a == q.b
+    let second = (p.b == q.a || p.b == q.b) && p.a != p.b
+    (if first { 1u64 } else { 0 }) + (if second { 1u64 } else { 0 })
+}
+
+priv fn name(p: Seg) -> str { segment(p.a, p.b) }
+
+priv fn copies(c: porism.show.Claim, sign: i64) -> Vec<Seg> {
+    let out: Vec<Seg> = []
+    for t in c.pairs() {
+        let n = sign * t.c
+        while n > 0 {
+            out.push(Seg { a: t.a.clone(), b: t.b.clone() })
+            n -= 1
+        }
+    }
+    out
+}
+
+priv fn rem_euclid(x: i64, m: i64) -> i64 {
+    let r = x % m
+    if r < 0 { r + m } else { r }
+}
+
+priv fn direction(c: porism.show.Claim) -> str {
+    let degrees: i64 = 0
+    for t in c.numbers() { degrees += t.0 }
+    let plus = copies(c, 1)
+    let minus = copies(c, -1)
+    let extra = rem_euclid(-degrees, 180)
+    if plus.len() == 1 && minus.len() == 1 {
+        let p = plus[0].clone()
+        let m = minus[0].clone()
+        if extra == 0 && shared(p, m) > 0 {
+            let on: Vec<str> = [p.a.clone(), p.b.clone(), m.a.clone(), m.b.clone()]
+            on.sort_by { a, b => std.text.cmp(a, b) }
+            let kept: Vec<str> = []
+            for x in on { if !kept.contains(x) { kept.push(x.clone()) } }
+            return "${listed(kept)} on a line"
+        }
+        if extra == 0 { return "${name(p)} ∥ ${name(m)}" }
+        if extra == 90 { return "${name(p)} ⟂ ${name(m)}" }
+        return "${angle(m, p)} = $extra°"
+    }
+    if plus.len() == 2 && minus.len() == 2 {
+        let ways: [[u64; 4]; 4] = [[0, 0, 1, 1], [1, 0, 1, 0], [0, 1, 0, 1], [1, 1, 0, 0]]
+        let best: u64 = 0
+        let most: u64 = 0
+        for i in 0..4 {
+            let w = ways[i]
+            let letters = std.num.min(shared(minus[w[0]], plus[w[1]]), 1) + std.num.min(shared(plus[w[2]], minus[w[3]]), 1)
+            if letters > most {
+                most = letters
+                best = i
+            }
+        }
+        let w = ways[best]
+        let more = if extra > 0 { " + $extra°" } else { "" }
+        return "${angle(minus[w[0]], plus[w[1]])} = ${angle(plus[w[2]], minus[w[3]])}$more"
+    }
+    let left: Vec<str> = ["dir ${name(p)}" for p in plus]
+    let right: Vec<str> = ["dir ${name(p)}" for p in minus]
+    if extra > 0 { right.push("$extra°") }
+    "${if left.is_empty() { "0" } else { std.text.join(left, " + ") }} = ${std.text.join(right, " + ")}"
+}
+
+priv fn angle(m: Seg, p: Seg) -> str {
+    if shared(m, p) == 1 {
+        let v = if m.a == p.a || m.a == p.b { m.a.clone() } else { m.b.clone() }
+        return "∡${point(if m.b == v { m.a.clone() } else { m.b.clone() })}${point(v)}${point(if p.b == v { p.a.clone() } else { p.b.clone() })}"
+    }
+    "∡(${name(m)}, ${name(p)})"
+}
+
+priv fn grown(x: u64, by: i64) -> u64 { if x > 4000000000000000 / by.to_u64() { x } else { x * by.to_u64() } }
+
+priv fn side(c: porism.show.Claim, sign: i64) -> Vec<Weighed> {
+    let out: Vec<Weighed> = []
+    for t in c.pairs() { if t.c * sign > 0 { out.push(Weighed { c: t.c * sign, s: Seg { a: t.a.clone(), b: t.b.clone() } }) } }
+    out
+}
+
+priv fn factors(items: Vec<Weighed>, factor: u64, square: bool) -> str {
+    let text: Vec<str> = []
+    if factor != 1 {
+        let root = factor.to_f64().sqrt().round().to_u64()
+        text.push(if !square { "$factor" } else if root * root == factor { "$root" } else { "√$factor" })
+    }
+    for t in items {
+        let s = name(t.s)
+        text.push(match if square { 1 } else { t.c } {
+            1 => s.clone()
+            2 => "$s²"
+            3 => "$s³"
+            _ => "$s^${t.c}"
+        })
+    }
+    if text.is_empty() { "1" } else { std.text.join(text, " · ") }
+}
+
+priv fn product(c: porism.show.Claim) -> str {
+    let left = side(c, 1)
+    let right = side(c, -1)
+    let above: u64 = 1
+    let below: u64 = 1
+    for t in c.numbers() {
+        for _ in 0..size(t.0) { if t.0 > 0 { above = grown(above, t.1) } else { below = grown(below, t.1) } }
+    }
+    let square = true
+    for t in left { if t.c != 2 { square = false } }
+    for t in right { if t.c != 2 { square = false } }
+    "${factors(left, above, square)} = ${factors(right, below, square)}"
+}
+
+priv fn total(items: Vec<Weighed>, mark: str) -> str {
+    let terms: Vec<str> = [times(t.c, "${name(t.s)}$mark") for t in items]
+    if terms.is_empty() { "0" } else { std.text.join(terms, " + ") }
+}
+
+priv fn sum(c: porism.show.Claim, mark: str) -> str {
+    let plus = side(c, 1)
+    let minus = side(c, -1)
+    let ones = true
+    for t in plus { if t.c != 1 { ones = false } }
+    for t in minus { if t.c != 1 { ones = false } }
+    if mark == "²" && ones && plus.len() == 2 && minus.len() == 2 {
+        let first: u64 = if shared(plus[0].s, minus[0].s) >= shared(plus[0].s, minus[1].s) { 0 } else { 1 }
+        return "${name(plus[0].s)}² − ${name(minus[first].s)}² = ${name(minus[1 - first].s)}² − ${name(plus[1].s)}²"
+    }
+    let left = total(plus, mark)
+    let right = total(minus, mark)
+    if plus.len() > 1 && minus.len() > 0 && (minus.len() == 1 || minus[0].c > plus[0].c) { "$right = $left" } else { "$left = $right" }
+}
+
+struct Share {
+    step: u64
+    c: porism.relation.Fraction
+}
+
+priv fn source(from: porism.show.Premise, number: Vec<u64>) -> str {
+    let all: Vec<Share> = []
+    for o in from.from {
+        let .Some(c) = porism.relation.Fraction.of(o.num, o.den) else { continue }
+        let step: u64 = if o.step < number.len() { number[o.step] } else { 0 }
+        let old = false
+        for t in mut all {
+            if t.step == step {
+                t.c = t.c.plus(c) ?? c
+                old = true
+                break
+            }
+        }
+        if !old { all.push(Share { step, c }) }
+    }
+    let text = ""
+    for negative in [false, true] {
+        for t in all {
+            if t.c.num == 0 || (t.c.num < 0) != negative { continue }
+            let p = size(t.c.num)
+            let q = t.c.den.to_u64()
+            let value = match (p, q) {
+                (1, 1) => ""
+                (1, 2) => "½·"
+                (1, 3) => "⅓·"
+                (2, 3) => "⅔·"
+                (1, 4) => "¼·"
+                (3, 4) => "¾·"
+                (_, 1) => "$p·"
+                _ => "$p/$q·"
+            }
+            text.push(if negative { if text.is_empty() { "−" } else { " − " } } else if text.is_empty() { "" } else { " + " })
+            text.push("$value${t.step}")
+        }
+    }
+    text
+}
+
+priv fn alone(source: str) -> Option<str> {
+    let digits = source.clone()
+    while digits.starts_with("−") { digits = porism.text.cut(digits, 3, digits.len()) }
+    if digits.is_empty() { return .None }
+    for i in 0..digits.len() { if digits.byte(i) < '0' || digits.byte(i) > '9' { return .None } }
+    .Some(digits)
+}
+
+pub struct Row {
+    pub number: str
+    pub claim: str
+    pub reason: str
+    pub rule: str
+    pub uses: str
+    pub step: Option<u64>
+}
+
+pub fn lines(proof: porism.show.Proof) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    let number: Vec<u64> = []
+    let said: Vec<(str, u64)> = []
+    for i in 0..proof.steps.len() {
+        let text = claim(proof.steps[i].claim)
+        let given = proof.steps[i].rule == "given"
+        if given {
+            let old: u64 = 0
+            for s in said { if s.0 == text { old = s.1 } }
+            if old > 0 {
+                number.push(old)
+                continue
+            }
+        }
+        let why: Vec<str> = []
+        for premise in proof.steps[i].premises {
+            let from = source(premise, number)
+            if alone(from) is .Some(n) {
+                why.push(n.clone())
+            } else if proof.steps[i].rule == "line" {
+                why.push(from)
+            } else if !from.is_empty() {
+                why.push("${claim(premise.claim)} ($from)")
+            }
+        }
+        number.push(rows.len() + 1)
+        if given { said.push((text.clone(), rows.len() + 1)) }
+        let called = rule(proof.steps[i].rule)
+        let uses = std.text.join(why, ", ")
+        rows.push(Row { number: "${rows.len() + 1}", claim: move text, reason: if why.is_empty() { called.clone() } else { "$called: $uses" }, rule: proof.steps[i].rule.clone(), uses: uses.clone(), step: .Some(i) })
+    }
+    for goal in proof.goal {
+        let from = source(goal, number)
+        let reason = alone(from) ?? from.clone()
+        rows.push(Row { number: "∴", claim: claim(goal.claim), reason: reason.clone(), rule: "goal", uses: reason.clone(), step: .None })
+    }
+    rows
+}
+
+priv fn spaces(n: u64) -> str {
+    let out = ""
+    for _ in 0..n { out.push(" ") }
+    out
+}
+
+pub fn render(proof: porism.show.Proof) -> str {
+    let rows = lines(proof)
+    let column: u64 = 0
+    for r in rows { column = std.num.max(column, r.claim.char_count()) }
+    column = std.num.min(column, 44)
+    let out = "${proof.problem}\n"
+    for row in rows {
+        let wide = row.claim.char_count()
+        let tall = row.number.char_count()
+        let head = "${spaces(if tall < 4 { 4 - tall } else { 0 })}${row.number}  ${row.claim}${spaces(if wide < column { column - wide } else { 0 })}  "
+        let indent = head.char_count()
+        let room: u64 = if indent < 60 { 100 - indent } else { 40 }
+        let line = ""
+        for word in row.reason.split(" ") {
+            if !line.is_empty() && line.char_count() + word.char_count() + 1 > room {
+                out.push("\n$head$line")
+                head = spaces(indent)
+                line = ""
+            }
+            if !line.is_empty() { line.push(" ") }
+            line.push(word)
+        }
+        out.push("\n$head$line")
+    }
+    out
+}
+
+priv fn size(x: i64) -> u64 { if x < 0 { (-x).to_u64() } else { x.to_u64() } }

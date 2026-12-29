@@ -1,0 +1,144 @@
+namespace porism.show
+
+pub enum Term {
+    Pair(i64, str, str)
+    Number(i64, i64)
+}
+
+pub struct Claim {
+    pub system: porism.relation.System
+    pub terms: Vec<Term>
+}
+
+@derive(Copy)
+pub struct Origin {
+    pub step: u64
+    pub num: i64
+    pub den: i64
+}
+
+pub struct Premise {
+    pub claim: Claim
+    pub from: Vec<Origin>
+}
+
+pub struct Step {
+    pub rule: str
+    pub points: Vec<str>
+    pub premises: Vec<Premise>
+    pub claim: Claim
+}
+
+pub struct Point {
+    pub name: str
+    pub at: porism.problem.Vec2
+}
+
+pub struct Proof {
+    pub name: str
+    pub problem: str
+    pub points: Vec<Point>
+    pub steps: Vec<Step>
+    pub goal: Vec<Premise>
+}
+
+pub struct Pair {
+    pub c: i64
+    pub a: str
+    pub b: str
+}
+
+const UNREADABLE: str = "the proof cannot be read"
+
+priv fn bad() -> porism.text.Bad { porism.text.Bad { why: UNREADABLE.clone() } }
+
+priv fn need(j: porism.json.Json, key: str) -> view porism.json.Json fails { porism.text.Bad } {
+    match j.get(key) {
+        .Some(x) => x
+        .None => fail bad()
+    }
+}
+
+priv fn whole(j: porism.json.Json) -> i64 fails { porism.text.Bad } {
+    let .Some(x) = j.int() else { fail bad() }
+    x
+}
+
+priv fn word(j: porism.json.Json) -> str fails { porism.text.Bad } {
+    let .Some(x) = j.string() else { fail bad() }
+    x
+}
+
+priv fn read_claim(j: porism.json.Json) -> Claim fails { porism.text.Bad } {
+    let system: porism.relation.System = match word(need(j, "sys")?)? {
+        "dir" => .Dir
+        "log" => .Log
+        "len" => .Len
+        _ => .Sqr
+    }
+    let terms: Vec<Term> = []
+    if need(j, "terms")? is .List(items) {
+        for t in items {
+            let .List(l) = t else { fail bad() }
+            match l.len() {
+                3 => terms.push(.Pair(whole(l[0])?, word(l[1])?, word(l[2])?))
+                2 => terms.push(.Number(whole(l[0])?, whole(l[1])?))
+                _ => fail bad()
+            }
+        }
+    }
+    Claim { system, terms: move terms }
+}
+
+priv fn read_premises(j: porism.json.Json) -> Vec<Premise> fails { porism.text.Bad } {
+    let out: Vec<Premise> = []
+    if j is .List(items) {
+        for p in items {
+            let from: Vec<Origin> = []
+            if need(p, "from")? is .List(origins) {
+                for o in origins {
+                    let .List(l) = o else { fail bad() }
+                    if l.len() != 3 { fail bad() }
+                    let step = whole(l[0])?
+                    if step < 0 { fail bad() }
+                    from.push(Origin { step: step.to_u64(), num: whole(l[1])?, den: whole(l[2])? })
+                }
+            }
+            out.push(Premise { claim: read_claim(need(p, "claim")?)?, from: move from })
+        }
+    }
+    out
+}
+
+pub fn read(j: porism.json.Json) -> Proof fails { porism.text.Bad } {
+    let name = match j.get("name") { .Some(x) => x.string() ?? "", .None => "" }
+    let points: Vec<Point> = []
+    if need(j, "points")? is .Object(items) {
+        for e in items {
+            let .List(l) = e.value else { fail bad() }
+            if l.len() != 2 { fail bad() }
+            let .Some(x) = l[0].number() else { fail bad() }
+            let .Some(y) = l[1].number() else { fail bad() }
+            points.push(Point { name: e.key.clone(), at: porism.problem.Vec2 { x, y } })
+        }
+    }
+    let steps: Vec<Step> = []
+    if need(j, "steps")? is .List(items) {
+        for s in items {
+            steps.push(Step { rule: word(need(s, "rule")?)?, points: need(s, "points")?.strings(), premises: read_premises(need(s, "premises")?)?, claim: read_claim(need(s, "claim")?)? })
+        }
+    }
+    Proof { name: move name, problem: word(need(j, "problem")?)?, points: move points, steps: move steps, goal: read_premises(need(j, "goal")?)? }
+}
+
+pub fn Claim.pairs(c: Claim) -> Vec<Pair> {
+    let out: Vec<Pair> = []
+    for t in c.terms { if t is .Pair(n, a, b) { out.push(Pair { c: n, a: a.clone(), b: b.clone() }) } }
+    out
+}
+
+pub fn Claim.numbers(c: Claim) -> Vec<(i64, i64)> {
+    let out: Vec<(i64, i64)> = []
+    for t in c.terms { if t is .Number(n, x) { out.push((n, x)) } }
+    out
+}

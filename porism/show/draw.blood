@@ -1,0 +1,830 @@
+namespace porism.draw
+
+const PI: f64 = std.f64.PI
+
+const SHORT: [(str, str); 26] = [
+    ("given", "given")
+    ("line", "parallels")
+    ("circle", "inscribed angles")
+    ("isosceles", "base angles")
+    ("base-angles", "base angles, converse")
+    ("centre", "angle at the centre")
+    ("on-circle", "centre, converse")
+    ("perpendicular-bisector", "perpendicular bisector")
+    ("AA", "similar, AA")
+    ("SAS", "similar, SAS")
+    ("SSS", "similar, SSS")
+    ("bisector", "bisector theorem")
+    ("bisector-converse", "bisector, converse")
+    ("thales", "Thales")
+    ("thales-converse", "Thales, converse")
+    ("between", "between")
+    ("straight", "triangle inequality")
+    ("scale", "rational ratio")
+    ("pythagoras", "Pythagoras")
+    ("stewart", "Stewart")
+    ("stewart-converse", "Stewart, converse")
+    ("power-converse", "power, converse")
+    ("sines", "law of sines")
+    ("arcsine", "equal sines")
+    ("same-point", "curves cross once")
+    ("ceva", "Ceva")
+]
+
+const ROUND: [str; 12] = [
+    "circle"
+    "circumcenter"
+    "on_circle"
+    "intersection_lc"
+    "intersection_cc"
+    "tangent"
+    "cc_tangent0"
+    "cc_tangent"
+    "incenter2"
+    "excenter2"
+    "ninepoints"
+    "2l1c"
+]
+
+struct Theme {
+    surface: str
+    border: str
+    ink: str
+    quiet: str
+    faint: str
+    grid: str
+    follows: str
+    invented: str
+    proved: str
+}
+
+priv fn theme(dark: bool) -> Theme {
+    if dark {
+        return Theme { surface: "#0d1117", border: "#3d444d", ink: "#f0f6fc", quiet: "#9198a1", faint: "#656c76", grid: "#21262d", follows: "#338ced", invented: "#e76624", proved: "#00a888" }
+    }
+    Theme { surface: "#ffffff", border: "#d1d9e0", ink: "#1f2328", quiet: "#59636e", faint: "#9aa4ae", grid: "#e6eaef", follows: "#257de0", invented: "#f47230", proved: "#00b894" }
+}
+
+const STYLE: str = "\nsvg{font-family:system-ui,-apple-system,\"Segoe UI\",Helvetica,Arial,sans-serif}\n.mono{font-family:ui-monospace,SFMono-Regular,\"SF Mono\",Menlo,Consolas,monospace}\n.fx{transform-box:fill-box;transform-origin:center}\n.on{animation:on .4s ease both}\n.pop{animation:pop .45s cubic-bezier(.2,.9,.3,1.4) both}\n.draw{stroke-dasharray:1 1;animation:draw .7s ease-out both}\n.hit{opacity:0;animation:hit .8s ease-out both}\n.thread{animation:thread .9s ease-out both}\n.live{opacity:0;animation:live 2.6s ease-out infinite}\n.flow{opacity:0}\n@keyframes on{from{opacity:0}}\n@keyframes pop{from{opacity:0;transform:scale(0)}}\n@keyframes draw{from{stroke-dashoffset:1}}\n@keyframes hit{0%{opacity:0}18%{opacity:1}100%{opacity:0}}\n@keyframes thread{0%{opacity:0}25%{opacity:1}}\n@keyframes live{0%{opacity:.8;transform:scale(.4)}100%{opacity:0;transform:scale(2.8)}}\n@media (prefers-reduced-motion:reduce){*{animation:none!important}.flow{display:none}}"
+
+const WIDTH: f64 = 1040.0
+const FIGURE: f64 = 470.0
+const LEFT: f64 = 24.0
+const TOP: f64 = 30.0
+
+priv fn f(x: f64) -> str {
+    let text = std.text.fmt_f64_fixed_ties_even(x, 1)
+    if text.ends_with(".0") { text = porism.text.cut(text, 0, text.len() - 2) }
+    if text == "-0" { "0" } else { text }
+}
+
+priv fn seconds(x: f64) -> str { "${std.text.fmt_f64_fixed_ties_even(x, 2)}s" }
+
+priv fn escape(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+@derive(Copy, Eq)
+enum Kind {
+    Line
+    About
+    Through
+    Area
+}
+
+struct Shape {
+    kind: Kind
+    points: Vec<str>
+}
+
+priv fn some(points: Vec<str>, from: u64, to: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in from..std.num.min(to, points.len()) { out.push(points[i].clone()) }
+    out
+}
+
+priv fn shape(kind: Kind, points: Vec<str>, from: u64, to: u64) -> Shape { Shape { kind, points: some(points, from, to) } }
+
+priv fn segments(points: Vec<str>) -> Vec<Shape> {
+    let out: Vec<Shape> = []
+    for i in 0..points.len() / 2 { out.push(shape(.Line, points, 2 * i, 2 * i + 2)) }
+    out
+}
+
+priv fn shapes_of_fact(predicate: str, p: Vec<str>, circles: bool) -> Vec<Shape> {
+    match predicate {
+        "coll" | "midp" => [shape(.Line, p, 0, p.len())]
+        "cyclic" => [shape(.Through, p, 0, p.len())]
+        "simtri" | "contri" => [shape(.Area, p, 0, 3), shape(.Area, p, 3, p.len())]
+        _ => if predicate == "cong" && circles && p[0] == p[2] { [shape(.About, p, 0, 2)] } else { segments(p) }
+    }
+}
+
+const STRONG: u64 = 0
+const WEAK: u64 = 1
+const DASHED: u64 = 2
+const INVENTED: u64 = 3
+
+priv fn look_of(call: porism.language.Call) -> u64 {
+    let made = match porism.defs.find(call.name) { .Some(d) => d.made.split(" ").len(), .None => 0 }
+    if made == call.args.len() { return STRONG }
+    match call.name {
+        "circle" | "circumcenter" => STRONG
+        "reflect" | "mirror" => DASHED
+        _ => WEAK
+    }
+}
+
+priv fn lower(w: str) -> bool {
+    for i in 0..w.len() { if w.byte(i) < 'a' || w.byte(i) > 'z' { return false } }
+    true
+}
+
+priv fn times(names: Vec<str>, w: str) -> u64 {
+    let n: u64 = 0
+    for x in names { if x == w { n += 1 } }
+    n
+}
+
+priv fn shapes_of_call(call: porism.language.Call) -> Vec<Shape> {
+    let out: Vec<Shape> = []
+    let .Some(d) = porism.defs.find(call.name) else { return out }
+    let made = d.made.split(" ")
+    let n = call.args.len()
+    if made.len() == call.params().len() && n > 1 {
+        for i in 0..n { out.push(Shape { kind: .Line, points: [call.args[i].clone(), call.args[(i + 1) % n].clone()] }) }
+        return out
+    }
+    if call.name == "reflect" || call.name == "mirror" {
+        out.push(Shape { kind: .Line, points: [call.value("a") ?? "", call.value("x") ?? ""] })
+        return out
+    }
+    let facts: Vec<Vec<str>> = []
+    for x in d.facts.split(", ") { if !x.is_empty() { facts.push(x.split(" ")) } }
+    for fact in facts {
+        let names = some(fact, 1, fact.len())
+        let args: Vec<str> = []
+        for w in names { if lower(w) { args.push(call.value(w) ?? "") } }
+        match fact[0] {
+            "cong" => {
+                let middle = false
+                for other in facts { if other[0] == "coll" && other[1] == names[0] { middle = true } }
+                let round = false
+                for r in ROUND { if r == d.name { round = true } }
+                if round && names[0] == names[2] && !middle { out.push(shape(.About, args, 0, 2)) }
+            }
+            "eqangle" => {
+                let own = names.clone()
+                own.sort_by { a, b => std.text.cmp(a, b) }
+                let kept: Vec<str> = []
+                for w in own { if !kept.contains(w) { kept.push(w.clone()) } }
+                let new = ""
+                for w in made { if new.is_empty() && names.contains(w) { new = w.clone() } }
+                if !new.is_empty() && kept.len() == 4 {
+                    let corner = ""
+                    let most: u64 = 0
+                    for w in kept {
+                        let count = times(names, w)
+                        if !made.contains(w) && count >= most {
+                            most = count
+                            corner = w.clone()
+                        }
+                    }
+                    out.push(Shape { kind: .Line, points: [call.value(corner) ?? "", call.value(new) ?? ""] })
+                }
+            }
+            _ => out.append_move(shapes_of_fact(fact[0], args, true))
+        }
+    }
+    out
+}
+
+priv fn shapes_of_step(step: porism.show.Step) -> Vec<Shape> {
+    let p = step.points.clone()
+    let claimed: Vec<Vec<str>> = []
+    for t in step.claim.pairs() { claimed.push([t.a.clone(), t.b.clone()]) }
+    match step.rule {
+        "AA" | "SAS" | "SSS" => { return [shape(.Area, p, 0, 3), shape(.Area, p, 3, p.len())] }
+        "isosceles" | "base-angles" | "median" => { return [shape(.Area, p, 0, 3)] }
+        "circle" => { return [shape(.Through, p, 0, p.len())] }
+        "centre" | "on-circle" => {
+            return [shape(.About, p, 0, 2), shape(.Area, p, 0, 3), Shape { kind: .Line, points: [p[1].clone(), p[3].clone()] }]
+        }
+        "line" => { return [shape(.Line, p, 0, p.len())] }
+        "sines" | "arcsine" => {
+            for i in 0..p.len() / 3 {
+                claimed.push([p[3 * i + 1].clone(), p[3 * i].clone()])
+                claimed.push([p[3 * i + 1].clone(), p[3 * i + 2].clone()])
+            }
+        }
+        _ => {}
+    }
+    claimed.sort_by { a, b => pairwise(a, b) }
+    let out: Vec<Shape> = []
+    for i in 0..claimed.len() { if i == 0 || claimed[i] != claimed[i - 1] { out.push(Shape { kind: .Line, points: claimed[i].clone() }) } }
+    if step.rule == "same-point" {
+        for premise in step.premises { for o in centres(premise) { out.push(Shape { kind: .About, points: [o.clone(), p[0].clone()] }) } }
+    }
+    out
+}
+
+priv fn pairwise(a: Vec<str>, b: Vec<str>) -> std.Ordering {
+    let first = std.text.cmp(a[0], b[0])
+    if first is .Equal { std.text.cmp(a[1], b[1]) } else { first }
+}
+
+priv fn centres(premise: porism.show.Premise) -> Vec<str> {
+    let pairs = premise.claim.pairs()
+    let out: Vec<str> = []
+    if pairs.len() != 2 || premise.claim.system != .Log { return out }
+    if pairs[0].a == pairs[1].a || pairs[0].a == pairs[1].b { out.push(pairs[0].a.clone()) }
+    if pairs[0].b == pairs[1].a || pairs[0].b == pairs[1].b { out.push(pairs[0].b.clone()) }
+    out
+}
+
+priv fn xy(x: f64, y: f64) -> porism.problem.Vec2 { porism.problem.Vec2 { x, y } }
+
+priv fn farthest(points: Vec<porism.problem.Vec2>) -> (porism.problem.Vec2, porism.problem.Vec2) {
+    let best: f64 = -1.0
+    let a = xy(0.0, 0.0)
+    let b = xy(0.0, 0.0)
+    for i in 0..points.len() {
+        for j in (i + 1)..points.len() {
+            let d = points[i].far(points[j])
+            if d > best {
+                best = d
+                a = points[i]
+                b = points[j]
+            }
+        }
+    }
+    (a, b)
+}
+
+struct Canvas {
+    at: Vec<porism.show.Point>
+    corner: porism.problem.Vec2
+    size: porism.problem.Vec2
+    scale: f64
+    shift: porism.problem.Vec2
+}
+
+@derive(Copy)
+struct Ring {
+    o: porism.problem.Vec2
+    r: f64
+}
+
+priv fn Canvas.fit(mut c: Canvas, points: Vec<porism.problem.Vec2>) {
+    let x0 = std.f64.INFINITY
+    let y0 = std.f64.INFINITY
+    let x1 = -std.f64.INFINITY
+    let y1 = -std.f64.INFINITY
+    for p in points {
+        x0 = x0.min(p.x)
+        x1 = x1.max(p.x)
+        y0 = y0.min(p.y)
+        y1 = y1.max(p.y)
+    }
+    c.scale = (c.size.x / (x1 - x0)).min(c.size.y / (y1 - y0))
+    c.shift = xy((2.0 * c.corner.x + c.size.x) / 2.0 - c.scale * (x1 + x0) / 2.0, (2.0 * c.corner.y + c.size.y) / 2.0 + c.scale * (y1 + y0) / 2.0)
+}
+
+priv fn Canvas.raw(c: Canvas, name: str) -> porism.problem.Vec2 {
+    for p in c.at { if p.name == name { return p.at } }
+    xy(0.0, 0.0)
+}
+
+priv fn Canvas.pixel(c: Canvas, p: porism.problem.Vec2) -> porism.problem.Vec2 { xy(c.shift.x + c.scale * p.x, c.shift.y - c.scale * p.y) }
+priv fn Canvas.point(c: Canvas, name: str) -> porism.problem.Vec2 { c.pixel(c.raw(name)) }
+priv fn Canvas.corners(c: Canvas, s: Shape) -> Vec<porism.problem.Vec2> { [c.point(p) for p in s.points] }
+
+priv fn Canvas.circle(c: Canvas, s: Shape) -> Ring {
+    let a = c.raw(s.points[0])
+    let b = c.raw(s.points[1])
+    if s.kind == .About { return Ring { o: a, r: a.far(b) } }
+    let e = c.raw(s.points[2]).minus(a)
+    b = b.minus(a)
+    let d = 2.0 * b.cross(e)
+    let bb = b.dot(b)
+    let ee = e.dot(e)
+    let x = (e.y * bb - b.y * ee) / d
+    let y = (b.x * ee - e.x * bb) / d
+    Ring { o: xy(a.x + x, a.y + y), r: x.hypot(y) }
+}
+
+priv fn spot(p: porism.problem.Vec2) -> str { "${f(p.x)} ${f(p.y)}" }
+
+priv fn Canvas.path(c: Canvas, s: Shape) -> str {
+    match s.kind {
+        .Line => {
+            let (a, b) = farthest(c.corners(s))
+            "M${spot(a)}L${spot(b)}"
+        }
+        .Area => {
+            let all: Vec<str> = [spot(p) for p in c.corners(s)]
+            "M${std.text.join(all, "L")}Z"
+        }
+        .About | .Through => {
+            let ring = c.circle(s)
+            let o = c.pixel(ring.o)
+            let r = f(ring.r * c.scale)
+            let start = c.point(s.points[if s.kind == .About { 1 } else { 0 }])
+            let end = xy(2.0 * o.x - start.x, 2.0 * o.y - start.y)
+            let arc = "A$r $r 0 1 1"
+            "M${spot(start)}$arc ${spot(end)}$arc ${spot(start)}"
+        }
+    }
+}
+
+priv fn even(x: f64) -> i64 {
+    let near = x.floor()
+    let off = x - near
+    let low = near.to_i64()
+    if off > 0.5 || (off == 0.5 && low % 2 != 0) { low + 1 } else { low }
+}
+
+priv fn Canvas.look(c: Canvas, s: Shape) -> Vec<(i64, i64)> {
+    let out: Vec<(i64, i64)> = []
+    if s.kind == .Line || s.kind == .Area {
+        for p in c.corners(s) { out.push((even(p.x), even(p.y))) }
+        out.sort_by { a, b => if a.0 == b.0 { Ord.cmp(a.1, b.1) } else { Ord.cmp(a.0, b.0) } }
+        return out
+    }
+    let ring = c.circle(s)
+    let o = c.pixel(ring.o)
+    out.push((even(o.x), even(o.y)))
+    out.push((even(ring.r * c.scale), std.i64.MAX))
+    out
+}
+
+priv fn Canvas.trail(c: Canvas, s: Shape) -> Vec<porism.problem.Vec2> {
+    let out: Vec<porism.problem.Vec2> = []
+    if s.kind == .Line || s.kind == .Area {
+        let corners = c.corners(s)
+        if s.kind == .Line {
+            let (a, b) = farthest(corners)
+            corners = [a, b]
+        }
+        for w in 1..corners.len() {
+            let a = corners[w - 1]
+            let b = corners[w]
+            let n = std.num.max((a.far(b) / 5.0).to_u64(), 1)
+            for i in 0..n { out.push(xy(a.x + (b.x - a.x) * i.to_f64() / n.to_f64(), a.y + (b.y - a.y) * i.to_f64() / n.to_f64())) }
+        }
+        return out
+    }
+    let ring = c.circle(s)
+    let o = c.pixel(ring.o)
+    let r = ring.r * c.scale
+    let n = std.num.max((2.0 * PI * r / 5.0).to_u64(), 8)
+    for i in 0..n {
+        let t = i.to_f64() * (2.0 * PI / n.to_f64())
+        out.push(xy(o.x + r * t.cos(), o.y + r * t.sin()))
+    }
+    out
+}
+
+pub fn upright(mut proof: porism.show.Proof, problem: porism.language.Problem) {
+    let first: Vec<porism.problem.Vec2> = []
+    for n in problem.points {
+        for p in proof.points { if p.name == n && first.len() < 3 { first.push(p.at) } }
+    }
+    if first.len() < 3 { return }
+    let a = first[0].minus(first[1])
+    let c = first[2].minus(first[1])
+    let turn = -c.y.atan2(c.x)
+    if turn.sin() * a.x + turn.cos() * a.y < 0.0 { turn += PI }
+    for p in mut proof.points { p.at = xy(turn.cos() * p.at.x - turn.sin() * p.at.y, turn.sin() * p.at.x + turn.cos() * p.at.y) }
+}
+
+priv fn labels(canvas: Canvas, names: Vec<str>, drawn: Vec<Shape>) -> Vec<porism.problem.Vec2> {
+    let reach_of: f64 = 14.0
+    let far: f64 = 40.0
+    let ink: Vec<porism.problem.Vec2> = []
+    for s in drawn { ink.append_move(canvas.trail(s)) }
+    let dots: Vec<porism.problem.Vec2> = [canvas.point(n) for n in names]
+    let placed: Vec<porism.problem.Vec2> = []
+    for dot in dots {
+        let near: Vec<porism.problem.Vec2> = []
+        for p in ink { if p.far(dot) < far { near.push(p) } }
+        let best: f64 = -1.0
+        let spot = dot
+        for reach in [0.95f64, 1.2] {
+            for i in 0..24 {
+                let angle = i.to_f64() * PI / 12.0
+                let at = xy(dot.x + reach * reach_of * angle.cos(), dot.y + reach * reach_of * angle.sin())
+                let clear = far
+                for p in near { clear = clear.min(p.far(at)) }
+                for d in dots { if d != dot { clear = clear.min(1.2 * d.far(at)) } }
+                for q in placed { clear = clear.min(0.6 * q.far(at)) }
+                if clear > best + 0.8 {
+                    best = clear
+                    spot = at
+                }
+            }
+        }
+        placed.push(spot)
+    }
+    placed
+}
+
+struct Drawn {
+    shape: Shape
+    clause: u64
+    look: u64
+}
+
+priv fn made_by(points: Vec<str>, invented: Vec<str>) -> bool {
+    for p in points { if invented.contains(p) { return true } }
+    false
+}
+
+priv fn drawn(problem: porism.language.Problem, invented: Vec<str>) -> Vec<Drawn> {
+    let out: Vec<Drawn> = []
+    for k in 0..problem.clauses.len() {
+        let new = made_by(problem.clauses[k].points, invented)
+        for call in problem.clauses[k].calls {
+            let look = if new { INVENTED } else { look_of(call) }
+            for s in shapes_of_call(call) {
+                let real = false
+                for p in s.points { if p != s.points[0] { real = true } }
+                if real { out.push(Drawn { shape: s.clone(), clause: k, look }) }
+            }
+        }
+    }
+    out
+}
+
+priv fn frame(at: Vec<porism.show.Point>, all: Vec<Drawn>, corner: porism.problem.Vec2, size: porism.problem.Vec2) -> Canvas {
+    let c = Canvas { at: at.clone(), corner, size, scale: 1.0, shift: xy(0.0, 0.0) }
+    let inside: Vec<porism.problem.Vec2> = [p.at for p in at]
+    c.fit(inside)
+    for late in [false, true] {
+        for h in all {
+            if (h.look == INVENTED) != late || h.shape.kind == .Line || h.shape.kind == .Area { continue }
+            let before = c.scale
+            let ring = c.circle(h.shape)
+            inside.push(xy(ring.o.x - ring.r, ring.o.y - ring.r))
+            inside.push(xy(ring.o.x + ring.r, ring.o.y + ring.r))
+            c.fit(inside)
+            if c.scale <= 0.75 * before { inside.truncate(inside.len() - 2) }
+        }
+    }
+    c.fit(inside)
+    c
+}
+
+priv fn strongest(canvas: Canvas, all: Vec<Drawn>) -> Vec<u64> {
+    let order: Vec<u64> = []
+    let seen: Vec<Vec<(i64, i64)>> = []
+    for look in 0..4 {
+        for i in 0..all.len() {
+            if all[i].look != look { continue }
+            let here = canvas.look(all[i].shape)
+            if !seen.contains(here) {
+                seen.push(here)
+                order.push(i)
+            }
+        }
+    }
+    order.reverse()
+    order
+}
+
+pub struct Mark {
+    pub look: u64
+    pub at: Vec<f64>
+}
+
+pub struct Dot {
+    pub name: str
+    pub at: porism.problem.Vec2
+    pub tag: porism.problem.Vec2
+    pub invented: bool
+}
+
+pub struct Outline {
+    pub dots: Vec<Dot>
+    pub marks: Vec<Mark>
+    pub steps: Vec<Vec<Mark>>
+}
+
+priv fn mark(canvas: Canvas, s: Shape, look: u64) -> Mark {
+    match s.kind {
+        .Line => {
+            let (a, b) = farthest(canvas.corners(s))
+            Mark { look, at: [a.x, a.y, b.x, b.y] }
+        }
+        .Area => {
+            let at: Vec<f64> = []
+            for p in canvas.corners(s) {
+                at.push(p.x)
+                at.push(p.y)
+            }
+            Mark { look, at: move at }
+        }
+        .About | .Through => {
+            let ring = canvas.circle(s)
+            let o = canvas.pixel(ring.o)
+            Mark { look, at: [o.x, o.y, ring.r * canvas.scale] }
+        }
+    }
+}
+
+priv fn goal_shapes(problem: porism.language.Problem) -> Vec<Shape> {
+    match problem.goal {
+        .Some(g) => shapes_of_fact(g.predicate, g.args, false)
+        .None => []
+    }
+}
+
+priv fn every(hypotheses: Vec<Drawn>, goal: Vec<Shape>) -> Vec<Shape> {
+    let out: Vec<Shape> = [h.shape.clone() for h in hypotheses]
+    for s in goal { out.push(s.clone()) }
+    out
+}
+
+pub fn outline(proof: porism.show.Proof, invented: Vec<str>, size: f64) -> Outline fails { porism.text.Bad } {
+    let margin: f64 = 24.0
+    let problem = porism.language.parse(proof.problem)?
+    let hypotheses = drawn(problem, invented)
+    let canvas = frame(proof.points, hypotheses, xy(margin, margin), xy(size - 2.0 * margin, size - 2.0 * margin))
+    let goal = goal_shapes(problem)
+    let marks: Vec<Mark> = []
+    for i in strongest(canvas, hypotheses) { marks.push(mark(canvas, hypotheses[i].shape, hypotheses[i].look)) }
+    for s in goal { marks.push(mark(canvas, s, 4)) }
+    let tags = labels(canvas, problem.points, every(hypotheses, goal))
+    let dots: Vec<Dot> = []
+    for i in 0..problem.points.len() {
+        let name = problem.points[i].clone()
+        dots.push(Dot { name: porism.prose.point(name), at: canvas.point(name), tag: tags[i], invented: invented.contains(name) })
+    }
+    let steps: Vec<Vec<Mark>> = []
+    for s in proof.steps {
+        let marked: Vec<Mark> = [mark(canvas, x, 5) for x in shapes_of_step(s)]
+        steps.push(marked)
+    }
+    Outline { dots: move dots, marks: move marks, steps: move steps }
+}
+
+struct Scene {
+    colour: Theme
+    invented: Vec<str>
+    time: Vec<f64>
+    clause_time: Vec<f64>
+    goal: f64
+}
+
+priv fn delay(t: f64) -> str { "style=\"animation-delay:${seconds(t)}\"" }
+
+priv fn made_at(problem: porism.language.Problem, times: Vec<f64>, name: str) -> f64 {
+    for k in 0..problem.clauses.len() { if problem.clauses[k].points.contains(name) { return times[k] } }
+    0.0
+}
+
+pub fn svg(proof: porism.show.Proof, dark: bool, title: str, auxiliary: Vec<str>) -> str fails { porism.text.Bad } {
+    let problem = porism.language.parse(proof.problem)?
+    let deductions: u64 = 0
+    for s in proof.steps { if s.rule != "given" { deductions += 1 } }
+    let own: u64 = 0
+    for c in problem.clauses { if !made_by(c.points, auxiliary) { own += 1 } }
+    let count = problem.clauses.len()
+    let each = (2.8 / std.num.max(count, 1).to_f64()).min(0.3)
+    let invent = 0.4 + each * own.to_f64() + 0.9
+    let clause_time: Vec<f64> = []
+    let start: f64 = 0.0
+    for i in 0..count {
+        let t = if i < own { 0.4 + each * i.to_f64() } else { invent + 0.5 * (i - own).to_f64() }
+        clause_time.push(t)
+        start = start.max(t)
+    }
+    start += if count > own { 1.3 } else { 0.9 }
+    let pace = (7.5 / std.num.max(deductions, 1).to_f64()).max(0.13).min(0.6)
+    let time: Vec<f64> = []
+    let done: u64 = 0
+    for s in proof.steps {
+        if s.rule == "given" {
+            let last: f64 = 0.0
+            for p in s.points { last = last.max(made_at(problem, clause_time, p)) }
+            time.push(last + 0.1)
+        } else {
+            time.push(start + pace * done.to_f64())
+            done += 1
+        }
+    }
+    let goal = start + pace * deductions.to_f64() + 0.2
+    let scene = Scene { colour: theme(dark), invented: auxiliary.clone(), time: move time, clause_time: move clause_time, goal }
+    let out = figure(proof, scene, problem)
+    let x0 = LEFT + FIGURE + 26.0
+    let y: f64 = 44.0
+    if !title.is_empty() {
+        out.push("<text x=\"${f(x0)}\" y=\"44.0\" font-size=\"16\" font-weight=\"650\" fill=\"${scene.colour.ink}\">${escape(title)}</text>")
+        y += 22.0
+    }
+    let rows = porism.prose.lines(proof)
+    ledger(scene, rows, mut out, x0, y + 4.0)
+    let bottom = roll(proof, scene, mut out, TOP + FIGURE + 16.0)
+    let height = (bottom + 22.0).to_i64()
+    let name = if !title.is_empty() { title.clone() } else if !proof.name.is_empty() { proof.name.clone() } else { "A proof" }
+    let names: Vec<str> = [porism.prose.point(p) for p in auxiliary]
+    let extra = if names.is_empty() { "" } else { ", auxiliary points ${std.text.join(names, ", ")}" }
+    let conclusion = if rows.is_empty() { "" } else { rows[rows.len() - 1].claim.clone() }
+    let words = "${proof.steps.len() - deductions} given facts, $deductions deductions$extra. Conclusion: $conclusion."
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ${f(WIDTH)} $height\" width=\"${f(WIDTH)}\" height=\"$height\" role=\"img\" aria-labelledby=\"t d\"><title id=\"t\">${escape(name)}: animated proof</title><desc id=\"d\">${escape(words)}</desc><style>$STYLE</style><rect x=\".5\" y=\".5\" width=\"${f(WIDTH - 1.0)}\" height=\"${height - 1}\" rx=\"12\" fill=\"${scene.colour.surface}\" stroke=\"${scene.colour.border}\"/>$out</svg>\n"
+}
+
+priv fn figure(proof: porism.show.Proof, scene: Scene, problem: porism.language.Problem) -> str {
+    let margin: f64 = 24.0
+    let c = scene.colour.clone()
+    let hypotheses = drawn(problem, scene.invented)
+    let goal = goal_shapes(problem)
+    let canvas = frame(proof.points, hypotheses, xy(LEFT + margin, TOP + margin), xy(FIGURE - 2.0 * margin, FIGURE - 20.0 - 2.0 * margin))
+    let out = "<clipPath id=\"panel\"><rect x=\"${f(LEFT)}\" y=\"${f(TOP)}\" width=\"${f(FIGURE)}\" height=\"${f(FIGURE - 12.0)}\" rx=\"8\"/></clipPath><g clip-path=\"url(#panel)\"><g fill=\"none\">"
+    for i in strongest(canvas, hypotheses) {
+        let look = match hypotheses[i].look {
+            0 => "class=\"draw\" pathLength=\"1\" stroke=\"${c.ink}\" stroke-width=\"1.5\""
+            1 => "class=\"draw\" pathLength=\"1\" stroke=\"${c.faint}\" stroke-width=\"1.2\""
+            2 => "class=\"on\" stroke=\"${c.faint}\" stroke-width=\"1.1\" stroke-dasharray=\"2 4\""
+            _ => "class=\"draw\" pathLength=\"1\" stroke=\"${c.invented}\" stroke-width=\"1.4\""
+        }
+        out.push("<path $look d=\"${canvas.path(hypotheses[i].shape)}\" ${delay(scene.clause_time[hypotheses[i].clause])}/>")
+    }
+    for i in 0..proof.steps.len() {
+        if proof.steps[i].rule == "given" { continue }
+        let when = delay(scene.time[i])
+        let areas = ""
+        let curves = ""
+        for s in shapes_of_step(proof.steps[i]) { if s.kind == .Area { areas.push(canvas.path(s)) } else { curves.push(canvas.path(s)) } }
+        if !areas.is_empty() { out.push("<path class=\"hit\" d=\"$areas\" fill=\"${c.follows}\" fill-opacity=\".22\" stroke=\"${c.follows}\" stroke-width=\"1.6\" stroke-linejoin=\"round\" $when/>") }
+        if !curves.is_empty() { out.push("<path class=\"hit\" d=\"$curves\" stroke=\"${c.follows}\" stroke-width=\"2.4\" stroke-linecap=\"round\" $when/>") }
+    }
+    for s in goal {
+        let area = if s.kind == .Area { "fill=\"${c.proved}\" fill-opacity=\".15\" " } else { "" }
+        out.push("<path class=\"draw\" d=\"${canvas.path(s)}\" pathLength=\"1\" ${area}stroke=\"${c.proved}\" stroke-width=\"2.6\" stroke-linecap=\"round\" ${delay(scene.goal)}/>")
+    }
+    out.push("</g><g font-size=\"14\" font-style=\"italic\" font-family=\"Georgia,'Times New Roman',serif\" fill=\"${c.ink}\">")
+    let spots = labels(canvas, problem.points, every(hypotheses, goal))
+    for i in 0..problem.points.len() {
+        let name = problem.points[i].clone()
+        let at = canvas.point(name)
+        let x = f(at.x)
+        let y = f(at.y)
+        let when = delay(made_at(problem, scene.clause_time, name) + 0.15)
+        let new = scene.invented.contains(name)
+        let fill = if new { c.invented.clone() } else { c.ink.clone() }
+        let r = if new { "4.5" } else { "3.2" }
+        if new { out.push("<circle class=\"fx live\" cx=\"$x\" cy=\"$y\" r=\"9\" fill=\"none\" stroke=\"$fill\" stroke-width=\"1.6\" $when/>") }
+        out.push("<circle class=\"pop fx\" cx=\"$x\" cy=\"$y\" r=\"$r\" fill=\"$fill\" stroke=\"${c.surface}\" stroke-width=\"1.4\" $when/><text class=\"on\" x=\"${f(spots[i].x)}\" y=\"${f(spots[i].y + 4.5)}\" text-anchor=\"middle\"${if new { " font-weight=\"700\"" } else { "" }} $when>${porism.prose.point(name)}</text>")
+    }
+    out.push("</g></g>")
+    out
+}
+
+priv fn ledger(scene: Scene, rows: Vec<porism.prose.Row>, mut out: str, x0: f64, y0: f64) {
+    let pitch: f64 = 19.0
+    let c = scene.colour.clone()
+    let x1 = WIDTH - 24.0
+    let y1 = TOP + FIGURE - 24.0
+    let window = ((y1 - y0) / pitch).to_u64()
+    let when: Vec<f64> = []
+    for r in rows { when.push(match r.step { .Some(i) => scene.time[i], .None => scene.goal }) }
+    let hidden: u64 = if rows.len() > window { rows.len() - window } else { 0 }
+    let total = (if when.is_empty() { 0.0 } else { when[when.len() - 1] }) + 0.2
+    let wide = f(x1 - x0 + 8.0)
+    let left = f(x0 - 4.0)
+    if hidden > 0 {
+        out.push("<style>@keyframes scroll{0%{transform:none}")
+        for k in 0..hidden {
+            let t = when[window + k]
+            for late in [false, true] {
+                let at = if late { t } else { t - 0.12 }
+                let up = f(-(if late { k + 1 } else { k }).to_f64() * pitch)
+                out.push("${std.text.fmt_f64_fixed_ties_even(100.0 * at / total, 2)}%{transform:translateY(${up}px)}")
+            }
+        }
+        out.push("}</style>")
+    }
+    out.push("<clipPath id=\"words\"><rect x=\"$left\" y=\"${f(y0 - 4.0)}\" width=\"$wide\" height=\"${f(window.to_f64() * pitch + 4.0)}\"/></clipPath><linearGradient id=\"fade\" x2=\"0\" y2=\"1\"><stop stop-color=\"${c.surface}\"/><stop offset=\"1\" stop-color=\"${c.surface}\" stop-opacity=\"0\"/></linearGradient><g clip-path=\"url(#words)\"><g font-size=\"12.5\" ")
+    if hidden > 0 { out.push("style=\"transform:translateY(${f(-hidden.to_f64() * pitch)}px);animation:scroll ${seconds(total)} linear both\"") }
+    out.push(">")
+    for k in 0..rows.len() {
+        let y = y0 + (k.to_f64() + 0.72) * pitch
+        let last = rows[k].step is .None
+        out.push("<g class=\"on\" ${delay(when[k])}>")
+        if last { out.push("<rect x=\"$left\" y=\"${f(y - 13.5)}\" width=\"$wide\" height=\"19.0\" rx=\"4\" fill=\"${c.proved}\" fill-opacity=\".16\"/>") }
+        let reason = rows[k].reason.split(":")[0].clone()
+        let ink = if reason == "given" && !last { c.quiet.clone() } else { c.ink.clone() }
+        let weight = if last { " font-weight=\"650\"" } else { "" }
+        out.push("<text x=\"${f(x0 + 18.0)}\" y=\"${f(y)}\" text-anchor=\"end\" fill=\"${c.quiet}\">${rows[k].number}</text><text x=\"${f(x0 + 28.0)}\" y=\"${f(y)}\" fill=\"$ink\"$weight>${escape(shortened(rows[k].claim, 40))}</text><text x=\"${f(x1)}\" y=\"${f(y)}\" text-anchor=\"end\" fill=\"${c.quiet}\">${if last { "proved" } else { escape(reason) }}</text></g>")
+    }
+    out.push("</g>")
+    if hidden > 0 { out.push("<rect x=\"$left\" y=\"${f(y0 - 4.0)}\" width=\"$wide\" height=\"26\" fill=\"url(#fade)\"/>") }
+    out.push("</g>")
+}
+
+priv fn shortened(text: str, most: u64) -> str {
+    if text.char_count() <= most { return text.clone() }
+    let short = ""
+    let n: u64 = 0
+    for c in text.chars() {
+        n += 1
+        if n == most { break }
+        short.push_char(c)
+    }
+    "${short.trim_end()}…"
+}
+
+priv fn sources(premises: Vec<porism.show.Premise>, count: u64) -> Vec<u64> {
+    let there: Vec<bool> = Vec.filled(count, false)
+    for p in premises { for o in p.from { if o.step < count { there[o.step] = true } } }
+    let out: Vec<u64> = []
+    for i in 0..count { if there[i] { out.push(i) } }
+    out
+}
+
+struct Roll {
+    rows: Vec<str>
+    xs: Vec<f64>
+    top: f64
+}
+
+const STRIP: f64 = 13.0
+
+priv fn Roll.row_y(r: Roll, k: u64) -> f64 { r.top + (k.to_f64() + 0.5) * STRIP }
+
+priv fn Roll.y_of(r: Roll, rule: str) -> f64 {
+    for k in 0..r.rows.len() { if r.rows[k] == rule { return r.row_y(k) } }
+    r.row_y(0)
+}
+
+priv fn Roll.threads(r: Roll, steps: Vec<porism.show.Step>, from: Vec<u64>, x: f64, y: f64) -> str {
+    let out = ""
+    for j in from {
+        let u = r.xs[j]
+        let v = f(r.y_of(steps[j].rule))
+        let bend = (x - u) / 2.0
+        out.push("M${f(u)} ${v}C${f(u + bend)} $v ${f(x - bend)} ${f(y)} ${f(x)} ${f(y)}")
+    }
+    out
+}
+
+priv fn roll(proof: porism.show.Proof, scene: Scene, mut out: str, top: f64) -> f64 {
+    let c = scene.colour.clone()
+    let right = WIDTH - 24.0
+    let r = Roll { rows: ["given"], xs: [], top }
+    let givens: f64 = 0.0
+    for s in proof.steps {
+        if !r.rows.contains(s.rule) { r.rows.push(s.rule.clone()) }
+        if s.rule == "given" { givens += 1.0 }
+    }
+    r.rows.push("goal")
+    let x0 = LEFT + 146.0
+    let units = 0.55 * givens + proof.steps.len().to_f64() - givens + 1.0
+    let wide = ((right - 14.0 - x0) / units).min(26.0)
+    let x = x0 + 6.0
+    for s in proof.steps {
+        r.xs.push(x)
+        x += wide * (if s.rule == "given" { 0.55 } else { 1.0 })
+    }
+    let goal_x = x + 0.2 * wide
+    out.push("<g font-size=\"11\" fill=\"${c.quiet}\" text-anchor=\"end\">")
+    for k in 0..r.rows.len() {
+        let short = porism.prose.rule(r.rows[k])
+        for s in SHORT { if s.0 == r.rows[k] { short = s.1.clone() } }
+        out.push("<text x=\"${f(x0 - 10.0)}\" y=\"${f(r.row_y(k) + 3.8)}\">${escape(short)}</text>")
+    }
+    out.push("</g><g stroke=\"${c.grid}\">")
+    for k in 0..r.rows.len() {
+        let y = f(r.row_y(k))
+        out.push("<line x1=\"${f(x0)}\" y1=\"$y\" x2=\"${f(right)}\" y2=\"$y\"/>")
+    }
+    out.push("</g><g fill=\"none\" stroke-width=\"1\">")
+    let count = proof.steps.len()
+    for i in 0..count {
+        let from = sources(proof.steps[i].premises, count)
+        if from.is_empty() { continue }
+        out.push("<path class=\"thread\" d=\"${r.threads(proof.steps, from, r.xs[i], r.y_of(proof.steps[i].rule))}\" stroke=\"${c.follows}\" opacity=\".16\" ${delay(scene.time[i])}/>")
+    }
+    let from = sources(proof.goal, count)
+    let goal_y = r.y_of("goal")
+    out.push("<path class=\"thread\" d=\"${r.threads(proof.steps, from, goal_x, goal_y)}\" stroke=\"${c.proved}\" opacity=\".6\" ${delay(scene.goal)}/></g>")
+    let step = std.num.max(from.len() / 10, 1)
+    let k: u64 = 0
+    while k * step < from.len() {
+        let begin = seconds(scene.goal + 1.0 + 0.27 * k.to_f64())
+        let one: Vec<u64> = [from[k * step]]
+        out.push("<circle class=\"flow\" r=\"2.2\" fill=\"${c.proved}\"><animateMotion path=\"${r.threads(proof.steps, one, goal_x, goal_y)}\" dur=\"2.7s\" begin=\"$begin\" repeatCount=\"indefinite\"/><animate attributeName=\"opacity\" values=\"0;1;1;0\" keyTimes=\"0;.1;.9;1\" dur=\"2.7s\" begin=\"$begin\" repeatCount=\"indefinite\"/></circle>")
+        k += 1
+    }
+    let size = (0.72 * wide).min(11.0).max(3.0)
+    for i in 0..count {
+        let given = proof.steps[i].rule == "given"
+        let new = given && made_by(proof.steps[i].points, scene.invented)
+        let w = if new { size.min(0.44 * wide) } else if given { size.min(0.55 * wide * 0.8) } else { size }
+        let fill = if new { c.invented.clone() } else if given { c.faint.clone() } else { c.follows.clone() }
+        out.push("<rect class=\"pop fx\" x=\"${f(r.xs[i] - w / 2.0)}\" y=\"${f(r.y_of(proof.steps[i].rule) - 4.0)}\" width=\"${f(w)}\" height=\"8\" rx=\"2\" fill=\"$fill\" ${delay(scene.time[i])}/>")
+    }
+    let gx = f(goal_x)
+    let gy = f(goal_y)
+    out.push("<circle class=\"fx live\" cx=\"$gx\" cy=\"$gy\" r=\"7\" fill=\"none\" stroke=\"${c.proved}\" stroke-width=\"1.6\" ${delay(scene.goal + 0.4)}/><circle class=\"pop fx\" cx=\"$gx\" cy=\"$gy\" r=\"5\" fill=\"${c.proved}\" ${delay(scene.goal)}/>")
+    top + r.rows.len().to_f64() * STRIP
+}

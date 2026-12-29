@@ -53,7 +53,13 @@ priv fn status(p: porism.problem.Problem, r: porism.search.Outcome) -> str {
 pub fn solve(name: str, text: str, o: porism.search.Options, drafts: u64) -> Answer needs { std.sys.Clock, std.tasks.Tasks } fails { porism.text.Bad } {
     let p = porism.problem.parse(text)?
     if p.goal is .None { fail porism.text.Bad { why: "the problem has no goal" } }
-    let r = porism.search.solve(p, o)
+    let own = o.clone()
+    if o.picture.len() > 0 {
+        own.picture = porism.board.complete(text, o.picture) ?? []
+        let rng = o.seed
+        if own.picture.len() > 0 { porism.sketch.upright(mut own.picture, mut rng) }
+    }
+    let r = porism.search.solve(p, own)
     let auxiliary: Vec<str> = []
     if r.solved { for k in p.clauses.len()..r.drawing.p.clauses.len() { auxiliary.push(r.drawing.p.show_clause(k)) } }
     Answer {
@@ -61,6 +67,6 @@ pub fn solve(name: str, text: str, o: porism.search.Options, drafts: u64) -> Ans
         attempts: r.attempts
         seconds: r.seconds
         auxiliary: move auxiliary
-        proof: if r.solved && drafts > 0 { write_proof(name, r.drawing, o.rules, drafts, o.picture.len() > 0) } else { "" }
+        proof: if r.solved && drafts > 0 { write_proof(name, r.drawing, o.rules, drafts, own.picture.len() > 0) } else { "" }
     }
 }
