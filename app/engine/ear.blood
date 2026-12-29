@@ -1,0 +1,52 @@
+namespace galoa.engine.ear
+
+const FROM: str = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/"
+
+pub fn spot(tag: str) -> Option<u64> {
+    let l = galoa.engine.tongues.all()
+    for i in 0..l.len() { if l[i].1 == tag { return .Some(i) } }
+    .None
+}
+pub fn chosen() -> Option<u64> needs { galoa.host.Vars, std.sys.Fs } { spot(galoa.engine.store.load("voice.json").s("tongue")) }
+pub fn keep(k: str, move x: galoa.engine.json.V) needs { galoa.host.Vars, std.sys.Fs } fails { galoa.host.Bad } {
+    let v = galoa.engine.store.load("voice.json")
+    if v.is_ != .Obj { v = galoa.engine.json.obj() }
+    v.set(k, move x)
+    galoa.engine.store.save("voice.json", v)?
+}
+pub fn choose(i: Option<u64>) needs { galoa.host.Vars, std.sys.Fs } fails { galoa.host.Bad } { keep("tongue", galoa.engine.json.str_(if i is .Some(k) { galoa.engine.tongues.all()[k].1.clone() } else { "" }))? }
+pub fn file(i: u64) -> str needs { galoa.host.Vars } { galoa.host.join(galoa.engine.store.at("asr"), "${galoa.engine.tongues.all()[i].2}.tzf") }
+pub fn ready(i: u64) -> bool needs { galoa.host.Vars, std.sys.Fs } { galoa.host.is_file(file(i)) }
+pub fn fetch(i: u64, stop: u64, tell: |u64| -> ()) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    galoa.engine.rig.hold("ear")
+    let r = try load(i, stop, { n => tell(n) })
+    galoa.engine.rig.Rig.let_go("ear")
+    r?
+}
+fn load(i: u64, stop: u64, tell: |u64| -> ()) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    if ready(i) || galoa.engine.rig.Rig.on(stop) { return }
+    let name = galoa.engine.tongues.all()[i].2.clone()
+    for p in galoa.engine.tongues.packs() {
+        if p.0 != name { continue }
+        let gz = galoa.host.join(galoa.engine.store.at("asr"), "$name.gz")
+        std.sys.Fs.make_dir_all(galoa.engine.store.at("asr")) catch { e => fail galoa.host.bad("$e") }
+        galoa.engine.setup.fetch("$FROM$name.tzf.gz", gz, p.1, p.2, stop, { n => tell(n * 100 / p.1) })?
+        let raw: Option<Vec<u8>> = try gunzip(std.sys.Fs.read(gz) ?? [])
+        galoa.engine.store.drop_file(gz)
+        let .Some(b) = raw else { fail galoa.host.bad("BAD_FILE") }
+        galoa.engine.store.put(file(i), b)?
+        return
+    }
+    fail galoa.host.bad("BAD_FILE")
+}
+pub fn gunzip(b: Vec<u8>) -> Vec<u8> fails { galoa.host.Bad } { std.compress.gzip.decompress(b, 1073741824) catch { _ => fail galoa.host.bad("BAD_FILE") } }
+test "every tongue has a pack" {
+    let l = galoa.engine.tongues.packs()
+    for t in galoa.engine.tongues.all() {
+        let has = false
+        for p in l { if p.0 == t.2 { has = true } }
+        assert has
+    }
+    for p in l { assert p.2.len() == 64 }
+}
+pub fn listen(i: u64, stop: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } { fail galoa.host.bad("NO_MIC") }

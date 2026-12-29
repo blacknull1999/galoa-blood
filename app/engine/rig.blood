@@ -1,7 +1,11 @@
 namespace galoa.engine.rig
 
 pub struct Machine { pub zone: i64, pub cpus: u64, pub memory: u64 }
-pub enum Job { Snap, Open(bool, u64) }
+pub enum Job {
+    Snap, Open(bool, u64), Warm, Go(str, u64, u64), Talk(str, u64), Turn(str, u64), Models, Probe(Option<u64>), Update, Save(str, Vec<u8>), Pick, Delete(str), Lean(u64)
+    Hear(u64, u64, bool), Speech(u64, u64, u64), Call(Option<str>, u64, u64), Web(u64)
+}
+pub struct Line { pub id: Option<str>, pub stop: u64, pub hush: u64, pub mail: u64 }
 struct Halted { on: bool, up: u64 }
 pub linear struct Room { pub id: str, p: galoa.engine.project.Project, gone: bool, talk: u64 }
 pub linear struct Seat { pub kids: Vec<galoa.engine.lean.Server>, busy: bool, used: u64 }
@@ -21,6 +25,11 @@ pub linear struct State {
     seen: Vec<Seen>
     marks: Vec<(str, u64)>
     jobs: Vec<Job>
+    orders: Vec<galoa.engine.events.Cmd>
+    asked: u64
+    claimed: u64
+    ran: u64
+    call: Option<Line>
 }
 pub struct Live { pub id: str, pub stop: u64, pub mail: u64 }
 pub struct Seen { pub code: str, pub check: galoa.engine.lean.Check }
@@ -29,7 +38,7 @@ pub const SEATS: u64 = 8
 pub fn state(machine: Machine) -> State {
     let seats = std.Vec.new<Seat>()
     for _ in 0..SEATS { seats.push(Seat { kids: std.Vec.new(), busy: false, used: 0 }) }
-    State { n: 0, machine: machine.clone(), stops: [Halted { on: false, up: 0 }], mails: [[]], lines: std.Vec.new(), bills: [galoa.engine.bill.Bill {}], brain: 9, rooms: std.Vec.new(), live: [], mine: [], held: [], seats: move seats, seen: [], marks: [], jobs: [] }
+    State { n: 0, machine: machine.clone(), stops: [Halted { on: false, up: 0 }], mails: [[]], lines: std.Vec.new(), bills: [galoa.engine.bill.Bill {}], brain: 9, rooms: std.Vec.new(), live: [], mine: [], held: [], seats: move seats, seen: [], marks: [], jobs: [], orders: [], asked: 0, claimed: 0, ran: 0, call: .None }
 }
 pub fn close(move s: State) needs { std.sys.Fs, std.sys.Process } {
     let State { lines, rooms, seats, .. } = move s
@@ -46,6 +55,13 @@ pub shareable service Rig {
     fn machine() -> Machine;
     fn later(j: Job);
     fn next_job() -> Option<Job>;
+    fn claim() -> bool;
+    fn order(c: galoa.engine.events.Cmd) -> u64;
+    fn next_order() -> Option<galoa.engine.events.Cmd>;
+    fn ran() -> u64;
+    fn done();
+    fn line() -> Option<Line>;
+    fn set_line(l: Option<Line>);
     fn stop(up: u64) -> u64;
     fn halt(stop: u64);
     fn on(stop: u64) -> bool;
@@ -100,7 +116,31 @@ pub layer Rig.Live(m: std.sync.Shared<std.sync.Mutex<State>>, out: std.sync.Chan
     }
     fn machine() -> Machine { m.with_mutex { mut v => v.machine.clone() } }
     fn later(j: Job) { m.with_mutex { mut v => v.jobs.push(j.clone()) } }
-    fn next_job() -> Option<Job> { m.with_mutex { mut v => try v.jobs.remove(0) } }
+    fn next_job() -> Option<Job> {
+        m.with_mutex { mut v =>
+            v.claimed = v.claimed.saturating_sub(1)
+            try v.jobs.remove(0)
+        }
+    }
+    fn claim() -> bool {
+        m.with_mutex { mut v =>
+            let more = v.claimed < v.jobs.len()
+            if more { v.claimed += 1 }
+            more
+        }
+    }
+    fn order(c: galoa.engine.events.Cmd) -> u64 {
+        m.with_mutex { mut v =>
+            v.orders.push(c.clone())
+            v.asked += 1
+            v.asked
+        }
+    }
+    fn next_order() -> Option<galoa.engine.events.Cmd> { m.with_mutex { mut v => try v.orders.remove(0) } }
+    fn ran() -> u64 { m.with_mutex { mut v => v.ran } }
+    fn done() { m.with_mutex { mut v => v.ran += 1 } }
+    fn line() -> Option<Line> { m.with_mutex { mut v => v.call.clone() } }
+    fn set_line(l: Option<Line>) { m.with_mutex { mut v => v.call = l.clone() } }
     fn stop(up: u64) -> u64 {
         m.with_mutex { mut v =>
             v.stops.push(Halted { on: false, up })

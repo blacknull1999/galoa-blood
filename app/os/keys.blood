@@ -1,0 +1,2 @@
+namespace galoa.os.keys
+pub fn forget() {}

@@ -1,0 +1,2 @@
+namespace galoa.engine.live
+pub fn start(id: Option<str>, lang: u64, stop: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } { galoa.engine.rig.Rig.tell(.Live(.None)) }

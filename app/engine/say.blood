@@ -1,0 +1,129 @@
+namespace galoa.engine.say
+
+const FROM: str = "https://raw.githubusercontent.com/theblacknull/poster/953d19687f05320d5fc038786e998c22265814b5/tts/vieneu-v3-turbo-q8_0.gguf."
+const HALF: u64 = 94000000
+const REST: u64 = 93917664
+fn halves() -> Vec<(u64, str)> { [(HALF, "a8f78d45d57bed348beb9dacd1bde723c075ed0b5c4d6c0ea80084f55bc850b7"), (REST, "5efb7005927059e88aab650cdf73afc15c9c1c920c26e32dde689a8c1021048f")] }
+pub const SIZE: str = "225 MB"
+pub fn home() -> str needs { galoa.host.Vars } { galoa.engine.store.at("tts") }
+pub fn model() -> str needs { galoa.host.Vars } { galoa.host.join(home(), "vieneu-v3-turbo-q8_0.gguf") }
+pub fn names() -> Vec<(str, str)> { galoa.engine.voices.names() }
+pub fn index(name: str) -> u64 {
+    let l = names()
+    for i in 0..l.len() { if l[i].0 == name { return i } }
+    4
+}
+pub fn ready() -> bool needs { galoa.host.Vars, std.sys.Fs } { galoa.host.is_file(model()) }
+
+pub struct Cutter { line: str = "", code: bool = false, gap: f32 = 0.0, begun: bool = false }
+pub fn Cutter.feed(mut c: Cutter, d: str) -> Vec<(str, f32)> {
+    c.line.push(d)
+    let o: Vec<(str, f32)> = []
+    while true {
+        let nl = galoa.engine.util.find(c.line, "\n", 0)
+        let l = if nl is .Some(n) { galoa.engine.util.cut_at(c.line, 0, n) } else { c.line.clone() }
+        let mark = galoa.engine.util.trim_start(l).starts_with("```")
+        if c.code || mark {
+            let .Some(n) = nl else { return o }
+            c.code = c.code != mark
+            c.line = galoa.engine.util.from(c.line, n + 1)
+            continue
+        }
+        let end: u64 = 0
+        let next: f32 = 0.0
+        match cut(l, !c.begun) {
+            .Some(x) => {
+                end = x.0
+                next = x.1
+            }
+            .None => {
+                if nl is .None { return o }
+                end = l.len()
+                next = 0.7
+            }
+        }
+        let s = galoa.engine.util.trim(galoa.engine.util.cut_at(l, 0, end)).replace("|", ", ")
+        c.line = galoa.engine.util.from(c.line, if nl == .Some(end) { end + 1 } else { end })
+        if c.line.is_empty() && nl is .Some(_) { next = 0.7 }
+        let some = false
+        for x in galoa.engine.util.chars(s) { if galoa.engine.util.alnum(x) { some = true } }
+        if some {
+            o.push((s, c.gap))
+            c.gap = next
+            c.begun = true
+        } else if !o.is_empty() || c.gap > 0.0 { c.gap = std.num.max(c.gap, next) }
+    }
+    o
+}
+fn cut(l: str, first: bool) -> Option<(u64, f32)> {
+    let c = galoa.engine.util.chars(l)
+    let at: Vec<u64> = []
+    let n: u64 = 0
+    for x in c {
+        at.push(n)
+        n += galoa.engine.util.char(x).len()
+    }
+    let least: u64 = if first { 5 } else { 19 }
+    for i in 0..std.num.min(c.len(), 256) {
+        let gap = i + 1 < c.len() && galoa.engine.util.space(c[i + 1])
+        if !gap { continue }
+        if first && i >= 30 && c[i] == ',' { return .Some((at[i + 1], 0.25)) }
+        if !(c[i] == '.' || c[i] == '!' || c[i] == '?' || c[i] == '…') || i < least { continue }
+        if c[i] == '.' {
+            let k = i
+            let short = true
+            while k > 0 && !galoa.engine.util.space(c[k - 1]) {
+                k -= 1
+                if !(galoa.engine.util.digit(c[k]) || (galoa.engine.util.alphabetic(c[k]) && galoa.engine.util.low(c[k]) != c[k])) { short = false }
+            }
+            if i - k <= 2 && short { continue }
+        }
+        return .Some((at[i + 1], 0.5))
+    }
+    if c.len() <= 256 { return .None }
+    let i: u64 = 255
+    while i >= 60 {
+        if (c[i] == ',' || c[i] == ';' || c[i] == ':') && galoa.engine.util.space(c[i + 1]) { return .Some((at[i + 1], 0.3)) }
+        i -= 1
+    }
+    i = 255
+    while i >= 60 {
+        if galoa.engine.util.space(c[i]) { return .Some((at[i + 1], 0.3)) }
+        i -= 1
+    }
+    .Some((at[256], 0.3))
+}
+pub fn fetch(stop: u64, tell: |u64| -> ()) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    galoa.engine.rig.hold("say")
+    let r = try load(stop, { n => tell(n) })
+    galoa.engine.rig.Rig.let_go("say")
+    r?
+}
+fn load(stop: u64, tell: |u64| -> ()) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    if ready() || galoa.engine.rig.Rig.on(stop) { return }
+    std.sys.Fs.make_dir_all(home()) catch { e => fail galoa.host.bad("$e") }
+    let l = halves()
+    for i in 0..2u64 {
+        let b = galoa.host.join(home(), "${i + 1}")
+        if galoa.host.is_file(b) { continue }
+        galoa.engine.setup.fetch("$FROM${i + 1}", b, l[i].0, l[i].1, stop, { n => tell((n + i * HALF) * 100 / (HALF + REST)) })?
+    }
+    let part = galoa.host.join(home(), "vieneu.part")
+    let one = std.sys.Fs.read(galoa.host.join(home(), "1")) catch { e => fail galoa.host.bad("$e") }
+    one.append_move(std.sys.Fs.read(galoa.host.join(home(), "2")) catch { e => fail galoa.host.bad("$e") })
+    galoa.engine.store.put(part, one)?
+    std.sys.Fs.rename(part, model()) catch { e => fail galoa.host.bad("$e") }
+    for i in ["1", "2"] { galoa.engine.store.drop_file(galoa.host.join(home(), i)) }
+}
+test "say cuts" {
+    let c = Cutter {}
+    let o: Vec<(str, f32)> = []
+    for d in ["Chào bạn! Hôm nay trời", " đẹp quá. Nhà ở TP. Hồ Chí", " Minh.\n\n```rust\nlet a = 1. ;\n", "```\n1. Một\n"] { o.append_cloned(c.feed(d)) }
+    let want: Vec<(str, f32)> = [("Chào bạn!", 0.0), ("Hôm nay trời đẹp quá.", 0.5), ("Nhà ở TP. Hồ Chí Minh.", 0.5), ("1. Một", 0.7)]
+    assert o == want
+    let long = ""
+    for _ in 0..40u64 { long.push("một hai ba bốn, ") }
+    let c = Cutter {}
+    for l in c.feed("$long\n") { assert galoa.engine.util.count(l.0) <= 256 }
+    assert names().len() == 25 && index("") == 4 && index("Ngọc Linh") == 15
+}

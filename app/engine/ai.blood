@@ -614,6 +614,13 @@ fn brain() -> u64 needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, 
     galoa.engine.rig.Rig.set_brain(n)
     n
 }
+pub fn repair(tool0: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    galoa.engine.rig.Rig.set_brain(9)
+    let tool = if tool0 == HERMES && exe(HERMES) is .Some(_) { CLAUDE } else { tool0 }
+    let c = if exe(tool) is .Some(p) { galoa.os.shell.shown(p, if tool == CLAUDE { ["--setting-sources", "project", "auth", "login", "--claudeai"] } else { ["login"] }) } else { galoa.os.shell.get_cli(tools()[tool]) }
+    c.env = command("", []).env
+    let _ = std.sys.Process.run_status(c) catch { e => fail galoa.host.bad("$e") }
+}
 pub fn signed_out(o: str) -> bool { galoa.engine.util.lowercase(o).contains("not logged in") || o.replace(" ", "").contains("\"loggedIn\":false") }
 pub fn json(s: str) -> Option<galoa.engine.json.V> {
     let tries: u64 = 0

@@ -95,7 +95,7 @@ priv fn first_line(s: str) -> str {
     ""
 }
 priv fn theorem_name(s: str) -> str {
-    let l = galoa.engine.util.lines(galoa.lean.plain(s))
+    let l = galoa.engine.util.lines(galoa.engine.lean.plain(s))
     for k in 0..l.len() {
         let w = galoa.engine.util.words(l[l.len() - 1 - k])
         for i in 0..w.len() {
@@ -127,6 +127,14 @@ pub fn with(text: str, lang: u64, files: Vec<str>) -> Project needs { std.sys.Cl
     move p
 }
 
+pub fn stamps() -> Vec<(str, i64)> needs { galoa.host.Vars, std.sys.Fs } {
+    let o: Vec<(str, i64)> = []
+    for e in galoa.engine.store.names(root()) {
+        let s: Option<std.sys.Stat> = try std.sys.Fs.stat(file(e.name, "project.json"))
+        if s is .Some(x) { o.push((e.name.clone(), x.modified.ns)) }
+    }
+    o
+}
 pub fn Project.stamp(p: Project) -> str { galoa.engine.hash.sha_text("${p.claim}\0${p.code}") }
 pub fn Project.version(p: Project, lang: u64) -> Option<Project> {
     if lang == p.tongue { return .Some(p.clone()) }
@@ -342,7 +350,7 @@ pub fn shown(s: str, media: Vec<str>) -> str {
     std.text.join(o, "\n")
 }
 pub fn is_lean(s: str) -> bool {
-    let p = galoa.lean.plain(s)
+    let p = galoa.engine.lean.plain(s)
     if !p.contains(":=") { return false }
     for l in std.text.lines(p) {
         let w = galoa.engine.util.words(l)

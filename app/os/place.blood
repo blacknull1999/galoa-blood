@@ -1,0 +1,160 @@
+namespace galoa.os.place
+
+const NAME: str = "Galoa"
+const ID: str = "galoa-app"
+const HERE: str = "0.1.0"
+fn mac() -> bool { std.os.target_os() == 1 }
+fn under(name: str, or: str) -> str needs { galoa.host.Vars } {
+    let v = galoa.host.variable(name)
+    if v.starts_with("/") { v } else { galoa.host.join(galoa.host.home(), or) }
+}
+fn share() -> str needs { galoa.host.Vars } { under("XDG_DATA_HOME", ".local/share") }
+fn dir() -> str needs { galoa.host.Vars } { galoa.host.join(share(), ID) }
+fn entry() -> str needs { galoa.host.Vars } { galoa.host.join(galoa.host.join(share(), "applications"), "$ID.desktop") }
+fn bundle() -> str needs { galoa.host.Vars, std.sys.Process } {
+    let all = "/Applications/$NAME.app"
+    if galoa.os.shell.exe().starts_with("$all/") { all } else { galoa.host.join(galoa.host.home(), "Applications/$NAME.app") }
+}
+pub fn exe() -> str needs { galoa.host.Vars, std.sys.Process } {
+    if galoa.host.windows() { return galoa.os.setup.exe() }
+    if mac() { "${bundle()}/Contents/MacOS/$ID" } else { galoa.host.join(dir(), ID) }
+}
+pub fn same(a: str, b: str) -> bool needs { std.sys.Fs } {
+    let x: Option<str> = try std.sys.Fs.resolve(a)
+    let y: Option<str> = try std.sys.Fs.resolve(b)
+    if x is .Some(p) { if y is .Some(q) { return p == q } }
+    false
+}
+pub fn swap(to: str, b: Vec<u8>, mode: u32, lang: u64) needs { std.sys.Fs } fails { galoa.host.Bad } {
+    let r = try moved(to, b, mode)
+    if r is .Err(e) { fail galoa.host.bad(galoa.ui.lang.with(galoa.ui.lang.no_copy_(lang), "$e\n$to")) }
+}
+fn moved(to: str, b: Vec<u8>, mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(galoa.engine.store.parent(to))?
+    let new = "$to.new"
+    galoa.engine.store.drop_file(new)
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(new), .CreateNew, mode)?
+    let r = try std.sys.Fs.write_all(fd, b)
+    std.sys.Fs.close(move fd)?
+    r?
+    std.sys.Fs.rename(new, to)?
+}
+fn number(b: Vec<u8>, i: u64) -> u64 { b[i].to_u64() + b[i + 1].to_u64() * 256 + b[i + 2].to_u64() * 65536 + b[i + 3].to_u64() * 16777216 }
+pub fn icon() -> Vec<u8> {
+    let b = galoa.assets.icon.ico()
+    let best: u64 = 0
+    let o: Vec<u8> = []
+    for i in 0..b[4].to_u64() {
+        let e = 6 + i * 16
+        let w: u64 = if b[e] == 0 { 256 } else { b[e].to_u64() }
+        if w < best { continue }
+        best = w
+        o = b.slice(number(b, e + 12), number(b, e + 12) + number(b, e + 8))
+    }
+    o
+}
+fn big(mut o: Vec<u8>, n: u64) { for s in [24u64, 16, 8, 0] { o.push((n >> s & 255).to_u8()) } }
+fn write(to: str, b: Vec<u8>, l: u64) needs { std.sys.Fs } fails { galoa.host.Bad } {
+    let s = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>CFBundleExecutable</key><string>$ID</string>\n<key>CFBundleIdentifier</key><string>app.$ID</string>\n<key>CFBundleName</key><string>$NAME</string>\n<key>CFBundleDisplayName</key><string>$NAME</string>\n<key>CFBundleIconFile</key><string>icon</string>\n<key>CFBundlePackageType</key><string>APPL</string>\n<key>CFBundleShortVersionString</key><string>$HERE</string>\n<key>CFBundleVersion</key><string>$HERE</string>\n<key>LSMinimumSystemVersion</key><string>15.0</string>\n<key>NSHighResolutionCapable</key><true/>\n</dict></plist>\n"
+    swap("$to/Contents/Info.plist", std.bytes.of_str(s), 420, l)?
+    let p = icon()
+    let i: Vec<u8> = std.bytes.of_str("icns")
+    big(mut i, p.len() + 16)
+    i.append_cloned(std.bytes.of_str("ic08"))
+    big(mut i, p.len() + 8)
+    i.append_cloned(p)
+    swap("$to/Contents/Resources/icon.icns", i, 420, l)?
+    swap("$to/Contents/MacOS/$ID", b, 493, l)?
+}
+pub fn put(b: Vec<u8>, l: u64) needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    if mac() { return write(bundle(), b, l)? }
+    swap(exe(), b, 493, l)?
+    let art = galoa.host.join(dir(), "icon.png")
+    swap(art, icon(), 420, l)?
+    let e = exe().replace("\\", "\\\\").replace("\"", "").replace("`", "").replace("$$", "")
+    swap(entry(), std.bytes.of_str("[Desktop Entry]\nType=Application\nName=$NAME\nExec=\"$e\"\nIcon=$art\nTerminal=false\nCategories=Utility;\nStartupWMClass=$ID\nActions=remove;\n\n[Desktop Action remove]\nName=Uninstall\nName[vi]=Gỡ cài đặt\nName[ru]=Удалить\nName[zh]=卸载\nExec=\"$e\" --uninstall\n"), 420, l)?
+}
+pub fn pack(b: Vec<u8>, to: str, l: u64) needs { std.sys.Fs } fails { galoa.host.Bad } {
+    if mac() { return write(galoa.host.join(to, "$NAME.app"), b, l)? }
+    swap(galoa.host.join(to, ID), b, 493, l)?
+}
+pub fn open() -> bool needs { galoa.host.Vars, std.sys.Process } { if mac() { galoa.os.shell.launch("/usr/bin/open", ["-n", bundle()]) } else { galoa.os.shell.launch(exe(), []) } }
+pub fn clear() needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } {
+    if mac() {
+        galoa.os.keys.forget()
+        return galoa.engine.store.drop_tree(bundle())
+    }
+    for f in [entry(), exe(), galoa.host.join(dir(), "icon.png")] { galoa.engine.store.drop_file(f) }
+    if galoa.engine.store.names(dir()).is_empty() { galoa.engine.store.drop_tree(dir()) }
+}
+pub fn say(s: str, ask: bool, l: u64) -> bool needs { std.sys.Process, std.sys.Stdio } {
+    if mac() {
+        let c = std.sys.command("/usr/bin/osascript")
+        let on = if ask { "display dialog (item 1 of a) with title \"$NAME\" buttons {item 3 of a, item 2 of a} default button 2 cancel button 1" } else { "display dialog (item 1 of a) with title \"$NAME\" buttons {\"OK\"} default button 1 with icon stop" }
+        c.args = ["-e", "on run a", "-e", on, "-e", "end run", s.clone(), galoa.ui.lang.uninstall_(l), galoa.ui.lang.cancel_(l)]
+        let o: Option<std.sys.Output> = try std.sys.Process.run_status(c)
+        return if o is .Some(x) { galoa.host.success(x.status) } else { false }
+    }
+    let a: Vec<(str, Vec<str>)> = [("zenity", [if ask { "--question" } else { "--error" }, "--no-markup", "--title", NAME, "--text", s.clone()]), ("kdialog", ["--title", NAME, if ask { "--yesno" } else { "--error" }, s.clone()])]
+    for x in a {
+        let c = std.sys.command(x.0)
+        c.args = x.1.clone()
+        c.stderr = .Null
+        let o: Option<std.sys.Output> = try std.sys.Process.run_status(c)
+        if o is .Some(r) { return galoa.host.success(r.status) }
+    }
+    std.sys.Stdio.eprintln(s)
+    false
+}
+fn has(l: Vec<str>, a: str) -> bool { l.contains(a) }
+fn lock(what: str) -> bool needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } { galoa.os.lock.hold(galoa.engine.store.at(what)) }
+fn running() -> Option<u64> needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } {
+    if galoa.os.lock.is_free(galoa.engine.store.at("run.lock")) { return .None }
+    let n = galoa.engine.util.num(galoa.engine.util.trim(galoa.engine.store.text(galoa.engine.store.at("run.lock")))) ?? 0
+    if n > 1 { .Some(n) } else { .None }
+}
+fn close() -> bool needs { galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    for i in 0..80u64 {
+        let .Some(p) = running() else { return true }
+        if i % 10 == 0 { std.sys.Process.kill(p, if i < 50 { 15 } else { 9 }) ?? () }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+    running() is .None
+}
+pub fn handle(l: Vec<str>, lang: u64) -> bool needs { galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    std.sys.Fs.make_dir_all(galoa.engine.store.dir()) ?? ()
+    if galoa.host.windows() { return galoa.os.setup.handle(l, lang) }
+    if has(l, "--portable") { return !close() || !lock("run.lock") }
+    match try begin(l, lang) {
+        .Ok(b) => b
+        .Err(e) => {
+            let _ = say(e.why, false, lang)
+            true
+        }
+    }
+}
+fn begin(l: Vec<str>, lang: u64) -> bool needs { galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+    let me = galoa.os.shell.exe()
+    if has(l, "--pack") {
+        pack(std.sys.Fs.read(me) catch { e => fail galoa.host.bad("$e") }, l[l.len() - 1], lang)?
+        return true
+    }
+    if has(l, "--uninstall") {
+        if !has(l, "--yes") && !say(galoa.ui.lang.with(galoa.ui.lang.sure_(lang), NAME), true, lang) { return true }
+        let _ = close()
+        clear()
+        galoa.engine.store.drop_tree(galoa.engine.store.dir())
+        galoa.engine.lean.wipe()
+        return true
+    }
+    if same(me, exe()) {
+        if lock("run.lock") { return false }
+        if running() is .Some(p) { std.sys.Process.kill(p, if mac() { 30 } else { 10 }) ?? () }
+        return true
+    }
+    if !lock("setup.lock") { return true }
+    if !close() { fail galoa.host.bad(galoa.ui.lang.with(galoa.ui.lang.stuck_(lang), NAME)) }
+    put(std.sys.Fs.read(me) catch { e => fail galoa.host.bad("$e") }, lang)?
+    if !open() { fail galoa.host.bad("NO_COPY") }
+    true
+}

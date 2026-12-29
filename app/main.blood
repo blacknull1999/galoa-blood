@@ -1,25 +1,71 @@
 namespace galoa.main
 
+fn language(cfg: galoa.engine.json.V) -> u64 needs { galoa.host.Vars } {
+    for i in 0..4u64 { if galoa.ui.lang.codes_(i) == cfg.s("lang") { return i } }
+    let l = "${galoa.host.variable("LC_ALL")}${galoa.host.variable("LANG")}"
+    for i in 0..4u64 { if l.starts_with(galoa.ui.lang.codes_(i)) { return i } }
+    0
+}
+fn listen(ch: std.sync.Channel<galoa.engine.events.Event>, root: u64) needs { galoa.cli.Seen, galoa.engine.rig.Rig, std.sys.Clock } {
+    while !galoa.engine.rig.Rig.on(root) {
+        match ch.try_recv() {
+            .Ok(e) => galoa.cli.hear(e)
+            .Err(_) => std.sys.Clock.sleep(std.time.millis(5))
+        }
+    }
+}
+fn serve(l: Vec<str>, lang: u64) needs { galoa.host.Vars, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
+    let at = galoa.engine.rig.Machine { zone: galoa.os.shell.zone(), cpus: galoa.os.shell.cpus(), memory: galoa.os.shell.memory() }
+    let m = std.sync.Shared.new_mutex(galoa.engine.rig.state(at))
+    let saw = std.sync.Shared.new_mutex(galoa.cli.Saw {})
+    let ch: std.sync.Channel<galoa.engine.events.Event> = std.sync.Channel.new(0)
+    provide { galoa.engine.rig.Rig.Live(m, ch), galoa.cli.Seen.Live(saw) } {
+        let root = galoa.engine.rig.Rig.stop(0)
+        galoa.engine.rig.Rig.set_mark("root", root)
+        scope {
+            let a = fork { galoa.engine.desk.orders(root) }
+            let b = fork { galoa.engine.desk.jobs(root) }
+            let c = fork { galoa.engine.desk.watch(root) }
+            let d = fork { listen(ch, root) }
+            let code = galoa.cli.main(lang, l)
+            finish(root, code)
+            std.tasks.Task.join_ok(move a)
+            std.tasks.Task.join_ok(move b)
+            std.tasks.Task.join_ok(move c)
+            std.tasks.Task.join_ok(move d)
+        }
+    }
+    std.sync.Shared.release_mutex(move saw)
+    std.sync.Shared.release_mutex_with(move m) { move v => galoa.engine.rig.close(move v) }
+    std.sync.Channel.release(move ch)
+}
+fn drain(i: u64) needs { galoa.engine.rig.Rig, std.sys.Fs, std.sys.Process } {
+    while true {
+        match move galoa.engine.rig.Rig.take_kid(i) {
+            .Some(k) => k.end()
+            .None => return
+        }
+    }
+}
+fn finish(root: u64, code: u8) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    galoa.engine.rig.Rig.halt(root)
+    let end = std.sys.Clock.now() + 3000000000
+    while !galoa.engine.rig.Rig.live().is_empty() && std.sys.Clock.now() < end { std.sys.Clock.sleep(std.time.millis(20)) }
+    for id in galoa.engine.rig.Rig.mine() { galoa.engine.desk.rest(id) }
+    for i in 0..galoa.engine.rig.SEATS { drain(i) }
+    std.sys.Process.exit(code)
+}
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Stdio } {
-    let args = std.os.args()
-    let name = args.get_cloned(0) ?? ""
-    let rest: Vec<str> = []
-    for i in 1..args.len() { rest.push(args[i].clone()) }
+    let l: Vec<str> = []
+    for a in std.os.args() { l.push(a.clone()) }
     provide { galoa.host.Vars.Kept(galoa.host.vars()) } {
-    match name {
-        "" | "web" => galoa.web.command(rest)
-        "mcp" => galoa.mcp.command()
-        "geometry" => {
-            provide { std.tasks.Tasks = std.tasks.PoolTasks } { galoa.geometry.command(rest) }
+        let lang = language(galoa.engine.store.load("config.json"))
+        if galoa.cli.wants(l) {
+            if galoa.cli.simple(l) is .Some(n) { return n }
+            provide { std.tasks.PoolTasks } { serve(l, lang) }
+            return 0
         }
-        "claude" => galoa.claude.command(rest)
-        "lean" => galoa.agent.command(rest)
-        "solve" => galoa.flow.command(rest)
-        "ask" => galoa.claude.asked(rest)
-        _ => {
-            std.sys.Stdio.eprintln("usage: galoa [web] | mcp | solve PROBLEM.txt DIR [MINUTES] | ask QUESTION | claude status | claude install | lean ... | geometry ...")
-            2
-        }
+        if galoa.os.place.handle(l, lang) { return 0 }
     }
-    }
+    0
 }

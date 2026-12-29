@@ -1,0 +1,6 @@
+namespace galoa.os.dialog
+pub fn pick(exts: Vec<str>) -> Vec<str> fails { galoa.host.Bad } { fail galoa.host.bad("NO_PICK") }
+pub fn save(name: str) -> Option<str> fails { galoa.host.Bad } { fail galoa.host.bad("NO_PICK") }
+pub fn zone() -> i64 { 0 }
+pub fn memory() -> u64 { 16384 }
+pub fn cpus() -> u64 { 4 }

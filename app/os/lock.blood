@@ -1,0 +1,21 @@
+namespace galoa.os.lock
+
+fn take(path: str) -> i32 needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, .ReadWriteCreate) catch { _ => return -1 }
+    if (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)) is .Err(_) {
+        std.sys.Fs.close(move fd) ?? ()
+        return -1
+    }
+    std.os.into_raw(move fd)
+}
+pub fn hold(path: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if take(path) < 0 { return false }
+    std.sys.Fs.write(path, std.bytes.of_str("${std.sys.Process.pid()}")) ?? ()
+    true
+}
+pub fn is_free(path: str) -> bool needs { std.sys.Fs } {
+    let fd = take(path)
+    if fd < 0 { return false }
+    std.sys.Fs.close(std.os.from_raw(fd)) ?? ()
+    true
+}

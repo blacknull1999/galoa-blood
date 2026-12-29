@@ -29,8 +29,17 @@ pub fn unzip(zip: str, to: str) -> std.sys.Command needs { galoa.host.Vars } {
 fn made(d: str) needs { std.sys.Fs } fails { galoa.host.Bad } { std.sys.Fs.make_dir_all(d) catch { e => fail galoa.host.bad("$e") } }
 fn moved(a: str, b: str) needs { std.sys.Fs } fails { galoa.host.Bad } { std.sys.Fs.rename(a, b) catch { e => fail galoa.host.bad("$e") } }
 pub fn install(stop: u64, tell: |u64| -> ()) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
-    let home = galoa.engine.lean.home()
-    made(home)?
+    made(galoa.engine.lean.home())?
+    lean(stop, { n => tell(n) })?
+    tell(40)
+    if galoa.engine.lean.has_mathlib() { return }
+    take_mathlib(stop)?
+    tell(45)
+    cache(stop, { n => tell(n) })?
+    if !galoa.engine.lean.has_mathlib() { fail galoa.host.bad("PART") }
+    galoa.engine.lean.warm(stop)?
+}
+fn lean(stop: u64, tell: |u64| -> ()) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
     if !(std.sys.Fs.exists(galoa.engine.lean.inside("lean")) ?? false) {
         let .Some(p) = pack(galoa.claude.platform().replace("-musl", "")) else { fail galoa.host.bad("NO_PACK") }
         let zip = galoa.engine.lean.inside("lean.zip")
@@ -43,8 +52,8 @@ pub fn install(stop: u64, tell: |u64| -> ()) needs { galoa.engine.rig.Rig, galoa
         galoa.engine.store.drop_tree(out)
         galoa.engine.store.drop_file(zip)
     }
-    tell(40)
-    if galoa.engine.lean.has_mathlib() { return }
+}
+fn take_mathlib(stop: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
     let m = galoa.engine.lean.inside("mathlib")
     let .Some(git) = galoa.host.which("git") else { fail galoa.host.bad("NO_GIT") }
     if !galoa.host.is_file(galoa.host.join(m, "lakefile.lean")) && !galoa.host.is_file(galoa.host.join(m, "lakefile.toml")) {
@@ -53,19 +62,18 @@ pub fn install(stop: u64, tell: |u64| -> ()) needs { galoa.engine.rig.Rig, galoa
         c.args = ["clone", "-q", "--depth", "1", "-b", "v$VERSION", "https://github.com/leanprover-community/mathlib4", m.clone()]
         run(c, stop, { _ => () })?
     }
-    tell(45)
+}
+fn cache(stop: u64, tell: |u64| -> ()) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
     let .Some(lake) = galoa.engine.lean.exe("lake") else { fail galoa.host.bad("PART") }
     let c = std.sys.command(lake)
     c.args = ["exe", "cache", "get"]
-    c.cwd = m.clone()
+    c.cwd = galoa.engine.lean.inside("mathlib")
     let env: Vec<str> = []
     for v in galoa.host.Vars.all() { if v.0 != "MATHLIB_CACHE_DIR" { env.push("${v.0}=${v.1}") } }
     env.push("MATHLIB_CACHE_DIR=${galoa.engine.lean.inside("cache")}")
     c.env = .Some(env)
     run(c, stop, { s => { if percent(s) is .Some(n) { tell(45 + std.num.min(n, 100) * 54 / 100) } } })?
     galoa.engine.store.drop_tree(galoa.engine.lean.inside("cache"))
-    if !galoa.engine.lean.has_mathlib() { fail galoa.host.bad("PART") }
-    galoa.engine.lean.warm(stop)?
 }
 fn percent(s: str) -> Option<u64> {
     let l = galoa.engine.util.split(s, "= ")

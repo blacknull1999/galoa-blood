@@ -10,33 +10,28 @@ Download `galoa` for your system from the artifacts of the latest [build](../../
 cd app && blood build --release -o ../galoa
 ```
 
-Install Lean and Mathlib once (about 11 GB):
+Install Lean and Mathlib once (about 10 GB):
 
 ```bash
-./galoa lean install
+./galoa install_lean
 ```
 
-Open the interface in your browser:
-
-```bash
-./galoa
-```
-
-Claude Code is found on your computer, or downloaded if it is missing. It uses your own login. To use an API key instead, set `GALOA_KEY`, and `GALOA_BASE` if the key belongs to a gateway.
+Claude Code is found on your computer, or downloaded if it is missing. It uses your own login; `galoa agent_key 1` stores an API key instead, and `galoa agent_set 1 --base URL` sets the address of a gateway.
 
 ## Commands
 
+`galoa help` lists every command and `galoa guide` is the full guide. The ones used most:
+
 | Command | What it does |
 | --- | --- |
-| `galoa` | the interface, on this computer only |
-| `galoa solve PROBLEM.txt DIR [MINUTES]` | solve a problem in words, or a `.lean` file whose theorem is named `goal`; run it again with the same `DIR` to go on |
+| `galoa status` | what is ready and what is missing |
+| `galoa solve "PROBLEM"` | solve a problem in words |
+| `galoa show ID text` | read the solution |
+| `galoa export ID proof.pdf` | save it as PDF, TeX or Lean |
 | `galoa mcp` | MCP server on standard input and output |
-| `galoa ask QUESTION` | one question to Claude |
-| `galoa lean search WORDS` | search Mathlib |
-| `galoa lean check FILE` | check a Lean file |
-| `galoa geometry solve FILE DIR SECONDS [NAME]` | prove a geometry problem without AI |
+| `galoa serve` | HTTP API and MCP on this computer only |
 
-Checking a hard proof can take 12 GB of memory; `GALOA_LEAN_MEMORY` sets the limit in megabytes.
+The window, voice and website are being moved over and are not in this version yet.
 
 ## What a solution means
 

@@ -1,0 +1,614 @@
+namespace galoa.engine.desk
+
+const BUSY: i64 = 8000000000
+
+pub fn tell(move e: galoa.engine.events.Event) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    let said = match e { .Failed(m) => m.clone(), .Note(m) => m.clone(), _ => "" }
+    if !said.is_empty() { galoa.engine.log.add("app", said) }
+    galoa.engine.rig.Rig.tell(move e)
+}
+pub fn room(id: str) -> bool needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Fs } {
+    if galoa.engine.rig.Rig.get(id) is .Some(_) { return true }
+    if galoa.engine.project.open(id) is .Some(p) {
+        galoa.engine.rig.Rig.put_room(p)
+        return true
+    }
+    false
+}
+fn show(id: str) needs { galoa.engine.rig.Rig } { let _ = galoa.engine.rig.Rig.edit(id, { mut _ => () }) }
+pub fn beat(id: str) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Fs, std.sys.Process } {
+    if !galoa.engine.rig.Rig.mine().contains(id) { galoa.engine.rig.Rig.set_mine(id, true) }
+    let f = galoa.engine.project.file(id, "run")
+    if std.sys.Fs.exists(galoa.engine.store.parent(f)) ?? false { std.sys.Fs.write(f, std.bytes.of_str("${std.sys.Process.pid()}")) ?? () }
+}
+pub fn rest(id: str) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Fs } {
+    galoa.engine.rig.Rig.set_mine(id, false)
+    galoa.engine.store.drop_file(galoa.engine.project.file(id, "run"))
+}
+pub fn busy(id: str) -> bool needs { galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    let s: Option<std.sys.Stat> = try std.sys.Fs.stat(galoa.engine.project.file(id, "run"))
+    if s is .Some(x) { std.sys.Clock.wall().ns - x.modified.ns < BUSY } else { false }
+}
+pub fn elsewhere(id: str) -> bool needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs } { busy(id) && !galoa.engine.rig.Rig.mine().contains(id) }
+
+struct Mark { id: str, at: i64, busy: bool }
+fn mark(l: Vec<Mark>, id: str) -> Option<Mark> {
+    for m in l { if m.id == id { return .Some(m.clone()) } }
+    .None
+}
+pub fn watch(root: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let was: Vec<Mark> = []
+    let first = true
+    while !galoa.engine.rig.Rig.on(root) {
+        let ids: Vec<str> = []
+        for l in galoa.engine.rig.Rig.live() { ids.push(l.id.clone()) }
+        for id in galoa.engine.rig.Rig.rooms() { if galoa.engine.rig.Rig.talk(id) > 0 && !ids.contains(id) { ids.push(id.clone()) } }
+        for id in ids {
+            beat(id)
+            let f = galoa.engine.project.file(id, "stop")
+            if std.sys.Fs.exists(f) ?? false {
+                galoa.engine.store.drop_file(f)
+                halt(id)
+            }
+        }
+        let now: Vec<Mark> = []
+        for s in galoa.engine.project.stamps() { now.push(Mark { id: s.0.clone(), at: s.1, busy: !ids.contains(s.0) && busy(s.0) }) }
+        for k in now {
+            if first || ids.contains(k.id) { continue }
+            let old = mark(was, k.id)
+            let had = false
+            if old is .Some(w) {
+                if w.at == k.at && w.busy == k.busy { continue }
+                had = w.busy
+            }
+            let .Some(p) = galoa.engine.project.open(k.id) else { continue }
+            p.running = k.busy && p.settled && p.stage < galoa.engine.project.STAGES
+            p.talking = k.busy && !p.settled
+            if galoa.engine.rig.Rig.get(k.id) is .Some(r) {
+                if !k.busy && !had && r.dump().dump() == p.dump().dump() { continue }
+                galoa.engine.rig.Rig.drop_room(k.id)
+            }
+            galoa.engine.rig.Rig.tell(.Project(p))
+        }
+        for w in was {
+            if mark(now, w.id) is .Some(_) { continue }
+            galoa.engine.rig.Rig.drop_room(w.id)
+            galoa.engine.rig.Rig.tell(.Gone(w.id.clone()))
+        }
+        was = now
+        first = false
+        galoa.engine.lean.tidy()
+        galoa.engine.rig.nap(root, 1000)
+    }
+}
+fn on(id: str) -> bool needs { galoa.engine.rig.Rig } {
+    for l in galoa.engine.rig.Rig.live() { if l.id == id { return true } }
+    false
+}
+fn root() -> u64 needs { galoa.engine.rig.Rig } { galoa.engine.rig.Rig.mark("root") }
+fn go(id: str) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    if on(id) || galoa.engine.rig.Rig.gone(id) || elsewhere(id) { return }
+    let stop = galoa.engine.rig.Rig.stop(root())
+    let mail = galoa.engine.rig.Rig.mail()
+    if !galoa.engine.rig.Rig.go_live(galoa.engine.rig.Live { id: id.clone(), stop, mail }) { return }
+    beat(id)
+    galoa.engine.rig.Rig.later(.Go(id.clone(), stop, mail))
+}
+fn run_go(id: str, stop: u64, mail: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let r = galoa.engine.flow.Run { ais: galoa.engine.ai.all(galoa.engine.store.load("ai.json")), id: id.clone(), stop, mail }
+    r.go()
+    galoa.engine.rig.Rig.end_live(id)
+    rest(id)
+}
+pub fn halt(id: str) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    for l in galoa.engine.rig.Rig.live() {
+        if l.id == id {
+            galoa.engine.rig.Rig.halt(l.stop)
+            return
+        }
+    }
+    if elsewhere(id) {
+        std.sys.Fs.write(galoa.engine.project.file(id, "stop"), std.bytes.of_str("")) ?? ()
+        return
+    }
+    hush(id)
+}
+pub fn hush(id: str) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Fs } { if room(id) { galoa.engine.rig.Rig.halt(galoa.engine.rig.Rig.talk(id)) } }
+fn settle(id: str) needs { galoa.engine.rig.Rig, std.sys.Clock } {
+    for _ in 0..600u64 {
+        if !on(id) { return }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+}
+pub fn talk(id: str) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Fs, std.sys.Process } {
+    let stop = galoa.engine.rig.Rig.stop(root())
+    if !galoa.engine.rig.Rig.set_talk(id, stop) { return }
+    beat(id)
+    galoa.engine.rig.Rig.later(.Talk(id.clone(), stop))
+}
+fn run_talk(id: str, stop: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    while true {
+        let _ = galoa.engine.rig.Rig.edit(id, { mut p => p.talking = true })
+        let seen = asks(id)
+        let a = try galoa.engine.chat.reply(galoa.engine.ai.all(galoa.engine.store.load("ai.json")), id, stop, calling(id))
+        if !galoa.engine.rig.Rig.on(stop) {
+            match a {
+                .Ok(x) => {
+                    answer(id, .Some(galoa.engine.util.trim("${x.text}\n${x.ask ?? ""}\n${x.form ?? ""}")))
+                    obey(id, x)
+                }
+                .Err(e) => {
+                    answer(id, .None)
+                    galoa.engine.log.add("chat", e.why)
+                    let _ = galoa.engine.rig.Rig.edit(id, { mut p => p.tell("ai", "error", e.why) })
+                }
+            }
+        }
+        if galoa.engine.rig.Rig.on(stop) || asks(id) == seen {
+            let _ = galoa.engine.rig.Rig.set_talk(id, 0)
+            if galoa.engine.rig.Rig.on(stop) || asks(id) == seen || !galoa.engine.rig.Rig.set_talk(id, stop) {
+                let _ = galoa.engine.rig.Rig.edit(id, { mut p => p.talking = false })
+                if !on(id) { rest(id) }
+                return
+            }
+        }
+    }
+}
+fn asks(id: str) -> u64 needs { galoa.engine.rig.Rig } { if galoa.engine.rig.Rig.get(id) is .Some(p) { p.asks() } else { 0 } }
+fn calling(id: str) -> bool needs { galoa.engine.rig.Rig } { if galoa.engine.rig.Rig.line() is .Some(l) { !galoa.engine.rig.Rig.on(l.stop) && l.id == .Some(id.clone()) } else { false } }
+fn answer(id: str, a: Option<str>) needs { galoa.engine.rig.Rig } { if galoa.engine.rig.Rig.line() is .Some(l) { if l.id == .Some(id.clone()) { galoa.engine.rig.Rig.post(l.mail, if a is .Some(s) { "+$s" } else { "-" }) } } }
+fn hang() needs { galoa.engine.rig.Rig } {
+    if galoa.engine.rig.Rig.line() is .Some(l) { galoa.engine.rig.Rig.halt(l.stop) }
+    galoa.engine.rig.Rig.set_line(.None)
+}
+fn obey(id: str, a: galoa.engine.chat.Answer) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let _ = galoa.engine.rig.Rig.edit(id, { mut p =>
+        p.tell("ai", "", a.text)
+        p.tell("ai", "ask", a.ask ?? "")
+        p.tell("ai", "form", a.form ?? "")
+    })
+    let p = galoa.engine.rig.Rig.get(id) ?? galoa.engine.project.Project {}
+    if a.hint is .Some(h) { for l in galoa.engine.rig.Rig.live() { if l.id == id { galoa.engine.rig.Rig.post(l.mail, h) } } }
+    let .Some(s) = a.solve else { return }
+    if !p.settled {
+        let _ = galoa.engine.rig.Rig.edit(id, { mut p =>
+            p.settle(s)
+            p.geometry = a.geometry
+        })
+    } else if s.is_empty() || s == p.input {
+        if p.stage >= galoa.engine.project.STAGES { return }
+    } else if p.stage < galoa.engine.project.STAGES {
+        halt(id)
+        settle(id)
+        if on(id) { return }
+        let q = galoa.engine.rig.Rig.get(id) ?? p.clone()
+        q.restart(s)
+        q.geometry = a.geometry
+        let _ = galoa.engine.rig.Rig.edit(id, { mut p => p = q.clone() })
+    } else {
+        let q = galoa.engine.project.new(s, p.lang)
+        q.settled = true
+        q.pasted = false
+        q.geometry = a.geometry
+        galoa.engine.rig.Rig.put_room(q)
+        show(q.id)
+        go(q.id)
+        return
+    }
+    go(id)
+}
+fn has_turn(p: galoa.engine.project.Project, lang: u64) -> bool {
+    for t in p.turns { if t.0 == lang && t.1.is_empty() { return true } }
+    false
+}
+fn turning(p: galoa.engine.project.Project) -> Option<u64> {
+    for t in p.turns { if t.1.is_empty() { return .Some(t.0) } }
+    .None
+}
+fn turn(id: str, lang: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let p = galoa.engine.rig.Rig.get(id) ?? galoa.engine.project.Project {}
+    if p.stage < galoa.engine.project.STAGES || p.text.title.is_empty() || p.version(lang) is .Some(_) || has_turn(p, lang) { return }
+    let _ = galoa.engine.rig.Rig.edit(id, { mut p =>
+        p.turns.retain({ t => t.0 != lang })
+        p.turns.push((lang, ""))
+    })
+    if on(id) || galoa.engine.rig.Rig.gone(id) { return }
+    if elsewhere(id) {
+        let _ = galoa.engine.rig.Rig.edit(id, { mut p =>
+            p.turns.retain({ t => t.0 != lang })
+            p.turns.push((lang, "ELSEWHERE"))
+        })
+        return
+    }
+    let stop = galoa.engine.rig.Rig.stop(root())
+    if !galoa.engine.rig.Rig.go_live(galoa.engine.rig.Live { id: id.clone(), stop, mail: galoa.engine.rig.Rig.mail() }) { return }
+    beat(id)
+    galoa.engine.rig.Rig.later(.Turn(id.clone(), stop))
+}
+fn run_turn(id: str, stop: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    while true {
+        while turning(galoa.engine.rig.Rig.get(id) ?? galoa.engine.project.Project {}) is .Some(lang) {
+            let r = galoa.engine.flow.Run { ais: galoa.engine.ai.clerks(galoa.engine.ai.all(galoa.engine.store.load("ai.json"))), id: id.clone(), stop, mail: galoa.engine.rig.Rig.mail() }
+            let bad: Option<str> = .None
+            if galoa.engine.rig.Rig.on(stop) { bad = .Some("STOPPED") } else { if (try r.rephrase(lang)) is .Err(e) { bad = .Some(e.why.clone()) } }
+            if bad is .Some(e) { galoa.engine.log.add("translate", e) }
+            let _ = galoa.engine.rig.Rig.edit(id, { mut p =>
+                p.turns.retain({ t => t.0 != lang })
+                if bad is .Some(e) {
+                    p.say("Writer", "", e)
+                    p.turns.push((lang, e.clone()))
+                }
+            })
+        }
+        galoa.engine.rig.Rig.end_live(id)
+        if turning(galoa.engine.rig.Rig.get(id) ?? galoa.engine.project.Project {}) is .None || !galoa.engine.rig.Rig.go_live(galoa.engine.rig.Live { id: id.clone(), stop, mail: 0 }) {
+            rest(id)
+            return
+        }
+    }
+}
+fn clear(id: str) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    if turning(galoa.engine.rig.Rig.get(id) ?? galoa.engine.project.Project {}) is .Some(_) {
+        halt(id)
+        settle(id)
+    }
+}
+
+fn settings(f: |mut galoa.engine.json.V| -> ()) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    let v = galoa.engine.store.load("ai.json")
+    f(mut v)
+    if (try galoa.engine.store.save("ai.json", v)) is .Err(e) { tell(.Failed(e.why)) }
+    ai()
+}
+fn ai() needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    let v = galoa.engine.store.load("ai.json")
+    tell(.Ai(galoa.engine.ai.picks(v)))
+    tell(.Online(v.b("online")))
+    tell(.Polish(v.b("polish")))
+    galoa.engine.rig.Rig.later(.Probe(.None))
+    galoa.engine.rig.Rig.later(.Models)
+}
+fn probe(fix: Option<u64>) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    if fix is .Some(n) { if (try galoa.engine.ai.repair(n)) is .Err(e) { galoa.engine.rig.Rig.tell(.Note(e.why)) } }
+    let o: Vec<galoa.engine.events.Link> = [.Ready, .Ready, .Ready]
+    for p in galoa.engine.ai.picks(galoa.engine.store.load("ai.json")) { o[p.cli] = galoa.engine.ai.link(p.cli) }
+    let missing = o[galoa.engine.ai.CLAUDE] == .Missing
+    galoa.engine.rig.Rig.tell(.Cli(o.clone()))
+    if missing && fix is .None && galoa.engine.rig.Rig.try_hold("claude") {
+        let r = try galoa.claude.ready({ _ => () })
+        if r is .Ok(_) {
+            o[galoa.engine.ai.CLAUDE] = galoa.engine.ai.link(galoa.engine.ai.CLAUDE)
+            galoa.engine.rig.Rig.tell(.Cli(o))
+        } else { galoa.engine.rig.Rig.let_go("claude") }
+    }
+}
+fn begin(name: str) -> u64 needs { galoa.engine.rig.Rig } {
+    let s = galoa.engine.rig.Rig.stop(root())
+    galoa.engine.rig.Rig.set_mark(name, s)
+    s
+}
+fn alive(name: str) -> bool needs { galoa.engine.rig.Rig } { galoa.engine.rig.Rig.mark(name) > 0 && !galoa.engine.rig.Rig.on(galoa.engine.rig.Rig.mark(name)) }
+fn take(name: str) needs { galoa.engine.rig.Rig } {
+    galoa.engine.rig.Rig.halt(galoa.engine.rig.Rig.mark(name))
+    galoa.engine.rig.Rig.set_mark(name, 0)
+}
+fn hear(talk: bool) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    let .Some(i) = galoa.engine.ear.chosen() else { return tell(.Mic(.None, .None, false)) }
+    if alive("mic") { return }
+    galoa.engine.rig.Rig.later(.Hear(begin("mic"), i, talk))
+}
+fn run_hear(stop: u64, i: u64, talk: bool) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let last: u64 = 999
+    let r = try galoa.engine.ear.fetch(i, stop, { n =>
+        if n != last {
+            last = n
+            galoa.engine.rig.Rig.tell(.Mic(.Some(i), .Some(n.to_u32()), false))
+        }
+    })
+    if r is .Ok(_) && talk && !galoa.engine.rig.Rig.on(stop) {
+        galoa.engine.rig.Rig.tell(.Mic(.Some(i), .None, true))
+        r = try galoa.engine.ear.listen(i, stop)
+    }
+    if galoa.engine.rig.Rig.on(stop) { return }
+    if r is .Err(e) { galoa.engine.rig.Rig.tell(.Note(e.why.clone())) }
+    galoa.engine.rig.Rig.halt(stop)
+    galoa.engine.rig.Rig.tell(.Mic(.Some(i), .None, false))
+}
+pub fn live_ready() -> bool needs { galoa.host.Vars, std.sys.Fs } { if galoa.engine.ear.chosen() is .Some(i) { galoa.engine.say.ready() && galoa.engine.ear.ready(i) } else { false } }
+fn speech() needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    let v = galoa.engine.store.load("voice.json")
+    let on = v.b("live")
+    let who = galoa.engine.say.index(v.s("who"))
+    if !on || live_ready() { return tell(.Speech(on, .None, who)) }
+    if alive("speech") { return }
+    let i: u64 = 0
+    match galoa.engine.ear.chosen() {
+        .Some(k) => i = k
+        .None => {
+            let k = galoa.engine.ear.spot("vi")
+            galoa.engine.ear.choose(k) ?? ()
+            i = k ?? 0
+        }
+    }
+    tell(.Mic(.Some(i), .None, false))
+    galoa.engine.rig.Rig.later(.Speech(begin("speech"), i, who))
+}
+fn run_speech(stop: u64, i: u64, who: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let last: u64 = 0
+    tell(.Speech(true, .Some(0), who))
+    let r = try galoa.engine.ear.fetch(i, stop, { n =>
+        if n / 6 != last {
+            last = n / 6
+            tell(.Speech(true, .Some(last.to_u32()), who))
+        }
+    })
+    if r is .Ok(_) {
+        r = try galoa.engine.say.fetch(stop, { n =>
+            if 16 + n * 84 / 100 != last {
+                last = 16 + n * 84 / 100
+                tell(.Speech(true, .Some(last.to_u32()), who))
+            }
+        })
+    }
+    if galoa.engine.rig.Rig.on(stop) { return }
+    galoa.engine.rig.Rig.halt(stop)
+    if r is .Err(e) { tell(.Note(e.why.clone())) }
+    tell(.Speech(true, .None, who))
+}
+fn run_lean(stop: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let last: u64 = 0
+    galoa.engine.rig.Rig.tell(.Lean(galoa.engine.flow.ready(), .Some(0)))
+    let r = try galoa.engine.setup.install(stop, { n =>
+        if n != last {
+            last = n
+            galoa.engine.rig.Rig.tell(.Lean(galoa.engine.flow.ready(), .Some(n.to_u32())))
+        }
+    })
+    galoa.engine.rig.Rig.tell(.Lean(galoa.engine.flow.ready(), .None))
+    if r is .Err(e) { if !galoa.engine.rig.Rig.on(stop) { galoa.engine.rig.Rig.tell(.Failed(e.why.clone())) } }
+    galoa.engine.rig.Rig.halt(stop)
+}
+fn run_pick() needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let good: Vec<str> = []
+    let bad: Option<str> = .None
+    match try galoa.os.shell.pick(galoa.engine.files.all()) {
+        .Ok(l) => {
+            for f in l {
+                match try galoa.engine.files.fits(f) {
+                    .Ok(_) => good.push(f.clone())
+                    .Err(e) => bad = .Some(e.why)
+                }
+            }
+        }
+        .Err(e) => bad = .Some(e.why)
+    }
+    galoa.engine.rig.Rig.let_go("pick")
+    galoa.engine.rig.Rig.tell(.Picked(good))
+    if bad is .Some(e) { galoa.engine.rig.Rig.tell(.Note(e.clone())) }
+}
+fn run_save(name: str, b: Vec<u8>) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    match try galoa.os.shell.save(name) {
+        .Ok(f) => { if f is .Some(p) { if (try std.sys.Fs.write(p, b)) is .Err(_) { tell(.Note("NO_SAVE")) } } }
+        .Err(e) => tell(.Note(e.why))
+    }
+    tell(.Saved)
+}
+fn run_delete(id: str) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    if !room(id) { return }
+    let p = galoa.engine.rig.Rig.get(id) ?? galoa.engine.project.Project {}
+    galoa.engine.rig.Rig.set_gone(id)
+    p.delete()
+    hush(id)
+    halt(id)
+    settle(id)
+    p.delete()
+    galoa.engine.rig.Rig.drop_room(id)
+}
+fn set_flag(k: str, on: bool) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    settings({ mut v =>
+        if v.is_ != .Obj { v = galoa.engine.json.obj() }
+        v.set(k, galoa.engine.json.bool_(on))
+    })
+}
+fn choose(k: str, move x: galoa.engine.json.V) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs } { if (try galoa.engine.ear.keep(k, move x)) is .Err(e) { tell(.Failed(e.why)) } }
+
+pub fn run(c: galoa.engine.events.Cmd) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    match c {
+        .Update => galoa.engine.rig.Rig.later(.Update)
+        .Install => { if galoa.engine.update.ready() is .Some(p) { if galoa.os.shell.open_pack(p) { tell(.Quit) } } }
+        .Uninstall => galoa.os.shell.remove()
+        .Save(v) => { if (try galoa.engine.store.save("config.json", v)) is .Err(e) { tell(.Failed(e.why)) } }
+        .Load => {
+            let any = false
+            for s in galoa.engine.project.stamps() { if busy(s.0) { any = true } }
+            if !any { galoa.engine.lean.sweep() }
+            let l = galoa.engine.project.all()
+            if galoa.engine.flow.ready() && !l.is_empty() { galoa.engine.rig.Rig.later(.Warm) }
+            tell(.Log(galoa.engine.log.past()))
+            ai()
+            tell(.Lean(galoa.engine.flow.ready(), .None))
+            tell(.Mic(galoa.engine.ear.chosen(), .None, false))
+            speech()
+            let i = l.len()
+            while i > 0 {
+                i -= 1
+                tell(.Project(l[i].clone()))
+            }
+        }
+        .New(s, lang, files) => {
+            match try galoa.engine.project.with(s, lang, files) {
+                .Err(e) => tell(.Note(e.why))
+                .Ok(p) => {
+                    if (try p.save()) is .Err(e) { tell(.Failed(e.why)) }
+                    galoa.engine.rig.Rig.put_room(p)
+                    let (id, on) = (p.id.clone(), p.settled)
+                    tell(.Project(p))
+                    if on { go(id) } else { talk(id) }
+                }
+            }
+        }
+        .Go(id) => {
+            if room(id) {
+                clear(id)
+                if !(galoa.engine.rig.Rig.get(id) ?? galoa.engine.project.Project {}).settled {
+                    hush(id)
+                    let _ = galoa.engine.rig.Rig.edit(id, { mut p => p.settle("") })
+                }
+                go(id)
+            }
+        }
+        .Put(p) => {
+            if room(p.id) { clear(p.id) }
+            galoa.engine.rig.Rig.put_room(p)
+            show(p.id)
+            go(p.id)
+        }
+        .Tell(id, lang) => { if room(id) { turn(id, lang) } }
+        .Export(name, b) => galoa.engine.rig.Rig.later(.Save(name.clone(), b.clone()))
+        .Attach => { if galoa.engine.rig.Rig.try_hold("pick") { galoa.engine.rig.Rig.later(.Pick) } }
+        .Agent(i, e) => settings({ mut v => galoa.engine.ai.change(mut v, i, e) })
+        .Online(on) => set_flag("online", on)
+        .Polish(on) => set_flag("polish", on)
+        .Repair(n) => galoa.engine.rig.Rig.later(.Probe(.Some(n)))
+        .Mic(on) => { if on { hear(true) } else { take("mic") } }
+        .Speech(on) => {
+            take("speech")
+            if !on { hang() }
+            choose("live", galoa.engine.json.bool_(on))
+            speech()
+        }
+        .Who(i) => {
+            let l = galoa.engine.say.names()
+            choose("who", galoa.engine.json.str_(if i < l.len() { l[i].0.clone() } else { "" }))
+            speech()
+        }
+        .Call(id, lang) => {
+            if live_ready() {
+                take("mic")
+                hang()
+                let stop = galoa.engine.rig.Rig.stop(root())
+                galoa.engine.rig.Rig.set_line(.Some(galoa.engine.rig.Line { id: id.clone(), stop, hush: galoa.engine.rig.Rig.stop(0), mail: galoa.engine.rig.Rig.mail() }))
+                galoa.engine.rig.Rig.later(.Call(id.clone(), lang, stop))
+            } else {
+                tell(.Live(.None))
+                speech()
+            }
+        }
+        .Hush => { if galoa.engine.rig.Rig.line() is .Some(l) { galoa.engine.rig.Rig.halt(l.hush) } }
+        .HangUp => hang()
+        .Voice(i) => {
+            take("mic")
+            if (try galoa.engine.ear.choose(i)) is .Err(e) { tell(.Failed(e.why)) }
+            hear(false)
+        }
+        .Web(on) => {
+            take("web")
+            if on { galoa.engine.rig.Rig.later(.Web(begin("web"))) }
+        }
+        .Answer(id) => { if room(id) { talk(id) } }
+        .Halt(id) => halt(id)
+        .Say(id, s, files) => {
+            if room(id) {
+                match try galoa.engine.files.join(s, files) {
+                    .Err(e) => tell(.Note(e.why))
+                    .Ok(x) => {
+                        let said = galoa.engine.project.shown(x.0, x.1)
+                        let _ = galoa.engine.rig.Rig.edit(id, { mut p =>
+                            p.tell("user", "", said)
+                            p.files.append_cloned(x.1)
+                        })
+                        talk(id)
+                    }
+                }
+            }
+        }
+        .Delete(id) => galoa.engine.rig.Rig.later(.Delete(id.clone()))
+        .Key(i, k) => {
+            let t = galoa.engine.util.trim(k)
+            let v: Option<str> = if t.is_empty() { .Some("") } else { galoa.engine.store.lock(t) }
+            match v {
+                .Some(l) => settings({ mut v => galoa.engine.ai.change(mut v, i, .Key(l.clone())) })
+                .None => tell(.Failed("NO_LOCK"))
+            }
+        }
+        .Lean(on) => {
+            if !on { take("load") } else if !alive("load") && !galoa.engine.flow.ready() { galoa.engine.rig.Rig.later(.Lean(begin("load"))) }
+        }
+    }
+}
+pub fn work(j: galoa.engine.rig.Job) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    match j {
+        .Snap => galoa.engine.lean.save_snap() ?? ()
+        .Open(side, stop) => galoa.engine.lean.open(side, stop) ?? ()
+        .Warm => {
+            galoa.engine.lean.save_snap() ?? ()
+            galoa.engine.lean.open(false, root()) ?? ()
+        }
+        .Go(id, stop, mail) => run_go(id, stop, mail)
+        .Talk(id, stop) => run_talk(id, stop)
+        .Turn(id, stop) => run_turn(id, stop)
+        .Models => galoa.engine.rig.Rig.tell(.Models(galoa.engine.ai.models(galoa.engine.store.load("ai.json"))))
+        .Probe(fix) => probe(fix)
+        .Update => {
+            match try galoa.engine.update.fetch() {
+                .Ok(v) => { if v is .Some(_) { galoa.engine.rig.Rig.tell(.Updated) } }
+                .Err(e) => galoa.engine.rig.Rig.tell(.Failed(e.why))
+            }
+        }
+        .Save(name, b) => run_save(name, b)
+        .Pick => run_pick()
+        .Delete(id) => run_delete(id)
+        .Lean(stop) => run_lean(stop)
+        .Hear(stop, i, talk) => run_hear(stop, i, talk)
+        .Speech(stop, i, who) => run_speech(stop, i, who)
+        .Call(id, lang, stop) => galoa.engine.live.start(id, lang, stop)
+        .Web(stop) => galoa.web.open(stop)
+    }
+}
+pub fn orders(root: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    while !galoa.engine.rig.Rig.on(root) {
+        if galoa.engine.rig.Rig.next_order() is .Some(c) {
+            run(c)
+            galoa.engine.rig.Rig.done()
+        } else { std.sys.Clock.sleep(std.time.millis(4)) }
+    }
+}
+pub fn jobs(root: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    scope {
+        let l = std.Vec.new<std.tasks.Task<(), std.tasks.NoError>>()
+        while !galoa.engine.rig.Rig.on(root) {
+            let i: u64 = 0
+            while i < l.len() { if l[i].is_finished() { if (try l.remove(i)) is .Ok(t) { std.tasks.Task.join_ok(move t) } } else { i += 1 } }
+            if galoa.engine.rig.Rig.claim() { l.push(fork { if galoa.engine.rig.Rig.next_job() is .Some(j) { work(j) } }) } else { std.sys.Clock.sleep(std.time.millis(4)) }
+        }
+        for t in move l { std.tasks.Task.join_ok(move t) }
+    }
+}
+pub fn order(c: galoa.engine.events.Cmd) -> bool needs { galoa.engine.rig.Rig, std.sys.Clock } {
+    let n = galoa.engine.rig.Rig.order(c)
+    let end = std.sys.Clock.now() + 60000000000
+    while galoa.engine.rig.Rig.ran() < n {
+        if std.sys.Clock.now() > end { return false }
+        std.sys.Clock.sleep(std.time.millis(2))
+    }
+    true
+}
+test "beat keeps a problem busy" {
+    provide { std.sys.Host } { provide { galoa.host.Vars.Kept([("GALOA_DATA", "/tmp/galoa-beat"), ("HOME", "/tmp")]) } {
+        let m = std.sync.Shared.new_mutex(galoa.engine.rig.state(galoa.engine.rig.Machine { zone: 0, cpus: 1, memory: 1 }))
+        let ch: std.sync.Channel<galoa.engine.events.Event> = std.sync.Channel.new(0)
+        provide { galoa.engine.rig.Rig.Live(m, ch) } {
+            std.sys.Fs.make_dir_all(galoa.engine.store.parent(galoa.engine.project.file("be1", "run"))) ?? ()
+            assert !busy("be1")
+            beat("be1")
+            assert busy("be1") && !elsewhere("be1")
+            galoa.engine.rig.Rig.set_mine("be1", false)
+            assert elsewhere("be1")
+            rest("be1")
+            assert !busy("be1")
+            galoa.engine.store.drop_tree("/tmp/galoa-beat")
+        }
+        std.sync.Shared.release_mutex_with(move m) { move v => galoa.engine.rig.close(move v) }
+        std.sync.Channel.release(move ch)
+    } }
+}

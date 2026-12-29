@@ -1,0 +1,859 @@
+namespace galoa.cli
+
+const ID: str = "galoa-app"
+const NAME: str = "Galoa"
+const HERE: str = "0.1.0"
+@derive(Copy, Eq)
+enum Is { Text, Num, Bool, List }
+struct Arg { name: str, is_: Is, must: bool, about: str }
+struct Verb { name: str, about: str, args: Vec<Arg> }
+const ONLY: str = "  agent_key <agent>          store an API key; it is read from standard input, empty removes it\n  mcp                        MCP server on standard input and output\n  serve [--port 8710]        HTTP API and MCP on this computer only\n"
+fn cmds() -> Vec<Verb> {
+    [
+        Verb { name: "guide", about: "How to use this service: first-time setup, the workflow, and every limit. Read it first.", args: [] },
+        Verb { name: "status", about: "What is installed and ready (Lean, Mathlib, agents, voice), downloads in progress, and `next`: the exact steps still missing.", args: [] },
+        Verb { name: "install_lean", about: "Download Lean 4 and Mathlib (about 10 GB, needs Git, can take an hour). Resumes where it stopped. Ask the user before calling. Poll `status` for the percentage.", args: [] },
+        Verb { name: "cancel_install", about: "Pause the Lean and Mathlib download; `install_lean` continues it.", args: [] },
+        Verb { name: "agents", about: "List the 1 to 4 agents that do the work: CLI, model, API address, whether a key is stored, and whether each CLI is installed and signed in.", args: [] },
+        Verb { name: "agent_add", about: "Add an agent (4 at most). Set it up afterwards with `agent_set`.", args: [] },
+        Verb { name: "agent_set", about: "Change one agent. Leave out what should stay. Without a stored key and address the agent uses the account signed in on this computer.", args: [Arg { name: "agent", is_: .Num, must: true, about: "agent number, from 1" }, Arg { name: "cli", is_: .Text, must: false, about: "claude, codex or hermes" }, Arg { name: "model", is_: .Text, must: false, about: "model name; see `models`" }, Arg { name: "base", is_: .Text, must: false, about: "API address; empty text means the vendor's own" }] },
+        Verb { name: "agent_remove", about: "Remove one agent; the last one cannot be removed.", args: [Arg { name: "agent", is_: .Num, must: true, about: "agent number, from 1" }] },
+        Verb { name: "agent_login", about: "Open a window where the USER installs the CLI or signs in to it. Returns at once.", args: [Arg { name: "cli", is_: .Text, must: true, about: "claude, codex or hermes" }] },
+        Verb { name: "models", about: "Models that can be chosen for each agent.", args: [] },
+        Verb { name: "solve", about: "Start a new problem in plain language or Lean code: state it in Lean, solve and cut into lemmas, prove them, shorten, explain. Returns its `id` at once; follow with `wait`.", args: [Arg { name: "problem", is_: .Text, must: true, about: "the full problem, with every hypothesis" }, Arg { name: "lang", is_: .Text, must: false, about: "language the AI talks to you in: en, zh, ru or vi; the explanation is in English, `translate` gives the others" }, Arg { name: "files", is_: .List, must: false, about: "absolute paths of pictures, PDF or text files to attach" }, Arg { name: "until", is_: .Text, must: false, about: "stop after this step: state, solve, lemmas, split, shorten or explain; `resume` goes on" }] },
+        Verb { name: "feed", about: "Put your own input into any step and go on from there; the steps before it are skipped, and Lean checks the input at once. Input by step: state = the problem in words; solve = the Lean statement ending in `sorry`; lemmas or split = a Lean file whose lemmas may end in `sorry` and whose main theorem follows from them; shorten or explain = a finished Lean proof. Without `input`, an existing problem goes back to that step with the file it has.", args: [Arg { name: "step", is_: .Text, must: true, about: "state, solve, lemmas, split, shorten or explain" }, Arg { name: "input", is_: .Text, must: false, about: "the input of that step, or - for standard input in a terminal" }, Arg { name: "id", is_: .Text, must: false, about: "an existing problem; its statement must stay the same unless step is state or solve. Leave out to begin a new one" }, Arg { name: "problem", is_: .Text, must: false, about: "the problem in words, for a new problem fed with Lean; a reviewer compares the statement with it" }, Arg { name: "words", is_: .Text, must: false, about: "your own solution in words, so that no AI has to write it: plain text, or the tags <title> <abstract> <problem> <theorem> <proof>" }, Arg { name: "lang", is_: .Text, must: false, about: "language of `words`, and the one the AI talks to you in: en, zh, ru or vi" }, Arg { name: "until", is_: .Text, must: false, about: "stop after this step: state, solve, lemmas, split, shorten or explain; `resume` goes on" }] },
+        Verb { name: "chat", about: "Talk with the AI about a problem as in the app; it asks when something is missing and starts solving by itself when the problem is clear. While solving, the message is passed on as a hint.", args: [Arg { name: "message", is_: .Text, must: true, about: "what to say" }, Arg { name: "id", is_: .Text, must: false, about: "problem id; leave out to begin a new one" }, Arg { name: "lang", is_: .Text, must: false, about: "en, zh, ru or vi, for a new problem" }, Arg { name: "files", is_: .List, must: false, about: "absolute paths of files to attach" }] },
+        Verb { name: "wait", about: "Wait until the problem is finished, stopped or needs an answer, or until the time is up, then return its state. Call it again while `running` is true.", args: [Arg { name: "id", is_: .Text, must: true, about: "problem id" }, Arg { name: "seconds", is_: .Num, must: false, about: "how long to wait, 1 to 50; default 45" }] },
+        Verb { name: "list", about: "All problems, newest first, with their state.", args: [] },
+        Verb { name: "show", about: "Read one problem.", args: [Arg { name: "id", is_: .Text, must: true, about: "problem id" }, Arg { name: "part", is_: .Text, must: false, about: "state (default), text (the explanation), lean (the checked file), chat, council (what the agents and Lean did) or graph (lemmas and links)" }, Arg { name: "lang", is_: .Text, must: false, about: "a translated text: en, zh, ru or vi" }] },
+        Verb { name: "resume", about: "Continue a stopped, failed or unfinished problem from its last finished step.", args: [Arg { name: "id", is_: .Text, must: true, about: "problem id" }, Arg { name: "until", is_: .Text, must: false, about: "stop after this step: state, solve, lemmas, split, shorten or explain; `resume` goes on" }] },
+        Verb { name: "stop", about: "Stop a running problem; `resume` continues it.", args: [Arg { name: "id", is_: .Text, must: true, about: "problem id" }] },
+        Verb { name: "translate", about: "Translate the prose of a finished solution. Only the words go to an AI; a program keeps the formulas and checks the result, which is kept. `show` part text and `export` then take its `lang`.", args: [Arg { name: "id", is_: .Text, must: true, about: "problem id" }, Arg { name: "lang", is_: .Text, must: true, about: "en, zh, ru or vi" }] },
+        Verb { name: "export", about: "Save the finished solution as a file. Existing files are not overwritten.", args: [Arg { name: "id", is_: .Text, must: true, about: "problem id" }, Arg { name: "path", is_: .Text, must: true, about: "absolute path ending in .pdf, .tex or .lean" }, Arg { name: "lang", is_: .Text, must: false, about: "a translated version: en, zh, ru or vi; default the original, in English" }] },
+        Verb { name: "delete", about: "Delete a problem for good. Ask the user first.", args: [Arg { name: "id", is_: .Text, must: true, about: "problem id" }] },
+        Verb { name: "lean_check", about: "Compile Lean 4 code (Mathlib is imported for you) and return errors and goals.", args: [Arg { name: "code", is_: .Text, must: true, about: "Lean code without import lines" }] },
+        Verb { name: "lean_search", about: "Find Mathlib declarations containing all the words.", args: [Arg { name: "words", is_: .Text, must: true, about: "words separated by spaces" }] },
+        Verb { name: "voices", about: "Languages of voice input and voices of live chat.", args: [] },
+        Verb { name: "voice_input", about: "Choose the language of voice input in the app window; its model (about 35 MB) downloads now. `no` turns it off.", args: [Arg { name: "language", is_: .Text, must: true, about: "language tag from `voices`, such as vi or en, or no" }] },
+        Verb { name: "live_chat", about: "Turn spoken conversation in the app window on or off; turning it on downloads the voice (about 225 MB). Vietnamese speech only.", args: [Arg { name: "on", is_: .Bool, must: true, about: "true or false" }, Arg { name: "voice", is_: .Text, must: false, about: "voice name from `voices`" }] },
+        Verb { name: "config", about: "Read the app's settings, or change them when a value is given. An open app window keeps its own until it is closed.", args: [Arg { name: "language", is_: .Text, must: false, about: "en, zh, ru or vi" }, Arg { name: "dark", is_: .Bool, must: false, about: "dark appearance" }, Arg { name: "online", is_: .Bool, must: false, about: "let the AI search the internet for a known solution before it plans; off by default" }, Arg { name: "polish", is_: .Bool, must: false, about: "after the program has shortened a proof, let Claude Haiku rewrite the long proofs that are left; costs tokens, off by default" }] },
+        Verb { name: "log", about: "The last lines of the app's log.", args: [Arg { name: "lines", is_: .Num, must: false, about: "how many, default 50" }] },
+    ]
+}
+fn guide(me: str) -> str {
+    let others = galoa.engine.json.obj().with("mcpServers", galoa.engine.json.obj().with("galoa", galoa.engine.json.obj().str_("command", me).with("args", galoa.engine.json.strs(["mcp"])))).dump()
+    let s = "Galoa turns a mathematics problem in plain language into a Lean 4 statement, proves it with AI agents that share the work, shortens the proof, and explains it in words. The Lean kernel alone decides whether a proof is right.\n\nFIRST TIME\nA fresh install holds only the program. Nothing else is downloaded until asked for. Call `status`; its `next` list names what is missing, in order:\n1. `install_lean` (plane geometry works without it): Lean 4 and Mathlib, about 10 GB, needs Git, 16 GB of memory recommended. Ask the user first. Poll `status` until `lean.ready` is true. Keep this server running meanwhile; if it stops, call it again and the download continues.\n2. Agents: they do the reasoning, each through a CLI on this computer (Claude Code, Codex or Hermes). One is enough; two of different makers are better, because one can take over from the other and the grader is then not the author. `agent_add`, `agent_set`, `agent_remove`.\n   - Account on this computer: set only `cli` and `model`. If the CLI is `missing` or `signed out`, call `agent_login`; the USER finishes in the window that opens.\n   - API key: set `cli`, `model` and `base`, then the USER runs this in their own terminal and pastes the key there: \"$me\" agent_key <number>\n   Never ask for a key, password or login code in chat, and never pass one as an argument.\n3. Optional, for the app window only: `voice_input`, `live_chat`.\n\nSOLVING\n`solve` returns an id, then call `wait` again and again until `running` is false. A problem takes from 1 to 30 minutes and uses the agents' own tokens or plan. Run one or two at a time.\nSteps, and who does them:\n1. state: one agent writes the statement in Lean. A condition it had to add, because the problem is false or unclear without it, is listed in `issues`: show it to the user. A Lean statement you `feed` together with a problem is compared with it by a second agent.\n2. solve: Lean's own automation first; otherwise one agent writes the whole solution and cuts it into small lemmas.\n3. lemmas: Lean proves what it can by itself; the lead agent (Claude Code when there is one) proves the easy ones of the rest, in one session that remembers the whole problem.\n4. split: the lead hands over only what is hard, to be proved by another agent with Lean at hand or cut into smaller lemmas, and reads a report after every round, until nothing is left. All agents share the notes of the problem, which survive a restart.\n5. shorten: by program only: it removes unused and repeated lemmas, deletes every step, argument and type that Lean can do without, joins steps and closes blocks with one tactic, again and again until nothing gives. With `polish` on in `config`, Claude Haiku rewrites the long proofs after the first round, one answer at a time and only what Lean accepts counts, then the program finishes; without Claude Code this part is skipped.\n6. explain: a fresh Lean process and the kernel check everything again; then one agent explains the finished proof, lemma by lemma, and a program compares the lemmas it cites with those that Lean used.\nPlane geometry (points, lines, circles) skips Lean: an agent translates the problem for a geometry prover, whose proof an independent checker verifies step by step; then `explain`. `show` part lean gives those steps. If the prover finds nothing, the problem goes through the steps above.\nAny step can be used alone or as an entry: `feed` puts your own input into a step and goes on from there, `until` stops after a step. Examples: a finished proof into `shorten`; a file with `sorry` into `lemmas`; `solve` with until=state to get only the Lean statement.\n`proven` is true only when the kernel, or the checker of the geometry prover, accepted the whole proof without gaps. If it is false when finished, say so: read `error`, `issues` and `show` part council, then `resume`, or `chat` with a hint.\nAlways compare `statement` with what the user meant: the kernel checks the proof, not whether the statement is the right one.\n`show` part text is the explanation, part lean the checked file; `export` writes .pdf, .tex or .lean.\nWhen this program ends, the problems it was running stop at their last finished step; `resume` continues them. An open app window shows them all live.\n\nCONNECT\nClaude Code: claude mcp add galoa -- \"$me\" mcp\nCodex: codex mcp add galoa -- \"$me\" mcp\nOthers: @OTHERS@\nHTTP: \"$me\" serve prints an address and a token. POST /v1/<command> with a JSON body of arguments, GET /v1 for the list of commands, POST /mcp for MCP. Header: Authorization: Bearer <token>. Set GALOA_TOKEN to choose the token (16 characters or more; a shorter one is ignored). It listens on this computer only.\nCommand line: \"$me\" <command> [arguments]; add --json for JSON. There `solve`, `feed`, `chat`, `resume`, `translate` and downloads stay until finished."
+    s.replace("@OTHERS@", others)
+}
+
+pub struct Saw { pub lean: Option<u32> = .None, pub voice: Option<u32> = .None, pub live: Option<u32> = .None, pub models: Option<Vec<Vec<str>>> = .None, pub fault: str = "" }
+pub shareable service Seen {
+    fn get() -> Saw;
+    fn edit(f: |mut Saw| -> ());
+}
+pub layer Seen.Live(m: std.sync.Shared<std.sync.Mutex<Saw>>): Seen {
+    fn get() -> Saw { m.with_mutex { mut s => s.clone() } }
+    fn edit(f: |mut Saw| -> ()) { m.with_mutex { mut s => f(mut s) } }
+}
+pub fn hear(e: galoa.engine.events.Event) needs { Seen } {
+    match e {
+        .Lean(_, n) => Seen.edit({ mut s => s.lean = n })
+        .Mic(_, n, _) => Seen.edit({ mut s => s.voice = n })
+        .Speech(_, n, _) => Seen.edit({ mut s => s.live = n })
+        .Models(l) => Seen.edit({ mut s => s.models = .Some(l.clone()) })
+        .Failed(x) => Seen.edit({ mut s => s.fault = x.clone() })
+        .Note(x) => Seen.edit({ mut s => s.fault = x.clone() })
+        _ => {}
+    }
+}
+fn yes(b: bool) -> galoa.engine.json.V { galoa.engine.json.bool_(b) }
+fn text(s: str) -> galoa.engine.json.V { galoa.engine.json.obj().str_("text", s) }
+fn maybe(n: Option<u32>) -> galoa.engine.json.V { if n is .Some(x) { galoa.engine.json.count(x.to_u64()) } else { galoa.engine.json.null() } }
+fn bad<T>(s: str) -> T fails { galoa.host.Bad } { fail galoa.host.bad(s) }
+fn words(l: u64, e: str) -> str {
+    let s = galoa.ui.lang.error(l, e)
+    if s == e { s } else { "${galoa.engine.util.split(e, "|")[0]}: $s" }
+}
+fn tongue(l: u64, s: str) -> u64 fails { galoa.host.Bad } {
+    if s.is_empty() { return l }
+    for i in 0..4u64 { if galoa.ui.lang.codes_(i) == s { return i } }
+    fail galoa.host.bad("lang must be one of en, zh, ru, vi")
+}
+fn tool(s: str) -> u64 fails { galoa.host.Bad } {
+    let l = galoa.engine.ai.tools()
+    for i in 0..3u64 { if l[i] == std.text.lower(s) { return i } }
+    fail galoa.host.bad("cli must be claude, codex or hermes")
+}
+fn step(s: str) -> u64 fails { galoa.host.Bad } {
+    let l = galoa.engine.project.steps()
+    for i in 0..l.len() { if l[i] == galoa.engine.util.trim(s) { return i } }
+    fail galoa.host.bad("the step must be one of ${std.text.join(l, ", ")}")
+}
+fn until(a: galoa.engine.json.V) -> u64 fails { galoa.host.Bad } {
+    if a.s("until").is_empty() { return 0 }
+    let i = step(a.s("until"))?
+    if i + 1 == galoa.engine.project.STAGES { 0 } else { i + 1 }
+}
+fn open(id: str) -> galoa.engine.project.Project needs { galoa.host.Vars, std.sys.Fs } fails { galoa.host.Bad } {
+    if id.is_empty() || !galoa.engine.project.hexes(id) { fail galoa.host.bad("bad id; see `list`") }
+    if galoa.engine.project.open(id) is .Some(p) { return p }
+    fail galoa.host.bad("no such problem; see `list`")
+}
+fn state(l: u64, p: galoa.engine.project.Project) -> galoa.engine.json.V needs { galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    let running = galoa.engine.desk.busy(p.id)
+    let end = p.stage >= galoa.engine.project.STAGES
+    galoa.engine.json.obj().str_("id", p.id).str_("title", galoa.engine.paper.flat(p.title)).bool_("running", running).bool_("finished", end && !running).bool_("proven", p.solved() && p.stage > 1).str_("step", if end { "done" } else if !p.settled { "chat" } else { galoa.engine.project.steps()[p.stage].clone() }).num_("steps_done", p.stage).str_("error", if p.error.is_empty() { "" } else { words(l, p.error) })
+}
+fn version(l: u64, p: galoa.engine.project.Project, a: galoa.engine.json.V) -> galoa.engine.project.Project fails { galoa.host.Bad } {
+    if a.s("lang").is_empty() { return p.clone() }
+    let k = tongue(l, a.s("lang"))?
+    if p.version(k) is .Some(q) { return q }
+    fail galoa.host.bad("there is no ${galoa.ui.lang.codes_(k)} text yet; `translate` makes it")
+}
+fn full(l: u64, p: galoa.engine.project.Project) -> galoa.engine.json.V needs { galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    let v = state(l, p)
+    let n = p.chat.len()
+    let issues = p.issues.clone()
+    let note = p.note.replace(galoa.engine.flow.SURE, "Lean: ")
+    if !note.is_empty() { issues.push(note) }
+    v.set("problem", galoa.engine.json.str_(p.input))
+    v.set("statement", galoa.engine.json.str_(p.claim))
+    v.set("reply", galoa.engine.json.str_(if n > 0 && p.chat[n - 1].who == "ai" { p.chat[n - 1].text.clone() } else { "" }))
+    v.set("issues", galoa.engine.json.strs(issues))
+    let left: Vec<str> = []
+    for i in p.graph.open() { left.push(p.graph.nodes[i].name.clone()) }
+    v.set("open_lemmas", galoa.engine.json.strs(left))
+    v.set("agents", galoa.engine.json.str_(p.model))
+    v.set("ai_tokens", galoa.engine.json.count(p.spent.tokens))
+    v.set("ai_tokens_by_kind", p.spent.used.dump())
+    v.set("ai_cost_usd", galoa.engine.json.num(p.spent.cost))
+    v.set("ai_tokens_without_price", galoa.engine.json.count(p.spent.unpriced))
+    v.set("proof_tokens", galoa.engine.json.obj().num_("before", p.before).num_("after", p.after))
+    let told: Vec<str> = []
+    if !p.text.title.is_empty() {
+        told.push(galoa.ui.lang.codes_(p.tongue))
+        for t in p.told { told.push(galoa.ui.lang.codes_(t.lang)) }
+    }
+    v.set("texts", galoa.engine.json.strs(told))
+    v.set("next", galoa.engine.json.str_(if galoa.engine.desk.busy(p.id) { "call `wait` again" } else if !p.settled { "answer with `chat`, or `resume` to solve it as it is" } else if p.stage < galoa.engine.project.STAGES { "`resume` to continue" } else { "`show` part text or lean, or `export`" }))
+    v
+}
+fn at(s: str) -> str {
+    let o: Vec<str> = []
+    for l in galoa.engine.util.lines(s) { o.push(if galoa.engine.util.strip(galoa.engine.util.trim(l), ":: ") is .Some(m) { "    $m" } else { l.clone() }) }
+    std.text.join(o, "\n")
+}
+fn prose(p: galoa.engine.project.Project) -> str {
+    let o: Vec<str> = []
+    for b in galoa.ui.paper.blocks(p, p.tongue) {
+        match b.sort {
+            .Figures => {}
+            .Proof => {
+                let l: Vec<str> = []
+                for x in b.blocks { if x.sort == .Text { l.push(at(x.text)) } }
+                o.push("**${b.name}** ${std.text.join(l, "\n\n")} ∎")
+            }
+            .Side => {
+                let l: Vec<str> = []
+                for x in b.lines { l.push(at(x)) }
+                o.push(std.text.join(l, "\n\n"))
+            }
+            .Title => o.push("# ${b.text}")
+            .Head => o.push("## ${b.text}")
+            .Text => o.push(at(b.text))
+            .Item => o.push("**${b.name}** ${at(b.text)}${if b.kind == .Proof { " ∎" } else { "" }}")
+        }
+    }
+    std.text.join(o, "\n\n")
+}
+fn send(l: u64, c: galoa.engine.events.Cmd) needs { galoa.engine.rig.Rig, Seen, std.sys.Clock } fails { galoa.host.Bad } {
+    Seen.edit({ mut s => s.fault = "" })
+    if !galoa.engine.desk.order(c) { fail galoa.host.bad("the engine did not answer") }
+    std.sys.Clock.sleep(std.time.millis(30))
+    let e = Seen.get().fault
+    Seen.edit({ mut s => s.fault = "" })
+    if !e.is_empty() { fail galoa.host.bad(words(l, e)) }
+}
+fn agents() -> galoa.engine.json.V needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let l = galoa.engine.ai.picks(galoa.engine.store.load("ai.json"))
+    let links: Vec<galoa.engine.events.Link> = []
+    scope {
+        let t = std.Vec.new<std.tasks.Task<galoa.engine.events.Link, std.tasks.NoError>>()
+        for k in 0..3u64 {
+            let on = false
+            for a in l { if a.cli == k { on = true } }
+            t.push(fork { if on { galoa.engine.ai.link(k) } else { galoa.engine.events.Link.Ready } })
+        }
+        for x in move t { links.push(std.tasks.Task.join_ok(move x)) }
+    }
+    let o: Vec<galoa.engine.json.V> = []
+    for i in 0..l.len() {
+        let a = l[i].clone()
+        let link = links[a.cli]
+        let own = a.key || !a.base.is_empty()
+        let ok = (link == .Ready && (!own || a.key)) || (link == .Out && a.key)
+        o.push(galoa.engine.json.obj().num_("agent", i + 1).str_("cli", galoa.engine.events.tool_names()[a.cli]).str_("model", a.model).str_("base", a.base).bool_("key", a.key).str_("cli_state", match link { .Ready => "ready", .Missing => "missing", .Out => "signed out" }).bool_("ready", ok))
+    }
+    galoa.engine.json.arr(o)
+}
+fn listed() -> galoa.engine.json.V needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } { galoa.engine.json.obj().with("agents", agents()) }
+fn status() -> galoa.engine.json.V needs { Seen, galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let (all, have) = (agents(), galoa.engine.flow.ready())
+    let v = galoa.engine.store.load("voice.json")
+    let ear = galoa.engine.ear.chosen()
+    let s = Seen.get()
+    let next: Vec<str> = []
+    if !have { next.push(if s.lean is .Some(_) { "Lean and Mathlib are downloading; call `status` again later" } else { "install_lean (${galoa.engine.setup.SIZE}; ask the user first). Plane geometry works without it; everything else needs it" }) }
+    let some = false
+    for i in 0..all.len() {
+        let a = all.item(i)
+        if a.b("ready") {
+            some = true
+            continue
+        }
+        let n = a.i("agent")
+        let st = a.s("cli_state")
+        next.push(if st == "ready" { "agent $n has an API address but no key: the user runs `agent_key $n` in their terminal" } else { "agent $n: ${a.s("cli")} is $st: `agent_login` with cli ${std.text.lower(galoa.engine.util.split(a.s("cli"), " ")[0])}, or another agent_set" })
+    }
+    let running: Vec<str> = []
+    for p in galoa.engine.project.all() { if galoa.engine.desk.busy(p.id) { running.push(p.id.clone()) } }
+    let who = galoa.engine.say.names()[galoa.engine.say.index(v.s("who"))].0.clone()
+    galoa.engine.json.obj().bool_("ready", some).with("next", galoa.engine.json.strs(next)).str_("version", HERE).with("lean", galoa.engine.json.obj().bool_("ready", have).bool_("lean", galoa.engine.lean.exe("lean") is .Some(_)).bool_("mathlib", galoa.engine.lean.has_mathlib()).with("downloading_percent", maybe(s.lean))).with("agents", all).with("voice_input", galoa.engine.json.obj().str_("language", if ear is .Some(i) { galoa.engine.tongues.all()[i].1.clone() } else { "no" }).bool_("ready", if ear is .Some(i) { galoa.engine.ear.ready(i) } else { false }).with("downloading_percent", maybe(s.voice))).with("live_chat", galoa.engine.json.obj().bool_("on", v.b("live")).str_("voice", who).bool_("ready", galoa.engine.say.ready()).with("downloading_percent", maybe(s.live))).with("running", galoa.engine.json.strs(running)).str_("data", galoa.engine.store.dir())
+}
+fn able() needs { galoa.host.Vars, std.sys.Fs } fails { galoa.host.Bad } { if !galoa.engine.flow.ready() { fail galoa.host.bad("Lean and Mathlib are not on this computer yet: `status` shows what to do") } }
+fn free(id: str) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs } fails { galoa.host.Bad } { if galoa.engine.desk.elsewhere(id) { fail galoa.host.bad("this problem is running in another window of the app; `stop` it first") } }
+fn past(from: u64, secs: u64) -> bool needs { std.sys.Clock } { std.sys.Clock.now() - from >= secs * 1000000000 }
+fn doze(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
+fn agent(a: galoa.engine.json.V) -> u64 needs { galoa.host.Vars, std.sys.Fs } fails { galoa.host.Bad } {
+    let n = galoa.engine.ai.picks(galoa.engine.store.load("ai.json")).len()
+    let i = a.i("agent")
+    if i < 1 || i > n.to_i64() { fail galoa.host.bad("agent must be from 1 to $n") }
+    i.to_u64() - 1
+}
+fn lines(l: Vec<galoa.engine.project.Line>) -> str {
+    let o: Vec<str> = []
+    for x in l { o.push("[${x.who}${if x.kind.is_empty() { "" } else { " · ${x.kind}" }}] ${x.text}") }
+    std.text.join(o, "\n\n")
+}
+fn save(p: galoa.engine.project.Project) needs { galoa.host.Vars, std.sys.Fs } fails { galoa.host.Bad } { p.save()? }
+fn absolute(s: str) -> bool { if galoa.host.windows() { s.len() > 2 && ((s.byte(1) == ':' && (s.byte(2) == '\\' || s.byte(2) == '/')) || s.starts_with("\\\\")) } else { s.starts_with("/") } }
+fn whole(s: str) -> str needs { std.sys.Fs } { if absolute(s) { s.clone() } else { galoa.host.join(std.sys.Fs.resolve(".") ?? "", s) } }
+
+fn call(l: u64, name: str, a: galoa.engine.json.V) -> galoa.engine.json.V needs { Seen, galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let files = a.get("files").texts()
+    match name {
+        "guide" => text(guide(galoa.os.shell.exe()))
+        "status" => status()
+        "install_lean" => {
+            if galoa.engine.flow.ready() { return status() }
+            send(l, .Lean(true))?
+            Seen.edit({ mut s => if s.lean is .None { s.lean = .Some(0) } })
+            galoa.engine.json.obj().bool_("started", true).str_("next", "call `status` for the percentage")
+        }
+        "cancel_install" => {
+            send(l, .Lean(false))?
+            Seen.edit({ mut s => s.lean = .None })
+            galoa.engine.json.obj().bool_("stopped", true)
+        }
+        "agents" => listed()
+        "agent_add" => {
+            if galoa.engine.ai.picks(galoa.engine.store.load("ai.json")).len() >= galoa.engine.ai.MOST { fail galoa.host.bad("${galoa.engine.ai.MOST} agents at most") }
+            send(l, .Agent(0, .More))?
+            listed()
+        }
+        "agent_set" => {
+            let i = agent(a)?
+            let base = galoa.engine.util.trim(a.s("base"))
+            if !base.is_empty() && !base.starts_with("https://") && !base.starts_with("http://127.0.0.1") && !base.starts_with("http://localhost") { fail galoa.host.bad("base must begin with https://") }
+            if a.has("cli") {
+                let t = tool(a.s("cli"))?
+                if galoa.engine.ai.picks(galoa.engine.store.load("ai.json"))[i].cli != t { send(l, .Agent(i, .Cli(t)))? }
+            }
+            if a.has("base") { send(l, .Agent(i, .Base(base)))? }
+            if a.has("model") { send(l, .Agent(i, .Model(galoa.engine.util.trim(a.s("model")))))? }
+            listed()
+        }
+        "agent_remove" => {
+            let i = agent(a)?
+            if galoa.engine.ai.picks(galoa.engine.store.load("ai.json")).len() < 2 { fail galoa.host.bad("the last agent cannot be removed") }
+            send(l, .Agent(i, .Less))?
+            listed()
+        }
+        "agent_login" => {
+            send(l, .Repair(tool(a.s("cli"))?))?
+            galoa.engine.json.obj().bool_("opened", true).str_("next", "the user finishes in the new window, then call `status`")
+        }
+        "models" => {
+            Seen.edit({ mut s => s.models = .None })
+            send(l, .Agent(99, .Less))?
+            let t = std.sys.Clock.now()
+            while Seen.get().models is .None && !past(t, 40) { doze(100) }
+            let .Some(m) = Seen.get().models else { fail galoa.host.bad("the list did not arrive; try again") }
+            let o: Vec<galoa.engine.json.V> = []
+            for i in 0..m.len() { o.push(galoa.engine.json.obj().num_("agent", i + 1).with("models", galoa.engine.json.strs(m[i].clone()))) }
+            galoa.engine.json.obj().with("models", galoa.engine.json.arr(o))
+        }
+        "solve" => {
+            let p = made(l, a.s("problem"), tongue(l, a.s("lang"))?, files)?
+            p.until = until(a)?
+            save(p)?
+            send(l, .Go(p.id.clone()))?
+            full(l, open(p.id)?)
+        }
+        "feed" => feed(l, a)?
+        "chat" => {
+            if a.s("id").is_empty() {
+                let p = made(l, a.s("message"), tongue(l, a.s("lang"))?, files)?
+                save(p)?
+                send(l, if p.settled { .Go(p.id.clone()) } else { .Answer(p.id.clone()) })?
+                return full(l, open(p.id)?)
+            }
+            let p = open(a.s("id"))?
+            free(p.id)?
+            send(l, .Say(p.id.clone(), a.s("message"), files))?
+            full(l, open(p.id)?)
+        }
+        "wait" => {
+            let p = open(a.s("id"))?
+            let t = std.sys.Clock.now()
+            let n = a.i("seconds")
+            let most: u64 = if n == 0 { 45 } else { std.num.clamp(n, 1, 50).to_u64() }
+            while galoa.engine.desk.busy(p.id) && !past(t, most) { doze(250) }
+            full(l, open(p.id)?)
+        }
+        "list" => {
+            let o: Vec<galoa.engine.json.V> = []
+            for p in galoa.engine.project.all() { o.push(state(l, p)) }
+            galoa.engine.json.obj().with("problems", galoa.engine.json.arr(o))
+        }
+        "show" => show(l, open(a.s("id"))?, a)?
+        "resume" => {
+            let p = open(a.s("id"))?
+            free(p.id)?
+            if a.has("until") && !galoa.engine.desk.busy(p.id) {
+                p.until = until(a)?
+                send(l, .Put(p.clone()))?
+            } else { send(l, .Go(p.id.clone()))? }
+            full(l, open(p.id)?)
+        }
+        "stop" => {
+            let p = open(a.s("id"))?
+            if !galoa.engine.desk.busy(p.id) { return full(l, p) }
+            send(l, .Halt(p.id.clone()))?
+            let t = std.sys.Clock.now()
+            while galoa.engine.desk.busy(p.id) && !past(t, 30) { doze(200) }
+            full(l, open(p.id)?)
+        }
+        "translate" => {
+            let p = open(a.s("id"))?
+            if p.stage < galoa.engine.project.STAGES { fail galoa.host.bad("not finished yet") }
+            free(p.id)?
+            let k = tongue(l, a.s("lang"))?
+            send(l, .Tell(p.id.clone(), k))?
+            full(l, open(p.id)?).str_("lang", galoa.ui.lang.codes_(k))
+        }
+        "export" => export(version(l, open(a.s("id"))?, a)?, a.s("path"))?
+        "delete" => {
+            let p = open(a.s("id"))?
+            free(p.id)?
+            send(l, .Delete(p.id.clone()))?
+            let t = std.sys.Clock.now()
+            while galoa.engine.project.open(p.id) is .Some(_) {
+                if past(t, 61) { fail galoa.host.bad("could not be deleted") }
+                doze(50)
+            }
+            galoa.engine.json.obj().str_("deleted", p.id)
+        }
+        "lean_check" => {
+            able()?
+            let c = galoa.engine.lean.body(a.s("code"))
+            galoa.engine.lean.guard(c) catch { e => fail galoa.host.bad(words(l, e.why)) }
+            let r = galoa.engine.lean.check(c, false, 0) catch { e => fail galoa.host.bad(words(l, e.why)) }
+            galoa.engine.json.obj().bool_("ok", r.ok).str_("text", r.say(6000))
+        }
+        "lean_search" => {
+            able()?
+            text(std.text.join(galoa.engine.mathlib.search(a.s("words"), 30), "\n"))
+        }
+        "voices" => {
+            let i: Vec<galoa.engine.json.V> = []
+            for t in galoa.engine.tongues.all() { i.push(galoa.engine.json.obj().str_("tag", t.1).str_("name", t.0)) }
+            let o: Vec<galoa.engine.json.V> = []
+            for n in galoa.engine.say.names() { o.push(galoa.engine.json.obj().str_("name", n.0).str_("kind", galoa.ui.lang.reader(l, n.1))) }
+            galoa.engine.json.obj().with("input", galoa.engine.json.arr(i)).with("live", galoa.engine.json.arr(o))
+        }
+        "voice_input" => {
+            let s = a.s("language")
+            let i: Option<u64> = .None
+            if s != "no" {
+                i = galoa.engine.ear.spot(s)
+                if i is .None { fail galoa.host.bad("no such language; see `voices`") }
+            }
+            send(l, .Voice(i))?
+            if i is .Some(k) { if !galoa.engine.ear.ready(k) { Seen.edit({ mut s => if s.voice is .None { s.voice = .Some(0) } }) } }
+            status().get("voice_input")
+        }
+        "live_chat" => {
+            if !a.s("voice").is_empty() {
+                let i: Option<u64> = .None
+                let n = galoa.engine.say.names()
+                for k in 0..n.len() { if n[k].0 == a.s("voice") { i = .Some(k) } }
+                let .Some(k) = i else { fail galoa.host.bad("no such voice; see `voices`") }
+                send(l, .Who(k))?
+            }
+            send(l, .Speech(a.b("on")))?
+            status().get("live_chat")
+        }
+        "config" => {
+            let v = galoa.engine.store.load("config.json")
+            if v.is_ != .Obj { v = galoa.engine.json.obj() }
+            if a.has("language") { v.set("lang", galoa.engine.json.str_(galoa.ui.lang.codes_(tongue(l, a.s("language"))?))) }
+            if a.has("dark") { v.set("dark", yes(a.b("dark"))) }
+            if a.has("language") || a.has("dark") { send(l, .Save(v.clone()))? }
+            if a.has("online") { send(l, .Online(a.b("online")))? }
+            if a.has("polish") { send(l, .Polish(a.b("polish")))? }
+            galoa.engine.json.obj().bool_("online", galoa.engine.ai.online()).bool_("polish", galoa.engine.ai.polish()).str_("language", if v.s("lang").is_empty() { galoa.ui.lang.codes_(l) } else { v.s("lang") }).with("dark", v.get("dark"))
+        }
+        "log" => {
+            let r = galoa.engine.log.past()
+            let n: u64 = if a.i("lines") > 0 { a.u("lines") } else { 50 }
+            let o: Vec<str> = []
+            for i in r.len().saturating_sub(n)..r.len() { o.push("${r[i].clock()} ${r[i].who} ${r[i].text}") }
+            text(std.text.join(o, "\n"))
+        }
+        _ => fail galoa.host.bad("no such command: $name")
+    }
+}
+fn made(l: u64, s: str, lang: u64, files: Vec<str>) -> galoa.engine.project.Project needs { std.sys.Clock, std.sys.Fs } fails { galoa.host.Bad } {
+    match try galoa.engine.project.with(s, lang, files) {
+        .Ok(p) => p
+        .Err(e) => fail galoa.host.bad(words(l, e.why))
+    }
+}
+fn feed(l: u64, a: galoa.engine.json.V) -> galoa.engine.json.V needs { Seen, galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    if galoa.engine.util.trim(a.s("step")) != "state" { able()? }
+    let (at, end, input) = (step(a.s("step"))?, until(a)?, a.s("input"))
+    if end > 0 && end <= at { fail galoa.host.bad("until comes before step") }
+    let old = !a.s("id").is_empty()
+    let bare = galoa.engine.util.trim(input).is_empty()
+    let p = galoa.engine.project.Project {}
+    if old { p = open(a.s("id"))? } else {
+        if bare { fail galoa.host.bad("feed needs input, or the id of a problem") }
+        let mute = galoa.engine.util.trim(a.s("problem")).is_empty()
+        p = galoa.engine.project.new(galoa.engine.util.trim(if mute { input.clone() } else { a.s("problem") }), tongue(l, a.s("lang"))?)
+        p.pasted = at > 0 && mute
+        p.settled = true
+    }
+    free(p.id)?
+    if galoa.engine.desk.busy(p.id) { fail galoa.host.bad("this problem is running; `stop` it first") }
+    if old && a.has("lang") { p.lang = tongue(l, a.s("lang"))? }
+    if at == 0 {
+        if old { p.restart(if bare { p.input.clone() } else { galoa.engine.util.trim(input) }) }
+    } else {
+        let code = if !bare { input.clone() } else if at == 1 { p.claim.clone() } else { p.code.clone() }
+        galoa.engine.flow.feed(mut p, at, code, a.s("words")) catch { e => fail galoa.host.bad(words(l, e.why)) }
+    }
+    p.until = end
+    save(p)?
+    send(l, .Put(p.clone()))?
+    full(l, open(p.id)?)
+}
+fn show(l: u64, p: galoa.engine.project.Project, a: galoa.engine.json.V) -> galoa.engine.json.V needs { galoa.host.Vars, std.sys.Clock, std.sys.Fs } fails { galoa.host.Bad } {
+    match a.s("part") {
+        "" | "state" => full(l, p)
+        "text" => {
+            let q = version(l, p, a)?
+            if q.text.proof.is_empty() && q.text.cards.is_empty() { fail galoa.host.bad("not explained yet") }
+            text(prose(q))
+        }
+        "lean" => text(if !p.geo.is_empty() { galoa.engine.geo.script(p.geo) } else if p.code.is_empty() { p.claim.clone() } else { p.code.clone() }).bool_("proven", p.solved())
+        "chat" => text(lines(p.chat))
+        "council" => text(lines(p.log.slice(p.log.len().saturating_sub(60), p.log.len())))
+        "graph" => p.graph.dump()
+        _ => fail galoa.host.bad("part must be state, text, lean, chat, council or graph")
+    }
+}
+fn export(p: galoa.engine.project.Project, to: str) -> galoa.engine.json.V needs { galoa.host.Vars, std.sys.Clock, std.sys.Fs } fails { galoa.host.Bad } {
+    if !absolute(to) { fail galoa.host.bad("path must be absolute") }
+    let base = galoa.engine.store.base(to)
+    let ext = if galoa.engine.util.rsplit_once(base, ".") is .Some(x) { if x.0.is_empty() { "" } else { std.text.lower(x.1) } } else { "" }
+    let b: Vec<u8> = []
+    if ext != "pdf" && ext != "tex" && ext != "lean" { fail galoa.host.bad("path must end in .pdf, .tex or .lean") }
+    if ext == "lean" && !p.code.is_empty() { b = std.bytes.of_str("${galoa.engine.lean.header()}\n${p.code}") } else {
+        if galoa.engine.desk.busy(p.id) || !galoa.ui.paper.ready(p) { fail galoa.host.bad("not finished yet") }
+        if ext == "lean" { fail galoa.host.bad("solved by the geometry prover, so there is no Lean file; `show` part lean gives the checked steps") }
+        let l = galoa.ui.paper.blocks(p, p.tongue)
+        let t = galoa.engine.paper.tex(l, p.tongue)
+        if ext == "tex" { b = std.bytes.of_str(t) } else {
+            let f = galoa.ui.font.Fonts.new()
+            let got: Option<Vec<u8>> = .None
+            if galoa.ui.tex.pages(mut f, t) is .Some(g) { got = galoa.ui.tex.printed(mut f, galoa.ui.paper.title_of(l), g) }
+            let .Some(x) = got else { fail galoa.host.bad("the page could not be made") }
+            b = x.clone()
+        }
+    }
+    let fd = std.sys.Fs.open(to, .CreateNew) catch { e => fail galoa.host.bad("$to: $e") }
+    let r = try std.sys.Fs.write_all(fd, b)
+    std.sys.Fs.close(move fd) ?? ()
+    if r is .Err(e) { fail galoa.host.bad("$to: $e") }
+    galoa.engine.json.obj().str_("saved", to).num_("bytes", b.len()).bool_("proven", p.solved())
+}
+fn verb(name: str) -> Option<Verb> {
+    for c in cmds() { if c.name == name { return .Some(c.clone()) } }
+    .None
+}
+fn Verb.arg(v: Verb, name: str) -> Option<Arg> {
+    for a in v.args { if a.name == name { return .Some(a.clone()) } }
+    .None
+}
+fn kind(k: Is) -> str { match k { .Text => "string", .Num => "number", .Bool => "boolean", .List => "array" } }
+pub fn run(l: u64, name: str, a: galoa.engine.json.V) -> galoa.engine.json.V needs { Seen, galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let .Some(c) = verb(name) else { fail galoa.host.bad("no such command: $name; see `guide`") }
+    for i in 0..a.keys.len() {
+        let k = a.keys[i].clone()
+        let .Some(p) = c.arg(k) else { fail galoa.host.bad("$name has no argument $k") }
+        let is_ = a.items[i].is_
+        let ok = match p.is_ { .Text => is_ == .Str, .Num => is_ == .Num, .Bool => is_ == .Bool, .List => is_ == .Arr }
+        if !ok { fail galoa.host.bad("$k must be ${kind(p.is_)}") }
+    }
+    for p in c.args { if p.must && (!a.has(p.name) || (p.is_ == .Text && galoa.engine.util.trim(a.s(p.name)).is_empty())) { fail galoa.host.bad("$name needs ${p.name}: ${p.about}") } }
+    call(l, name, a)?
+}
+fn list() -> galoa.engine.json.V {
+    let o: Vec<galoa.engine.json.V> = []
+    for c in cmds() {
+        let p = galoa.engine.json.obj()
+        let need: Vec<str> = []
+        for a in c.args {
+            let x = galoa.engine.json.obj().str_("type", kind(a.is_)).str_("description", a.about)
+            if a.is_ == .List { x.set("items", galoa.engine.json.obj().str_("type", "string")) }
+            p.set(a.name, x)
+            if a.must { need.push(a.name.clone()) }
+        }
+        let read = galoa.engine.util.among(c.name, "guide status agents models wait list show lean_check lean_search voices log")
+        o.push(galoa.engine.json.obj().str_("name", c.name).str_("description", c.about).with("inputSchema", galoa.engine.json.obj().str_("type", "object").with("properties", p).with("required", galoa.engine.json.strs(need)).bool_("additionalProperties", false)).with("annotations", galoa.engine.json.obj().bool_("readOnlyHint", read).bool_("destructiveHint", c.name == "delete")))
+    }
+    galoa.engine.json.arr(o)
+}
+fn wrap(id: galoa.engine.json.V) -> galoa.engine.json.V { galoa.engine.json.obj().str_("jsonrpc", "2.0").with("id", id.clone()) }
+fn rpc(l: u64, v: galoa.engine.json.V) -> Option<galoa.engine.json.V> needs { Seen, galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    if !v.has("id") { return .None }
+    let id = v.get("id")
+    let r = match v.s("method") {
+        "initialize" => {
+            let w = v.at("params.protocolVersion").str()
+            galoa.engine.json.obj().str_("protocolVersion", if w.is_empty() { "2025-06-18" } else { w }).with("capabilities", galoa.engine.json.obj().with("tools", galoa.engine.json.obj())).with("serverInfo", galoa.engine.json.obj().str_("name", ID).str_("title", NAME).str_("version", HERE)).str_("instructions", guide(galoa.os.shell.exe()))
+        }
+        "ping" => galoa.engine.json.obj()
+        "tools/list" => galoa.engine.json.obj().with("tools", list())
+        "tools/call" => {
+            let a = v.at("params.arguments")
+            let (s, bad) = match try run(l, v.at("params.name").str(), if a.is_ == .Obj { a } else { galoa.engine.json.obj() }) {
+                .Ok(v) => (plain(v), false)
+                .Err(e) => (e.why.clone(), true)
+            }
+            galoa.engine.json.obj().with("content", galoa.engine.json.arr([galoa.engine.json.obj().str_("type", "text").str_("text", s)])).bool_("isError", bad)
+        }
+        _ => return .Some(wrap(id).with("error", galoa.engine.json.obj().with("code", galoa.engine.json.int(-32601)).str_("message", "unknown method")))
+    }
+    .Some(wrap(id).with("result", r))
+}
+fn plain(v: galoa.engine.json.V) -> str { if v.is_ == .Obj && v.keys.len() == 1 && v.keys[0] == "text" { v.s("text") } else { v.dump() } }
+fn say_line(v: galoa.engine.json.V) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("${v.dump()}\n")) ?? () }
+fn answer_line(l: u64, v: galoa.engine.json.V) needs { Seen, galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } { if rpc(l, v) is .Some(r) { say_line(r) } }
+fn mcp(l: u64) needs { Seen, galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
+    let r = std.io.StdinLineReader.new(.{})
+    let box: std.sync.Channel<galoa.engine.json.V> = std.sync.Channel.new(0)
+    scope {
+        let t = std.Vec.new<std.tasks.Task<(), std.tasks.NoError>>()
+        while true {
+            let got: Option<Option<str>> = try r.next_line()
+            let .Some(x) = move got else { break }
+            let .Some(s) = move x else { break }
+            if galoa.engine.util.trim(s).is_empty() { continue }
+            let i: u64 = 0
+            while i < t.len() { if t[i].is_finished() { if (try t.remove(i)) is .Ok(d) { std.tasks.Task.join_ok(move d) } } else { i += 1 } }
+            if galoa.engine.json.parse(s) is .Some(v) {
+                let _ = box.try_send(v.clone())
+                t.push(fork { if box.try_recv() is .Ok(v) { answer_line(l, v) } })
+            } else { say_line(wrap(galoa.engine.json.null()).with("error", galoa.engine.json.obj().with("code", galoa.engine.json.int(-32700)).str_("message", "not JSON"))) }
+        }
+        for d in move t { std.tasks.Task.join_ok(move d) }
+    }
+    std.sync.Channel.release(move box)
+}
+fn serve(l: u64, port: u16) -> u8 needs { Seen, galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
+    let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {}) catch { e => {
+        std.sys.Stdio.eprintln("port $port: $e")
+        return 1
+    } }
+    let own = galoa.host.variable("GALOA_TOKEN")
+    let token = if own.len() >= 16 { own } else { galoa.engine.tools.code() }
+    print("http://127.0.0.1:$port\nAuthorization: Bearer $token\n")
+    listen(l, fd, token, 0)
+    std.sys.Net.close(move fd) ?? ()
+    0
+}
+fn listen(l: u64, fd: std.os.Fd, token: str, stop: u64) needs { Seen, galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    std.sys.Net.set_nonblocking(fd, true) ?? ()
+    scope {
+        let t = std.Vec.new<std.tasks.Task<(), std.tasks.NoError>>()
+        while !galoa.engine.rig.Rig.on(stop) {
+            let i: u64 = 0
+            while i < t.len() { if t[i].is_finished() { if (try t.remove(i)) is .Ok(d) { std.tasks.Task.join_ok(move d) } } else { i += 1 } }
+            match try std.sys.Net.accept_nonblocking(fd) {
+                .Ok(c) => { if t.len() >= 32 { std.sys.Net.close(move c) ?? () } else { { let raw = std.os.into_raw(move c); t.push(fork { one(l, std.os.from_raw(raw), token) }) } } }
+                .Err(_) => doze(5)
+            }
+        }
+        for d in move t { std.tasks.Task.join_ok(move d) }
+    }
+}
+fn same(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    let d: u8 = 0
+    for i in 0..a.len() { d = d | (a.byte(i) ^ b.byte(i)) }
+    d == 0
+}
+fn one(l: u64, move fd: std.os.Fd, token: str) needs { Seen, galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    if galoa.engine.tools.request(fd) is .Some(r) {
+        let first = galoa.engine.util.split(galoa.engine.util.lines(r.head)[0], " ")
+        if first.len() > 1 {
+            let (code, o) = routed(l, token, first[0], first[1], r)
+            galoa.engine.tools.answer(fd, "HTTP/1.1 $code\r\nContent-Type: application/json\r\nContent-Length: ${o.len()}\r\nConnection: close\r\n\r\n$o")
+        }
+    }
+    std.sys.Net.close(move fd) ?? ()
+}
+fn wrong(s: str) -> str { galoa.engine.json.obj().str_("error", s).dump() }
+fn routed(l: u64, token: str, way: str, path: str, r: galoa.engine.tools.Request) -> (str, str) needs { Seen, galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let auth = ""
+    for h in galoa.engine.util.lines(r.head) {
+        if galoa.engine.util.split_once(h, ":") is .Some(x) {
+            if std.text.lower(x.0) == "authorization" {
+                auth = galoa.engine.util.trim(x.1)
+                break
+            }
+        }
+    }
+    if !same(auth, "Bearer $token") { return ("401 Unauthorized", wrong("missing or wrong token")) }
+    if way == "GET" && path == "/v1" { return ("200 OK", galoa.engine.json.obj().with("commands", list()).dump()) }
+    if way == "POST" && path == "/mcp" {
+        let .Some(v) = galoa.engine.json.parse(r.body) else { return ("400 Bad Request", wrong("not JSON")) }
+        return if rpc(l, v) is .Some(o) { ("200 OK", o.dump()) } else { ("202 Accepted", "") }
+    }
+    if way == "POST" && path.starts_with("/v1/") {
+        let n = galoa.engine.util.from(path, 4)
+        let v: Option<galoa.engine.json.V> = if galoa.engine.util.trim(r.body).is_empty() { .Some(galoa.engine.json.obj()) } else { galoa.engine.json.parse(r.body) }
+        let .Some(a) = v else { return ("400 Bad Request", wrong("the body must be a JSON object")) }
+        if a.is_ != .Obj { return ("400 Bad Request", wrong("the body must be a JSON object")) }
+        if verb(n) is .None { return ("404 Not Found", wrong("no such command")) }
+        return match try run(l, n, a) {
+            .Ok(v) => ("200 OK", v.dump())
+            .Err(e) => ("422 Unprocessable Content", wrong(e.why))
+        }
+    }
+    ("404 Not Found", wrong("use GET /v1, POST /v1/<command> or POST /mcp"))
+}
+fn help() -> str {
+    let o = std.text.Builder.new()
+    o.push_str("$NAME $HERE\n\n  $ID <command> [arguments] [--json]\n\n")
+    for c in cmds() {
+        o.push_str("  ${c.name}")
+        for a in c.args { o.push_str(if a.must { " <${a.name}>" } else { " [--${a.name} …]" }) }
+        o.push_str("\n      ${c.about}\n")
+    }
+    o.push_str("$ONLY\nA single - reads that argument from standard input.\n")
+    o.to_str()
+}
+fn input() -> str needs { std.sys.Stdio } {
+    let b = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut b) ?? 0) > 0 {}
+    std.text.from_utf8_lossy(b.view_of())
+}
+fn args(name: str, l: Vec<str>) -> galoa.engine.json.V needs { std.sys.Fs, std.sys.Stdio } fails { galoa.host.Bad } {
+    let .Some(c) = verb(name) else { fail galoa.host.bad("no such command: $name") }
+    let o = galoa.engine.json.obj()
+    let i: u64 = 0
+    while i < l.len() {
+        let s = l[i].clone()
+        i += 1
+        let p: Option<Arg> = .None
+        let v = s.clone()
+        if galoa.engine.util.strip(s, "--") is .Some(k0) {
+            let k = k0.clone()
+            let own: Option<str> = .None
+            if galoa.engine.util.split_once(k0, "=") is .Some(x) {
+                k = x.0.clone()
+                own = .Some(x.1.clone())
+            }
+            p = c.arg(k)
+            if p is .None { fail galoa.host.bad("$name has no --$k") }
+            if own is .Some(x) { v = x.clone() } else {
+                if i >= l.len() { fail galoa.host.bad("--$k needs a value") }
+                v = l[i].clone()
+                i += 1
+            }
+        } else {
+            for a in c.args { if p is .None && (!o.has(a.name) || a.is_ == .List) { p = .Some(a.clone()) } }
+        }
+        let .Some(a) = p else { fail galoa.host.bad("too many arguments: $s") }
+        if v == "-" { v = input() }
+        match a.is_ {
+            .Text => o.set(a.name, galoa.engine.json.str_(v))
+            .Num => {
+                let n = galoa.engine.json.parse(v) ?? galoa.engine.json.null()
+                if n.is_ != .Num { fail galoa.host.bad("${a.name} must be a number") }
+                o.set(a.name, n)
+            }
+            .Bool => {
+                if !galoa.engine.util.among(v, "true on yes false off no") { fail galoa.host.bad("${a.name} must be true or false") }
+                o.set(a.name, yes(galoa.engine.util.among(v, "true on yes")))
+            }
+            .List => {
+                let q = o.get(a.name).texts()
+                q.push(whole(v))
+                o.set(a.name, galoa.engine.json.strs(q))
+            }
+        }
+    }
+    if name == "export" && !o.s("path").is_empty() { o.set("path", galoa.engine.json.str_(whole(o.s("path")))) }
+    o
+}
+fn human(v: galoa.engine.json.V, pad: u64) -> str {
+    let gap = galoa.engine.util.spaces(pad)
+    let o = std.text.Builder.new()
+    if v.is_ == .Obj {
+        for i in 0..v.keys.len() {
+            let (k, x) = (v.keys[i].clone(), v.items[i].clone())
+            if x.is_ == .Null { continue }
+            if x.is_ == .Obj || (x.is_ == .Arr && x.len() > 0) { o.push_str("$gap$k:\n${human(x, pad + 2)}") }
+            else if x.is_ == .Arr { o.push_str("$gap$k: -\n") }
+            else if x.is_ == .Str && galoa.engine.util.has(x.str(), "\n") {
+                o.push_str("$gap$k:\n")
+                for l in galoa.engine.util.lines(x.str()) { o.push_str("$gap  $l\n") }
+            } else { o.push_str("$gap$k: ${x.as_text()}\n") }
+        }
+    } else if v.is_ == .Arr {
+        for i in 0..v.len() {
+            let x = v.item(i)
+            if x.is_ == .Obj { o.push_str("$gap- ${galoa.engine.util.trim_start(human(x, pad + 2))}") } else { o.push_str("$gap- ${x.as_text()}\n") }
+        }
+    } else { o.push_str("$gap${v.as_text()}\n") }
+    o.to_str()
+}
+fn stay(l: u64, name: str, v: galoa.engine.json.V) -> galoa.engine.json.V needs { Seen, galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let was = ""
+    if galoa.engine.util.among(name, "solve feed chat resume translate") {
+        let id = v.s("id")
+        std.sys.Stdio.eprintln("id $id")
+        while true {
+            let p = open(id)?
+            if !galoa.engine.desk.busy(id) {
+                let r = full(l, p)
+                if name == "translate" && !r.get("texts").texts().contains(v.s("lang")) { fail galoa.host.bad(if p.log.is_empty() { "CRASH" } else { words(l, p.log[p.log.len() - 1].text) }) }
+                return r
+            }
+            let s = "${state(l, p).s("step")} (${p.stage}/${galoa.engine.project.STAGES})"
+            if s != was { std.sys.Stdio.eprintln(s) }
+            was = s
+            doze(1000)
+        }
+    }
+    if galoa.engine.util.among(name, "install_lean voice_input live_chat") {
+        while true {
+            let s = Seen.get()
+            if !s.fault.is_empty() { fail galoa.host.bad(words(l, s.fault)) }
+            let n = if s.lean is .Some(_) { s.lean } else if s.voice is .Some(_) { s.voice } else { s.live }
+            let .Some(k) = n else { break }
+            if "$k%" != was { std.sys.Stdio.eprintln("$k%") }
+            was = "$k%"
+            doze(500)
+        }
+        return status()
+    }
+    v.clone()
+}
+pub fn named(l: Vec<str>) -> str { if l.is_empty() { "" } else { galoa.engine.util.trim_start_of(l[0], "-").replace("-", "_") } }
+pub fn known(name: str) -> bool { verb(name) is .Some(_) || galoa.engine.util.among(name, "help mcp serve agent_key version") }
+pub fn wants(l: Vec<str>) -> bool { !l.is_empty() && (known(named(l)) || !l[0].starts_with("--")) }
+fn print(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str(s)) ?? () }
+pub fn simple(l: Vec<str>) -> Option<u8> needs { std.sys.Stdio } {
+    let name = named(l)
+    if name == "help" {
+        print(help())
+        return .Some(0)
+    }
+    if name == "version" {
+        print("$HERE\n")
+        return .Some(0)
+    }
+    if !known(name) {
+        std.sys.Stdio.eprintln("no such command: $name\n\n${galoa.engine.util.trim_end(help())}")
+        return .Some(2)
+    }
+    .None
+}
+pub fn main(lang: u64, l0: Vec<str>) -> u8 needs { Seen, galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
+    let name = named(l0)
+    let l: Vec<str> = []
+    let json = false
+    for i in 1..l0.len() { if l0[i] == "--json" && !json { json = true } else { l.push(l0[i].clone()) } }
+    if name == "mcp" {
+        mcp(lang)
+        return 0
+    }
+    if name == "serve" {
+        let port = "8710"
+        for i in 0..l.len() { if l[i] == "--port" && i + 1 < l.len() { port = l[i + 1].clone() } }
+        let n = galoa.engine.util.num(port) ?? 99999
+        if n > 65535 {
+            std.sys.Stdio.eprintln("--port must be a number")
+            return 2
+        }
+        return serve(lang, n.to_u16())
+    }
+    match try act(lang, name, l) {
+        .Ok(v) => {
+            let s = plain(v)
+            print("${if json { v.dump() } else { galoa.engine.util.trim_end(if s.starts_with("{") { human(v, 0) } else { s }) }}\n")
+            0
+        }
+        .Err(e) => {
+            if json { print("${wrong(e.why)}\n") } else { std.sys.Stdio.eprintln(e.why) }
+            1
+        }
+    }
+}
+fn act(lang: u64, name: str, l: Vec<str>) -> galoa.engine.json.V needs { Seen, galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } fails { galoa.host.Bad } {
+    if name == "agent_key" { return key(lang, l)? }
+    let v = run(lang, name, args(name, l)?)?
+    stay(lang, name, v)?
+}
+fn key(lang: u64, l: Vec<str>) -> galoa.engine.json.V needs { Seen, galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let n = galoa.engine.ai.picks(galoa.engine.store.load("ai.json")).len()
+    let i: u64 = if l.is_empty() { 0 } else { galoa.engine.util.num(l[0]) ?? 0 }
+    if i < 1 || i > n { fail galoa.host.bad("agent_key needs an agent number from 1 to $n") }
+    std.sys.Stdio.write_err_bytes(std.bytes.of_str("API key for agent $i, then Enter: ")) ?? ()
+    let r = std.io.StdinLineReader.new(.{})
+    let got: Option<Option<str>> = try r.next_line()
+    let s = (got ?? .None) ?? ""
+    send(lang, .Key(i - 1, galoa.engine.util.trim(s)))?
+    listed()
+}
+
+test "cli reads arguments" {
+    provide { std.sys.MemFs, std.sys.Stdio = std.sys.SystemStdio } {
+        let v = args("solve", ["1+1=2", "--lang", "vi", "--files=a.png", "--files", "b.pdf"]) ?? galoa.engine.json.null()
+        assert v.s("problem") == "1+1=2" && v.s("lang") == "vi" && v.get("files").len() == 2
+        assert (args("live_chat", ["on"]) ?? galoa.engine.json.null()).b("on") && (args("wait", ["ab", "9"]) ?? galoa.engine.json.null()).i("seconds") == 9
+        let l: Vec<(str, Vec<str>)> = [("wait", ["a", "x"]), ("list", ["a"]), ("feed", ["--stop", "x"]), ("show", ["--no", "x"]), ("la", [])]
+        for x in l { assert (try args(x.0, x.1)) is .Err(_) }
+        let names: Vec<str> = []
+        for c in cmds() {
+            assert !names.contains(c.name)
+            names.push(c.name.clone())
+        }
+        assert names.len() == 28
+    }
+}

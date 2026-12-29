@@ -34,24 +34,19 @@ jobs:
         working-directory: app
       - run: blood build --release -o ../galoa
         working-directory: app
-      - name: Solve, check and fetch Claude Code
+      - name: Command line, MCP and HTTP
         env:
           GALOA_DATA: ${{ github.workspace }}/data
+          GALOA_TOKEN: 0123456789abcdef0123
         run: |
-          mkdir out
-          ./galoa geometry solve porism/imo_ag_30.txt out 60 translated_imo_2000_p1
-          ./galoa geometry check out/*.json
-          ./galoa claude install 2>/dev/null
-          ./galoa claude status
-          echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./galoa mcp | grep -q lean_search
-          ./galoa web --no-browser > web.txt &
-          sleep 2
-          url=$(grep -o 'http://[^ ]*' web.txt)
-          curl -fsS "$url" | grep -q "New problem"
-          curl -fsS -d '{}' "${url}api/status" | grep -q claude
-          id=$(curl -fsS -d '{"problem":"Prove that 1 + 1 = 2."}' "${url}api/solve" | grep -o '[0-9]*')
+          ./galoa version
+          ./galoa status --json | grep -q '"version":"0.1.0"'
+          ./galoa voices | grep -q "Ngọc Linh"
+          (echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'; sleep 2) | ./galoa mcp | grep -q lean_search
+          ./galoa serve --port 8733 &
           sleep 3
-          curl -fsS -d "{\"id\":\"$id\"}" "${url}api/show" | grep '"state":"'
+          curl -fsS -H "Authorization: Bearer $GALOA_TOKEN" -d '{}' http://127.0.0.1:8733/v1/list | grep -q problems
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8733/v1)" = 401
           kill %1
       - uses: actions/upload-artifact@v7
         with:
@@ -77,28 +72,19 @@ jobs:
         working-directory: app
       - run: blood test
         working-directory: porism
-      - name: Solve, check and fetch Claude Code
+      - name: Command line, MCP and HTTP
         env:
           GALOA_DATA: ${{ github.workspace }}\data
+          GALOA_TOKEN: 0123456789abcdef0123
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          mkdir out | Out-Null
-          ./galoa.exe geometry solve porism/imo_ag_30.txt out 60 translated_imo_2000_p1
-          ./galoa.exe geometry check (Get-ChildItem out/*.json).FullName
-          ./galoa.exe claude install 2>$null
-          ./galoa.exe claude status
+          ./galoa.exe version
+          if (-not (./galoa.exe status --json | Select-String '"version":"0.1.0"')) { throw "status" }
           if (-not ('{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./galoa.exe mcp | Select-String lean_search)) { throw "mcp" }
-          $web = Start-Process ./galoa.exe -ArgumentList web, --no-browser -RedirectStandardOutput web.txt -PassThru
-          Start-Sleep 2
-          $url = (Select-String -Path web.txt -Pattern 'http://\S+').Matches[0].Value
-          if ((Invoke-WebRequest $url).Content -notmatch "New problem") { throw "page" }
-          Invoke-RestMethod "${url}api/status" -Method Post -Body '{}'
-          $id = (Invoke-RestMethod "${url}api/solve" -Method Post -Body '{"problem":"Prove that 1 + 1 = 2."}').id
+          $api = Start-Process ./galoa.exe -ArgumentList serve, --port, 8733 -PassThru
           Start-Sleep 3
-          $one = Invoke-RestMethod "${url}api/show" -Method Post -Body (@{ id = $id } | ConvertTo-Json)
-          "state: $($one.state)"
-          if ($one.state -match "^stopped$") { throw "solver" }
-          Stop-Process -Id $web.Id
+          Invoke-RestMethod http://127.0.0.1:8733/v1/list -Method Post -Body '{}' -Headers @{ Authorization = "Bearer $env:GALOA_TOKEN" }
+          Stop-Process -Id $api.Id
       - uses: actions/upload-artifact@v7
         if: always()
         with:
