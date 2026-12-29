@@ -1,0 +1,606 @@
+namespace galoa.flow
+
+pub struct Work {
+    pub server: galoa.lean.serve.Server
+    pub exe: str
+    pub model: str
+    pub effort: str
+    pub key: str
+    pub base: str
+    pub dir: str
+    pub problem: str
+    pub goal: str
+    pub claim: str
+    pub code: str
+    pub words: str
+    pub refuted: Map<str, str>
+    pub parent: Map<str, str>
+    pub doubted: Vec<str>
+    pub spent: u64
+    pub calls: u64
+    pub start: u64
+    pub until: u64
+}
+
+pub enum Kind {
+    State
+    Plan(str)
+    Deny(str)
+}
+
+struct Raws {
+    raw: galoa.lean.raw.Raw
+}
+
+pub fn Work.log(w: Work, who: str, text: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let s = (std.sys.Clock.now() - w.start) / 1000000000
+    let line = "[${s}s] $who: $text"
+    std.sys.Stdio.eprintln(line)
+    let path = galoa.host.join(w.dir, "log.txt")
+    let had = std.sys.Fs.read_text(path) ?? ""
+    std.sys.write_text(path, "$had$line\n") ?? ()
+}
+
+priv fn save(w: Work) needs { std.sys.Fs } {
+    std.sys.write_text(galoa.host.join(w.dir, "code.lean"), w.code) ?? ()
+    std.sys.write_text(galoa.host.join(w.dir, "claim.lean"), w.claim) ?? ()
+    std.sys.write_text(galoa.host.join(w.dir, "words.txt"), w.words) ?? ()
+}
+
+priv fn late(w: Work) -> bool needs { std.sys.Clock } { std.sys.Clock.now() > w.until }
+
+pub fn Work.ask(mut w: Work, who: str, system: str, talk: Vec<galoa.agent.Entry>, effort: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+    let why = ""
+    for turn in 0..4 {
+        if late(w) { fail galoa.host.Bad { why: "OUT_OF_TIME" } }
+        if turn > 0 { std.sys.Clock.sleep(std.time.millis(5000)) }
+        let q = galoa.claude.Question { system: system.clone(), text: galoa.agent.script(talk), model: w.model.clone(), effort: effort.clone(), key: w.key.clone(), base: w.base.clone(), door: "", seconds: 900 }
+        w.calls += 1
+        match try galoa.claude.ask(w.exe, q, { _ => true }) {
+            .Ok(r) => {
+                w.spent += r.tokens
+                w.log(who, "answered, ${r.tokens} tokens")
+                return r.text.clone()
+            }
+            .Err(e) => {
+                why = e.why.clone()
+                w.log(who, "no answer: $why")
+            }
+        }
+    }
+    fail galoa.host.Bad { why }
+}
+
+priv fn raw_of(mut w: Work, code: str) -> galoa.lean.raw.Raw needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let c = w.server.check(code, true)?
+    let why = if c.raw is .None { c.say(5000) } else { "" }
+    let .Some(r) = move c.raw else { fail galoa.host.Bad { why } }
+    r.sound()?
+    r
+}
+
+pub fn Work.holes(mut w: Work) -> Vec<str> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let code = w.code.clone()
+    raw_of(mut w, code)?.open()
+}
+
+priv fn stated(w: Work, r: galoa.lean.raw.Raw, base: galoa.lean.raw.Raw, name: str) fails { galoa.host.Bad } {
+    galoa.lean.raw.same_claim(base, r, w.goal)?
+    galoa.lean.raw.same_claim(base, r, name)?
+}
+
+priv fn tail(sig: str) -> str {
+    let i = sig.find(" ") ?? sig.len()
+    porism.text.cut(sig, i, sig.len()).trim()
+}
+
+priv fn judge(mut w: Work, kind: Kind, said: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    match kind {
+        .State => {
+            let code = galoa.flow.slot.code_in(said)?
+            let r = raw_of(mut w, code)?
+            let .Some(i) = r.find("goal") else { fail galoa.host.Bad { why: "the file must end with `theorem goal`" } }
+            if r.decls[i].kind != "theorem" { fail galoa.host.Bad { why: "`goal` must be a theorem" } }
+            let open = r.open()
+            if open.len() != 1 || open[0] != "goal" { fail galoa.host.Bad { why: "exactly one `sorry` is expected, as the proof of `goal`" } }
+            code
+        }
+        .Plan(name) => {
+            let no = galoa.flow.slot.one(said, "false")
+            if !no.is_empty() {
+                if w.doubted.contains(name) { fail galoa.host.Bad { why: galoa.prompts.UNCONFIRMED } }
+                return "<false>$no"
+            }
+            let b = galoa.flow.slot.code_in(said)?
+            let now = w.code.clone()
+            let base = raw_of(mut w, now)?
+            let code = galoa.flow.slot.slot(now, base, name)?.with(b)
+            for _ in 0..2 {
+                let c = w.server.check(code, false)?
+                if c.ok { break }
+                let bad: Vec<i64> = []
+                for m in c.msgs { if m.level == "error" { bad.push(m.line) } }
+                let .Some(softer) = galoa.flow.slot.soften(code, bad, name) else { fail galoa.host.Bad { why: c.say(5000) } }
+                code = softer.clone()
+            }
+            let r = raw_of(mut w, code)?
+            stated(w, r, base, name)?
+            let open = r.open()
+            if open.contains(name) { fail galoa.host.Bad { why: "`$name` itself must be proved from the lemmas, without `sorry`" } }
+            let was = base.open()
+            let sig = match base.find(name) { .Some(i) => tail(base.decls[i].sig), .None => "" }
+            for n in open {
+                if was.contains(n) { continue }
+                if r.find(n) is .Some(i) { if tail(r.decls[i].sig) == sig { fail galoa.host.Bad { why: "the lemma `$n` only repeats `$name`" } } }
+            }
+            let used = r.reach(name)
+            for i in 0..r.decls.len() { if used[i] && w.refuted.contains_str(r.decls[i].name) { fail galoa.host.Bad { why: "`${r.decls[i].name}` is false and must not be used" } } }
+            code
+        }
+        .Deny(name) => {
+            let l = galoa.flow.slot.tags(said, "lean")
+            if l.is_empty() { fail galoa.host.Bad { why: "your answer has no <lean> part" } }
+            let now = w.code.clone()
+            let code = "${now.trim_end()}\n\ntheorem goal_is_false : ¬ (type_of% @$name) := by\n${galoa.flow.slot.indent(l[l.len() - 1].text)}\n"
+            let r = raw_of(mut w, code)?
+            let .Some(i) = r.find("goal_is_false") else { fail galoa.host.Bad { why: "the theorem goal_is_false is missing" } }
+            if r.decls[i].axioms.contains("sorryAx") { fail galoa.host.Bad { why: "the proof of the negation must be complete, without `sorry`" } }
+            "false"
+        }
+    }
+}
+
+struct Got {
+    code: str
+    said: str
+}
+
+priv fn alike(s: str) -> str {
+    let out = ""
+    for c in s.chars() { if !std.text.is_whitespace(c) && !(c >= 48 && c <= 57) && out.len() < 600 { out.push_char(c) } }
+    out
+}
+
+priv fn press(mut w: Work, who: str, system: str, ask: str, kind: Kind, tries: u64) -> Option<Got> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+    let talk: Vec<galoa.agent.Entry> = [galoa.agent.Entry { user: true, text: ask.clone() }]
+    let last = ""
+    let times: u64 = 0
+    for _ in 0..tries {
+        let effort = w.effort.clone()
+        let said = w.ask(who, system, talk, effort)?
+        match try judge(mut w, kind, said) {
+            .Ok(code) => return .Some(Got { code: code.clone(), said })
+            .Err(e) => {
+                w.log("Lean", galoa.lean.check.brief(e.why, 700))
+                let key = alike(e.why)
+                times = if key == last { times + 1 } else { 1 }
+                last = key
+                if times > 2 { return .None }
+                talk.push(galoa.agent.Entry { user: false, text: said })
+                talk.push(galoa.agent.Entry { user: true, text: "This was not accepted:\n${e.why}\n\n${if times > 1 { galoa.prompts.SAME } else { "" }}Send the corrected answer in full, in the same form." })
+            }
+        }
+    }
+    .None
+}
+
+priv fn formal(mut w: Work) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+    let ask = galoa.prompts.formal(w.problem)
+    let notes = ""
+    for _ in 0..3 {
+        let .Some(got) = press(mut w, "Statement", galoa.prompts.STATE, "$ask$notes", .State, 6)? else { fail galoa.host.Bad { why: "NO_STATEMENT" } }
+        w.claim = got.code.clone()
+        w.code = got.code.clone()
+        save(w)
+        w.log("Statement", got.code)
+        let question = galoa.prompts.faithful(w.problem, w.claim)
+        let said = w.ask("Grader", galoa.prompts.GRADER, [galoa.agent.Entry { user: true, text: question }], "low")?
+        let from = said.find("{") ?? 0
+        let to = (said.rfind("}") ?? 0) + 1
+        let read: Option<porism.json.Json> = try porism.json.parse(if to > from { porism.text.cut(said, from, to) } else { "" })
+        let .Some(j) = move read else {
+            w.log("Grader", "unreadable verdict")
+            return
+        }
+        if j.get("says") is .Some(s) { w.log("Grader", s.string() ?? "") }
+        if j.get("ok") is .Some(b) && b is .Bool(true) {
+            w.log("Grader", "the statement matches the problem")
+            return
+        }
+        let issues = match j.get("issues") { .Some(l) => std.text.join(l.strings(), "\n- "), .None => "" }
+        w.log("Grader", "mismatch: $issues")
+        notes = "\n\nAn earlier version was:\n```lean\n${w.claim}\n```\nAn examiner found these mismatches; correct those that are real:\n- $issues"
+    }
+    w.log("Grader", "the examiner still objects; going on with the last version")
+}
+
+struct Trial {
+    from: i64
+    to: i64
+    hole: u64
+    tactic: str
+}
+
+priv fn spread(code: str, raw: galoa.lean.raw.Raw, holes: Vec<str>, tries: Vec<Vec<str>>, beats: u64, mut at: Vec<Trial>) -> str {
+    let lines = std.text.lines(code)
+    let out: Vec<str> = []
+    for k in 0..lines.len() {
+        for i in 0..holes.len() {
+            let .Some(n) = raw.find(holes[i]) else { continue }
+            if raw.decls[n].from != k.to_i64() + 1 { continue }
+            let part: Vec<str> = []
+            for x in k..std.num.min(raw.decls[n].to.to_u64(), lines.len()) { part.push(lines[x].clone()) }
+            let .Some(h) = galoa.flow.slot.head(std.text.join(part, "\n")) else { continue }
+            for j in 0..tries[i].len() {
+                let text = "${h.pre}set_option maxHeartbeats $beats in\ntheorem try_${i}_$j ${h.says} := by\n${galoa.flow.slot.indent(tries[i][j])}"
+                let from = out.len().to_i64() + 1
+                for l in std.text.lines(text) { out.push(l.clone()) }
+                at.push(Trial { from, to: out.len().to_i64(), hole: i, tactic: tries[i][j].clone() })
+                out.push("")
+            }
+        }
+        out.push(lines[k].clone())
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn hint(text: str) -> str {
+    let i = text.find("Try this:") ?? text.len()
+    if i == text.len() { return "" }
+    let s = porism.text.cut(text, i + 9, text.len()).trim()
+    if s.starts_with("[") { s = porism.text.cut(s, (s.find("]") ?? 0) + 1, s.len()) }
+    s.trim()
+}
+
+priv fn starts(error: str) -> str {
+    let out: Vec<str> = []
+    for l in std.text.lines(error) { if l.starts_with("- `") { out.push(galoa.lean.check.brief(l, 300)) } }
+    std.text.join(out, "\n")
+}
+
+priv fn facts(mut w: Work, name: str, says: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    let size: u64 = 0
+    for l in galoa.lean.library.related(if name == w.goal { w.problem } else { "" }, galoa.lean.plain(says), 50) {
+        let s = galoa.lean.check.brief(l, 240).replace("\n[cut]", "…")
+        size += s.len()
+        if size > 4000 { break }
+        out.push(s)
+    }
+    out
+}
+
+priv fn cited(facts: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for f in facts {
+        let w = porism.text.words(f)
+        if w.len() > 1 && (w[0] == "theorem" || w[0] == "lemma") && (try galoa.lean.guard(w[1])) is .Ok(_) { out.push(w[1].clone()) }
+    }
+    std.text.join(out, ", ")
+}
+
+priv fn put(mut w: Work, name: str, tactics: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let now = w.code.clone()
+    let base = raw_of(mut w, now)?
+    let s = galoa.flow.slot.slot(now, base, name)?
+    let .Some(block) = galoa.flow.slot.fit(s.decl, tactics) else { fail galoa.host.Bad { why: "`$name` has no statement" } }
+    let code = s.with(block)
+    let r = raw_of(mut w, code)?
+    stated(w, r, base, name)?
+    if r.open().contains(name) { fail galoa.host.Bad { why: "`sorry` is not allowed" } }
+    w.code = code.clone()
+    save(w)
+    code
+}
+
+priv fn automatic(mut w: Work, deep: bool, mut cuts: Map<str, str>) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+    let passes: u64 = 3
+    for pass in 0..passes {
+        if pass == 1 && !deep { continue }
+        let now = w.code.clone()
+        let base = raw_of(mut w, now)?
+        let holes = base.open()
+        if holes.is_empty() || late(w) { return }
+        let done: u64 = 0
+        let at: u64 = 0
+        let step: u64 = if pass == 0 { 5 } else if pass == 1 { 4 } else { 1 }
+        while at < holes.len() {
+            let some: Vec<str> = []
+            let tries: Vec<Vec<str>> = []
+            for i in at..std.num.min(at + step, holes.len()) {
+                let .Some(h) = galoa.flow.slot.head(galoa.flow.slot.slot(now, base, holes[i])?.decl) else { continue }
+                let t: Vec<str> = if pass == 0 { galoa.flow.slot.tactics(h.says) } else if pass == 1 { ["exact?"] } else { ["galoa_chain 10000 [${cited(facts(mut w, holes[i], h.says))}]"] }
+                tries.push(move t)
+                some.push(holes[i].clone())
+            }
+            at += step
+            let marks: Vec<Trial> = []
+            let code = spread(now, base, some, tries, if pass == 0 { 20000 } else if pass == 1 { 200000 } else { 0 }, mut marks)
+            let got: Option<galoa.lean.check.Check> = .None
+            match try w.server.check(code, false) {
+                .Ok(c) => { got = .Some(c.clone()) }
+                .Err(e) => w.log("Lean", e.why)
+            }
+            let .Some(c) = move got else { continue }
+            for i in 0..some.len() {
+                let found = false
+                for m in marks {
+                    if m.hole != i || found { continue }
+                    let bad = ""
+                    let better = ""
+                    for x in c.msgs {
+                        if x.line < m.from || x.line > m.to { continue }
+                        if x.level == "error" || x.text.contains("sorry") { bad = if x.text.is_empty() { "?" } else { x.text.clone() } } else if better.is_empty() { better = hint(x.text) }
+                    }
+                    if !bad.is_empty() {
+                        if pass == 2 { cuts.insert(some[i].clone(), starts(bad)) }
+                        continue
+                    }
+                    let use_it = if better.is_empty() { m.tactic.clone() } else { better }
+                    if (try put(mut w, some[i], use_it)) is .Ok(_) {
+                        found = true
+                        done += 1
+                    }
+                }
+            }
+        }
+        w.log("Lean", "pass ${pass + 1}: closed $done of ${holes.len()}")
+    }
+}
+
+priv fn deny(mut w: Work, name: str, why: str) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+    if w.doubted.contains(name) { return false }
+    w.log("Lean", "$name may be false: ${galoa.lean.check.brief(why, 400)}")
+    let ask = galoa.prompts.disprove(w.code, name, why)
+    let got = press(mut w, "Prover", galoa.prompts.PROVE, ask, .Deny(name.clone()), 3)?
+    if got is .Some(_) {
+        w.refuted.insert(name.clone(), why.clone())
+        w.log("Lean", "$name is false")
+        return true
+    }
+    w.doubted.push(name.clone())
+    false
+}
+
+priv fn mend(mut w: Work) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let bad: Vec<str> = []
+    for n in w.holes()? { if w.refuted.contains_str(n) { bad.push(n.clone()) } }
+    for n in bad {
+        if n == w.goal { fail galoa.host.Bad { why: "FALSE: ${w.refuted.lookup_str(n) ?? ""}" } }
+        let up = w.parent.lookup_str(n) ?? w.goal.clone()
+        let now = w.code.clone()
+        let base = raw_of(mut w, now)?
+        if base.find(up) is .None { up = w.goal.clone() }
+        let s = galoa.flow.slot.slot(now, base, up)?
+        let code = s.with(galoa.flow.slot.sorry(s.decl))
+        let r = raw_of(mut w, code)?
+        w.code = galoa.flow.slot.prune(code, r, w.goal, false)
+        save(w)
+    }
+}
+
+priv fn batch(mut w: Work) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+    let talk: Vec<galoa.agent.Entry> = []
+    for round in 0..3 {
+        let now = w.code.clone()
+        let base = raw_of(mut w, now)?
+        let holes = base.open()
+        if holes.is_empty() || late(w) { return }
+        let todo: Vec<str> = []
+        for h in holes { if todo.len() < 8 && !w.refuted.contains_str(h) { todo.push(h.clone()) } }
+        if todo.is_empty() { return }
+        if round == 0 { talk.push(galoa.agent.Entry { user: true, text: galoa.prompts.prove(galoa.flow.slot.brief(now, base, todo[todo.len() - 1]), std.text.join(todo, ", ")) }) }
+        let effort = w.effort.clone()
+        let said = w.ask("Prover", galoa.prompts.PROVE, talk, effort)?
+        for f in galoa.flow.slot.tags(said, "false") { if todo.contains(f.name) { if deny(mut w, f.name, f.text.trim())? { return } } }
+        let left = ""
+        let done: u64 = 0
+        let given = galoa.flow.slot.tags(said, "proof")
+        for n in todo {
+            let why = "no proof was given"
+            for p in given {
+                if p.name != n { continue }
+                match try put(mut w, n, p.text) {
+                    .Ok(_) => {
+                        why = ""
+                        done += 1
+                        break
+                    }
+                    .Err(e) => { why = galoa.lean.check.brief(e.why, 2500) }
+                }
+            }
+            if !why.is_empty() { left.push("`$n`:\n$why\n\n") }
+        }
+        w.log("Lean", "proofs accepted: $done of ${todo.len()}")
+        if left.is_empty() { talk = [] }
+        if left.is_empty() { return }
+        talk.push(galoa.agent.Entry { user: false, text: said })
+        talk.push(galoa.agent.Entry { user: true, text: "Everything else was accepted. These failed:\n\n${left}Send new proofs for these only, in the same form." })
+    }
+}
+
+priv fn plan(mut w: Work, name: str, tries: u64, more: str, cuts: Map<str, str>) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+    let now = w.code.clone()
+    let base = raw_of(mut w, now)?
+    let s = galoa.flow.slot.slot(now, base, name)?
+    let says = match galoa.flow.slot.head(s.decl) { .Some(h) => h.says.clone(), .None => "" }
+    let near = std.text.join(facts(mut w, name, says), "\n")
+    let hints = "${galoa.prompts.known(near)}${galoa.prompts.started(cuts.lookup_str(name) ?? "", name)}"
+    let top = name == w.goal && !w.problem.is_empty()
+    let ask = "${if top { "<problem>\n${w.problem}\n</problem>\n\n" } else { "" }}${galoa.prompts.outline(galoa.flow.slot.brief(now, base, name), hints, name, more, if top { galoa.prompts.SHAPE } else { "" })}"
+    let .Some(got) = press(mut w, "Planner $name", galoa.prompts.PLAN, ask, .Plan(name.clone()), tries)? else { return false }
+    if got.code.starts_with("<false>") {
+        let _ = deny(mut w, name, porism.text.cut(got.code, 7, got.code.len()))?
+        return true
+    }
+    let was = base.open()
+    w.code = got.code.clone()
+    let fresh = w.holes()?
+    for n in fresh { if !was.contains(n) { w.parent.insert(n.clone(), name.clone()) } }
+    if top { w.words = galoa.flow.slot.one(got.said, "proof") }
+    save(w)
+    w.log("Planner", "$name now rests on ${fresh.len()} open lemmas: ${std.text.join(fresh, ", ")}")
+    true
+}
+
+priv fn craft(mut w: Work, name: str, turns: u64) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+    let now = w.code.clone()
+    let base = raw_of(mut w, now)?
+    let s = galoa.flow.slot.slot(now, base, name)?
+    let talk: Vec<galoa.agent.Entry> = [galoa.agent.Entry { user: true, text: galoa.prompts.stuck(galoa.flow.slot.brief(now, base, name), name, s.decl) }]
+    let dry: u64 = 0
+    for turn in 0..turns {
+        let effort = w.effort.clone()
+        let said = w.ask("Craft $name", galoa.prompts.worker(), talk, effort)?
+        galoa.agent.put(mut talk, false, said)
+        let out = ""
+        let count: u64 = 0
+        for m in galoa.agent.written(said) {
+            if count == 6 { break }
+            count += 1
+            match m {
+                .Lean(b) | .Done(b) => {
+                    let whole = galoa.lean.plain(b).contains(name)
+                    let code = if whole { s.with(b) } else { "${s.before}\n\n$b" }
+                    let why = ""
+                    match try w.server.check(code, whole) {
+                        .Ok(c) => { why = c.say(5000) }
+                        .Err(e) => { why = e.why.clone() }
+                    }
+                    if whole {
+                        match try finish(mut w, base, name, code) {
+                            .Ok(_) => {
+                                w.log("Craft", "$name is proved")
+                                return true
+                            }
+                            .Err(e) => { why = e.why.clone() }
+                        }
+                    }
+                    w.log("Lean", galoa.lean.check.brief(why, 500))
+                    out.push("[lean]\n$why\n\n")
+                }
+                .Search(q) => {
+                    let l = galoa.lean.library.search(q, 14)
+                    dry = if l.is_empty() { dry + 1 } else { 0 }
+                    let said_back = if !l.is_empty() { std.text.join(l, "\n") } else if dry > 2 { galoa.prompts.DRY } else { "nothing found; try fewer or other words" }
+                    out.push("[search $q]\n$said_back\n\n")
+                }
+                .Read(n) => {
+                    let r = "not a name"
+                    if galoa.agent.name_like(n) {
+                        match try w.server.check("${s.before}\n\n#check @$n\n#print $n", false) {
+                            .Ok(c) => { r = c.say(3000) }
+                            .Err(e) => { r = e.why.clone() }
+                        }
+                    }
+                    out.push("[read $n]\n$r\n\n")
+                }
+                .Wrong(why) => {
+                    if deny(mut w, name, why)? { return true }
+                    out.push("${galoa.prompts.UNCONFIRMED}\n\n")
+                }
+            }
+        }
+        if count == 0 { out = galoa.prompts.NO_MOVE }
+        galoa.agent.put(mut talk, true, "${out.trim()}\n(${turns - turn - 1} turns left)")
+    }
+    false
+}
+
+priv fn finish(mut w: Work, base: galoa.lean.raw.Raw, name: str, code: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let r = raw_of(mut w, code)?
+    stated(w, r, base, name)?
+    let was = base.open()
+    for n in r.open() { if n == name || !was.contains(n) { fail galoa.host.Bad { why: "`$n` still contains `sorry`" } } }
+    w.code = code.clone()
+    save(w)
+}
+
+pub fn solve(mut w: Work) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+    if w.code.is_empty() { formal(mut w)? }
+    let cuts: Map<str, str> = Map.new()
+    automatic(mut w, false, mut cuts)?
+    let stuck: Map<str, u64> = Map.new()
+    for depth in 0..40 {
+        if late(w) { fail galoa.host.Bad { why: "OUT_OF_TIME" } }
+        mend(mut w)?
+        let holes = w.holes()?
+        if holes.is_empty() { return finished(mut w)? }
+        w.log("Flow", "round ${depth + 1}, open: ${std.text.join(holes, ", ")}")
+        let name = holes[0].clone()
+        let least = stuck.lookup_str(name) ?? 0
+        for h in holes { if (stuck.lookup_str(h) ?? 0) < least {
+            name = h.clone()
+            least = stuck.lookup_str(h) ?? 0
+        } }
+        stuck.insert(name.clone(), least + 1)
+        let lost = ""
+        for i in 0..w.refuted.len() {
+            let k = w.refuted.keys()[i].clone()
+            if (w.parent.lookup_str(k) ?? "") == name { lost.push("\n- $k: ${galoa.lean.check.brief(w.refuted.lookup_str(k) ?? "", 500)}") }
+        }
+        let more = if lost.is_empty() { "" } else { "\nAn earlier attempt used lemmas that are false; do not use them and do not repeat their mistake:$lost" }
+        if least % 2 == 0 { let _ = plan(mut w, name, if name == w.goal { 6 } else { 4 }, more, cuts)? } else { let _ = craft(mut w, name, 12)? }
+        mend(mut w)?
+        automatic(mut w, true, mut cuts)?
+        batch(mut w)?
+    }
+    fail galoa.host.Bad { why: "OPEN" }
+}
+
+priv fn finished(mut w: Work) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+    let now = w.code.clone()
+    let r = raw_of(mut w, now)?
+    let short = galoa.flow.slot.prune(now, r, w.goal, true)
+    if (try raw_of(mut w, short)) is .Ok(_) { w.code = short }
+    save(w)
+    w.server.stop()
+    w.log("Lean", "final check with a fresh process and kernel replay")
+    let claim = galoa.lean.check.fresh(w.claim)?
+    let .Some(base) = claim.raw else { fail galoa.host.Bad { why: claim.say(3000) } }
+    galoa.lean.check.accept(base, w.goal, w.code)?
+    w.log("Lean", "accepted: ${galoa.lean.tokens(w.code)} tokens, ${w.calls} calls, ${w.spent} AI tokens")
+}
+
+pub fn command(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if args.len() < 2 {
+        std.sys.Stdio.eprintln("usage: galoa solve PROBLEM.txt|CLAIM.lean DIR [MINUTES]")
+        return 2
+    }
+    match try begun(args) {
+        .Ok(_) => 0
+        .Err(e) => {
+            std.sys.Stdio.eprintln(e.why)
+            1
+        }
+    }
+}
+
+priv fn begun(args: Vec<str>) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+    let text = std.sys.Fs.read_text(args[0]) ?? ""
+    if text.trim().is_empty() { fail galoa.host.Bad { why: "cannot read ${args[0]}" } }
+    let dir = args[1].clone()
+    std.sys.Fs.make_dir_all(dir) catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
+    let model = galoa.claude.setting("claude_model")
+    if model.is_empty() { model = "opus" }
+    let lean = args[0].ends_with(".lean")
+    let code = std.sys.Fs.read_text(galoa.host.join(dir, "code.lean")) ?? ""
+    let claim = std.sys.Fs.read_text(galoa.host.join(dir, "claim.lean")) ?? ""
+    if lean && claim.is_empty() {
+        claim = galoa.lean.body(text)
+        code = claim.clone()
+    }
+    let now = std.sys.Clock.now()
+    let minutes = std.num.parse_u64(args.get_cloned(2) ?? "60") ?? 60
+    let w = Work { server: galoa.lean.serve.Server.new(), exe: galoa.claude.ready({ _ => () })?, effort: galoa.claude.effort(model), model, key: galoa.host.variable("GALOA_KEY"), base: galoa.host.variable("GALOA_BASE"), dir, problem: if lean { "" } else { text.trim() }, goal: "goal", claim, code, words: std.sys.Fs.read_text(galoa.host.join(args[1], "words.txt")) ?? "", refuted: Map.new(), parent: Map.new(), doubted: [], spent: 0, calls: 0, start: now, until: now + minutes * 60000000000 }
+    let r = try solve(mut w)
+    let Work { server, words, code: solution, .. } = move w
+    server.close()
+    match r {
+        .Ok(_) => {
+            if !words.is_empty() { std.sys.Stdio.write_out("$words\n\n") ?? () }
+            std.sys.Stdio.write_out("$solution\n") ?? ()
+        }
+        .Err(e) => fail galoa.host.Bad { why: "not solved: ${e.why}" }
+    }
+}

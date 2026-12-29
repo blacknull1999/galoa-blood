@@ -4,6 +4,7 @@ pub struct Decl {
     pub name: str
     pub kind: str
     pub sig: str
+    pub aux: bool
     pub levels: i64
     pub from: i64
     pub to: i64
@@ -63,7 +64,7 @@ pub fn read(from: str) -> Raw fails { galoa.host.Bad } {
             let value = whole(j, "value")
             let known = out.exps.len().to_i64()
             if kept < 0 || kept >= known || value >= known || text(j, "name").is_empty() { fail bad() }
-            out.decls.push(Decl { name: text(j, "name"), kind: text(j, "kind"), sig: text(j, "sig"), levels: whole(j, "levels"), from: whole(j, "from"), to: whole(j, "to"), kept: kept.to_u64(), value: if value < 0 { .None } else { .Some(value.to_u64()) }, types: list(j, "types"), values: list(j, "values"), axioms: list(j, "axioms") })
+            out.decls.push(Decl { name: text(j, "name"), kind: text(j, "kind"), sig: text(j, "sig"), aux: j.get("aux") is .Some(x) && x is .Bool(true), levels: whole(j, "levels"), from: whole(j, "from"), to: whole(j, "to"), kept: kept.to_u64(), value: if value < 0 { .None } else { .Some(value.to_u64()) }, types: list(j, "types"), values: list(j, "values"), axioms: list(j, "axioms") })
         }
     }
     if out.decls.is_empty() { fail bad() }
@@ -122,6 +123,47 @@ pub fn finished(r: Raw) fails { galoa.host.Bad } {
             if a != "propext" && a != "Classical.choice" && a != "Quot.sound" { fail galoa.host.Bad { why: "the axiom `$a` is not allowed" } }
         }
     }
+}
+
+pub fn Raw.owner(r: Raw, i: u64) -> Option<u64> {
+    if !r.decls[i].aux { return .Some(i) }
+    let name = r.decls[i].name.clone()
+    while (try name.rfind(".")) is .Ok(k) {
+        name = porism.text.cut(name, 0, k)
+        if r.find(name) is .Some(j) { if !r.decls[j].aux { return .Some(j) } }
+    }
+    .None
+}
+
+pub fn Raw.open(r: Raw) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..r.decls.len() {
+        if !r.decls[i].values.contains("sorryAx") && !r.decls[i].types.contains("sorryAx") { continue }
+        let name = match r.owner(i) { .Some(j) => r.decls[j].name.clone(), .None => r.decls[i].name.clone() }
+        if !out.contains(name) { out.push(name) }
+    }
+    out
+}
+
+pub fn Raw.reach(r: Raw, from: str) -> Vec<bool> {
+    let at: Map<str, u64> = Map.new()
+    for i in 0..r.decls.len() { at.insert(r.decls[i].name.clone(), i) }
+    let seen: Vec<bool> = Vec.filled(r.decls.len(), false)
+    let todo: Vec<str> = [from.clone()]
+    while !todo.is_empty() {
+        let n = todo.pop() ?? ""
+        let .Some(i) = at.lookup_str(n) else { continue }
+        if seen[i] { continue }
+        seen[i] = true
+        for t in r.decls[i].types { todo.push(t.clone()) }
+        for t in r.decls[i].values { todo.push(t.clone()) }
+        if r.owner(i) is .Some(j) { todo.push(r.decls[j].name.clone()) }
+    }
+    seen
+}
+
+pub fn Raw.sound(r: Raw) fails { galoa.host.Bad } {
+    for d in r.decls { for a in d.axioms { if a != "sorryAx" && a != "propext" && a != "Classical.choice" && a != "Quot.sound" { fail galoa.host.Bad { why: "the axiom `$a` is not allowed" } } } }
 }
 
 priv fn sample(shift: str, body: str, proof: str) -> str { "E\tC\tNat\t\nE\tB\t$shift\nE\tC\tf\t\nE\tA\t2\t1\nE\tF\t0\t3\nE\tN\t$body\nE\tN\t$proof\nD\t{\"name\":\"f\",\"kind\":\"def\",\"type\":0,\"value\":5,\"levels\":0,\"types\":[\"Nat\"],\"values\":[]}\nD\t{\"name\":\"goal\",\"kind\":\"theorem\",\"type\":4,\"value\":6,\"levels\":0,\"types\":[\"Nat\",\"f\"],\"values\":[],\"axioms\":[\"propext\"]}" }

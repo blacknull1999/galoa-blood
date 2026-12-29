@@ -1,0 +1,273 @@
+namespace galoa.flow.slot
+
+pub struct Head {
+    pub pre: str
+    pub says: str
+    pub end: u64
+}
+
+priv fn cut(s: str, from: u64, to: u64) -> str { porism.text.cut(s, from, to) }
+priv fn wordy(c: u8) -> bool { c >= 128 || std.text.is_ascii_alnum(c) || c == '_' || c == '.' }
+
+pub fn head(decl: str) -> Option<Head> {
+    let p = galoa.lean.plain(decl)
+    let key: u64 = p.len()
+    let after: u64 = 0
+    for k in ["theorem", "lemma"] {
+        let from: u64 = 0
+        while (try p.find_from(k, from)) is .Ok(i) {
+            let end = i + k.len()
+            if (i == 0 || !wordy(p.byte(i - 1))) && end < p.len() && porism.text.is_space(p.byte(end)) {
+                if i < key {
+                    key = i
+                    after = end
+                }
+                break
+            }
+            from = end
+        }
+    }
+    if key == p.len() { return .None }
+    let name = after
+    while name < p.len() && porism.text.is_space(p.byte(name)) { name += 1 }
+    while name < p.len() && !porism.text.is_space(p.byte(name)) && !"([{:".contains(cut(p, name, name + 1)) && !cut(p, name, std.num.min(name + 3, p.len())).starts_with("⦃") { name += 1 }
+    let deep: i64 = 0
+    let at = name
+    while at < p.len() {
+        let c = p.byte(at)
+        if c == '(' || c == '[' || c == '{' { deep += 1 }
+        if c == ')' || c == ']' || c == '}' { deep -= 1 }
+        if c == ':' && deep == 0 && at + 1 < p.len() && p.byte(at + 1) == '=' {
+            let pre = cut(p, 0, key).trim()
+            let kept = match try pre.rfind(" in") {
+                .Ok(i) => "${cut(pre, 0, i + 3)}\n"
+                .Err(_) => ""
+            }
+            return .Some(Head { pre: kept, says: cut(decl, name, at).trim_end(), end: at })
+        }
+        at += 1
+    }
+    .None
+}
+
+priv fn far(s: str) -> u64 {
+    let i: u64 = 0
+    while i < s.len() && porism.text.is_space(s.byte(i)) { i += 1 }
+    i
+}
+
+pub fn indent(text: str) -> str {
+    let t = text.replace("\r", "").trim_end()
+    while t.starts_with("\n") { t = cut(t, 1, t.len()) }
+    let bare = cut(t, far(t), t.len())
+    let by = bare.starts_with("by") && bare.len() > 2 && porism.text.is_space(bare.byte(2))
+    if by {
+        t = cut(bare, 2, bare.len())
+        while t.starts_with(" ") { t = cut(t, 1, t.len()) }
+        while t.starts_with("\n") { t = cut(t, 1, t.len()) }
+    }
+    let lines = std.text.lines(t)
+    let gap: u64 = 1000
+    let rest: u64 = 1000
+    for i in 0..lines.len() {
+        if lines[i].trim().is_empty() { continue }
+        gap = std.num.min(gap, far(lines[i]))
+        if i > 0 { rest = std.num.min(rest, far(lines[i])) }
+    }
+    if gap == 0 && by && rest < 1000 { gap = rest }
+    let out: Vec<str> = []
+    for i in 0..lines.len() {
+        let l = lines[i].clone()
+        if l.trim().is_empty() { out.push("") } else if i == 0 { out.push("  ${cut(l, far(l), l.len())}") } else { out.push("  ${cut(l, std.num.min(gap, far(l)), l.len())}") }
+    }
+    std.text.join(out, "\n")
+}
+
+pub fn fit(decl: str, tactics: str) -> Option<str> {
+    let .Some(h) = head(decl) else { return .None }
+    .Some("${cut(decl, 0, h.end).trim_end()} := by\n${indent(tactics)}")
+}
+
+pub struct Slot {
+    pub before: str
+    pub decl: str
+    pub after: str
+}
+
+pub fn slot(code: str, raw: galoa.lean.raw.Raw, name: str) -> Slot fails { galoa.host.Bad } {
+    let .Some(i) = raw.find(name) else { fail galoa.host.Bad { why: "`$name` not found" } }
+    let lines = std.text.lines(code)
+    let from = raw.decls[i].from
+    let to = std.num.min(raw.decls[i].to, lines.len().to_i64())
+    if from < 1 || from > to { fail galoa.host.Bad { why: "`$name` not found" } }
+    let parts: Vec<str> = ["", "", ""]
+    for k in 0..lines.len() {
+        let which: u64 = if k.to_i64() < from - 1 { 0 } else if k.to_i64() < to { 1 } else { 2 }
+        parts[which].push("${lines[k]}\n")
+    }
+    Slot { before: parts[0].trim_end(), decl: parts[1].trim_end(), after: parts[2].trim() }
+}
+
+pub fn Slot.with(s: Slot, block: str) -> str {
+    let out: Vec<str> = []
+    for p in [s.before.clone(), block.clone(), s.after.clone()] { if !p.trim().is_empty() { out.push(p.trim_end()) } }
+    std.text.join(out, "\n\n")
+}
+
+pub fn sorry(decl: str) -> str { match head(decl) { .Some(h) => "${cut(decl, 0, h.end).trim_end()} := by sorry", .None => decl.clone() } }
+
+pub fn brief(code: str, raw: galoa.lean.raw.Raw, last: str) -> str {
+    let lines = std.text.lines(code)
+    let end = match raw.find(last) { .Some(i) => std.num.min(raw.decls[i].to.to_u64(), lines.len()), .None => lines.len() }
+    let out: Vec<str> = []
+    for i in 0..end { out.push(lines[i].clone()) }
+    for d in raw.decls {
+        if d.aux || d.kind != "theorem" || d.from < 1 || d.to < d.from || d.to.to_u64() > end { continue }
+        if d.values.contains("sorryAx") { continue }
+        let part: Vec<str> = []
+        for k in d.from.to_u64() - 1..d.to.to_u64() { part.push(lines[k].clone()) }
+        let whole = std.text.join(part, "\n")
+        let .Some(h) = head(whole) else { continue }
+        for k in d.from.to_u64() - 1..d.to.to_u64() { out[k] = "" }
+        out[d.from.to_u64() - 1] = cut(whole, 0, h.end).trim_end()
+    }
+    squeeze(std.text.join(out, "\n"))
+}
+
+pub fn squeeze(text: str) -> str {
+    let s = text.clone()
+    while s.contains("\n\n\n") { s = s.replace("\n\n\n", "\n\n") }
+    s.trim()
+}
+
+pub fn prune(code: str, raw: galoa.lean.raw.Raw, goal: str, all: bool) -> str {
+    let lines = std.text.lines(code)
+    let used = raw.reach(goal)
+    for i in 0..raw.decls.len() {
+        let d: view galoa.lean.raw.Decl = raw.decls[i]
+        if used[i] || d.aux || d.kind != "theorem" || d.from < 1 || d.to.to_u64() > lines.len() { continue }
+        if !all && !d.values.contains("sorryAx") { continue }
+        for k in d.from.to_u64() - 1..d.to.to_u64() { lines[k] = "" }
+    }
+    squeeze(std.text.join(lines, "\n"))
+}
+
+priv fn starter(l: str) -> bool {
+    for k in ["theorem ", "lemma ", "private ", "protected ", "def ", "noncomputable ", "abbrev ", "/-", "@[", "open ", "namespace ", "end ", "section", "variable ", "set_option ", "structure ", "instance "] { if l.starts_with(k) { return true } }
+    false
+}
+
+pub fn soften(code: str, bad: Vec<i64>, keep: str) -> Option<str> {
+    let lines = std.text.lines(code)
+    let out: Vec<str> = []
+    let changed = false
+    let i: u64 = 0
+    while i < lines.len() {
+        let end = i + 1
+        while end < lines.len() && !starter(lines[end]) { end += 1 }
+        let hit = false
+        for b in bad { if b > i.to_i64() && b <= end.to_i64() { hit = true } }
+        let part: Vec<str> = []
+        for k in i..end { part.push(lines[k].clone()) }
+        let whole = std.text.join(part, "\n")
+        if hit {
+            let .Some(h) = head(whole) else { return .None }
+            let words = porism.text.words(cut(whole, whole.find("theorem ") ?? (whole.find("lemma ") ?? 0), whole.len()))
+            if words.len() < 2 || words[1] == keep { return .None }
+            whole = "${cut(whole, 0, h.end).trim_end()} := by sorry\n"
+            changed = true
+        }
+        out.push(whole)
+        i = end
+    }
+    if changed { .Some(std.text.join(out, "\n")) } else { .None }
+}
+
+test "keeps the good part of an answer" {
+    let code = "/-- a -/\ntheorem a : 1 = 1 := by\n  rfl\n\ntheorem b (x : ℕ) : x = 2 := by\n  simp\n\ntheorem goal : 1 = 1 := by\n  exact a"
+    assert soften(code, [6], "goal") == .Some("/-- a -/\ntheorem a : 1 = 1 := by\n  rfl\n\ntheorem b (x : ℕ) : x = 2 := by sorry\n\ntheorem goal : 1 = 1 := by\n  exact a")
+    assert soften(code, [9], "goal") is .None && soften(code, [1], "goal") is .None && soften(code, [], "goal") is .None
+}
+
+pub struct Tag {
+    pub name: str
+    pub text: str
+}
+
+pub fn tags(says: str, kind: str) -> Vec<Tag> {
+    let out: Vec<Tag> = []
+    let open = "<$kind"
+    let close = "</$kind>"
+    let at: u64 = 0
+    while (try says.find_from(open, at)) is .Ok(i) {
+        at = i + open.len()
+        if at >= says.len() || (says.byte(at) != '>' && says.byte(at) != ' ') { continue }
+        let j = says.find_from(">", at) ?? says.len()
+        let e = says.find_from(close, at) ?? says.len()
+        if j >= says.len() || e >= says.len() { break }
+        if j < e {
+            let named = cut(says, at, j)
+            let from = named.find("name=\"") ?? named.len()
+            let name = if from == named.len() { "" } else { cut(named, from + 6, named.find_from("\"", from + 6) ?? named.len()) }
+            out.push(Tag { name, text: cut(says, j + 1, e) })
+        }
+        at = e + close.len()
+    }
+    out
+}
+
+pub fn one(says: str, kind: str) -> str {
+    let l = tags(says, kind)
+    if l.is_empty() { "" } else { l[0].text.trim() }
+}
+
+pub fn code_in(says: str) -> str fails { galoa.host.Bad } {
+    let l = tags(says, "lean")
+    let c = if l.is_empty() { "" } else { galoa.lean.body(l[l.len() - 1].text) }
+    if c.trim().is_empty() { fail galoa.host.Bad { why: "your answer has no <lean> part" } }
+    c
+}
+
+pub fn tactics(says: str) -> Vec<str> {
+    let out: Vec<str> = ["intros; first | omega | positivity | linarith | nlinarith", "grind", "simp_all", "norm_num at *", "aesop"]
+    let vars: Vec<str> = []
+    let at: u64 = 0
+    while (try says.find_from(" : ℝ", at)) is .Ok(i) {
+        at = i + 3
+        let from = i
+        while from > 0 && says.byte(from - 1) != '(' && says.byte(from - 1) != '{' { from -= 1 }
+        for w in porism.text.words(cut(says, from, i)) {
+            let good = true
+            for c in w.chars() { if !std.text.is_alphanumeric(c) { good = false } }
+            if good && vars.len() < 4 && !vars.contains(w) { vars.push(w.clone()) }
+        }
+    }
+    let squares: Vec<str> = []
+    for i in 0..vars.len() {
+        squares.push("sq_nonneg ${vars[i]}")
+        for j in i + 1..vars.len() { squares.push("sq_nonneg (${vars[i]} - ${vars[j]})") }
+    }
+    if !squares.is_empty() { out.push("nlinarith [${std.text.join(squares, ", ")}]") }
+    if !vars.is_empty() && says.contains("/") { out.push("first | (field_simp; nlinarith) | (rw [div_le_iff₀ (by positivity)]; nlinarith) | (rw [le_div_iff₀ (by positivity)]; nlinarith)") }
+    out
+}
+
+test "finds the statement of a declaration" {
+    let .Some(h) = head("/-- theorem x := 1 -/\n@[simp] theorem a.b (x : ℕ := 3) (h : x = 1) :\n  x = 1 := by\n  simp") else {
+        assert false
+        return
+    }
+    assert h.says == " (x : ℕ := 3) (h : x = 1) :\n  x = 1" && h.pre == ""
+    let .Some(o) = head("open Real in\nlemma a : 1 = 1 := rfl") else { return }
+    assert o.pre == "open Real in\n"
+    assert head("def a := 1") is .None && head("theorem a") is .None
+    assert fit("theorem a : b := by sorry", "by\n    x\n      y") == .Some("theorem a : b := by\n  x\n    y")
+    assert fit("theorem a : b := sorry", "x\ny") == .Some("theorem a : b := by\n  x\n  y")
+}
+
+test "reads tagged answers" {
+    let l = tags("<proof name=\"a\">\n x\n</proof> <proofs> <proof name=\"b\">y</proof>", "proof")
+    assert l.len() == 2 && l[0].name == "a" && l[0].text == "\n x\n" && l[1].name == "b"
+    assert one("<false>no</false>", "false") == "no" && one("<false>no", "false") == ""
+    assert (try code_in("nothing")) is .Err(_) && (code_in("<lean>\nimport Mathlib\ntheorem x\n</lean>") ?? "") == "theorem x"
+}

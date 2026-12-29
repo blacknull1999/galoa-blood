@@ -11,9 +11,10 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
         }
         "claude" => galoa.claude.command(rest)
         "lean" => galoa.agent.command(rest)
+        "solve" => galoa.flow.command(rest)
         "ask" => galoa.claude.asked(rest)
         _ => {
-            std.sys.Stdio.eprintln("usage: galoa ask QUESTION | claude status | claude install | lean ... | geometry ...")
+            std.sys.Stdio.eprintln("usage: galoa solve PROBLEM.txt DIR [MINUTES] | ask QUESTION | claude status | claude install | lean ... | geometry ...")
             2
         }
     }

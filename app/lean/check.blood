@@ -17,7 +17,7 @@ pub fn home() -> str needs { std.sys.Env } {
     if own.is_empty() { galoa.host.join(galoa.host.home(), ".galoa-app") } else { own }
 }
 
-priv fn under(base: str, parts: Vec<str>) -> str {
+pub fn under(base: str, parts: Vec<str>) -> str {
     let out = base.clone()
     for p in parts { out = galoa.host.join(out, p) }
     out
@@ -45,14 +45,15 @@ pub fn header() -> str needs { std.sys.Env, std.sys.Fs } { if libs().is_empty() 
 
 priv fn tool() -> str needs { std.sys.Env } { galoa.host.join(home(), "tool") }
 
-priv fn put(path: str, text: str) needs { std.sys.Fs } fails { galoa.host.Bad } {
+pub fn put(path: str, text: str) needs { std.sys.Fs } fails { galoa.host.Bad } {
     std.sys.write_text(path, text) catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
 }
 
-priv fn run(dir: str, args: Vec<str>) -> std.sys.Output needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+pub fn command(dir: str, args: Vec<str>) -> std.sys.Command needs { std.sys.Env, std.sys.Fs } fails { galoa.host.Bad } {
     let .Some(lean) = exe() else { fail galoa.host.Bad { why: "NO_LEAN" } }
     let cmd = std.sys.command(lean)
-    for a in ["-M", "8192", "-j", "2"] { cmd.args.push(a.clone()) }
+    let most = galoa.host.variable("GALOA_LEAN_MEMORY")
+    for a in ["-M", if most.is_empty() { "12288" } else { most }, "-j", "2"] { cmd.args.push(a.clone()) }
     for a in args { cmd.args.push(a.clone()) }
     cmd.cwd = dir.clone()
     cmd.timeout_ns = 300000000000
@@ -65,13 +66,18 @@ priv fn run(dir: str, args: Vec<str>) -> std.sys.Output needs { std.sys.Env, std
     }
     env.push("LEAN_PATH=${std.text.join(path, if galoa.host.windows() { ";" } else { ":" })}")
     cmd.env = .Some(env)
+    cmd
+}
+
+priv fn run(dir: str, args: Vec<str>) -> std.sys.Output needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let cmd = command(dir, args)?
     match try std.sys.Process.run_status(cmd) {
         .Ok(o) => if o.timed_out { fail galoa.host.Bad { why: "TIMEOUT" } } else { o }
         .Err(e) => fail galoa.host.Bad { why: std.text.show(e) }
     }
 }
 
-priv fn brief(s: str, most: u64) -> str {
+pub fn brief(s: str, most: u64) -> str {
     let out = ""
     for c in s.trim().chars() {
         if out.len() >= most {
