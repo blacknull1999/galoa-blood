@@ -1,0 +1,556 @@
+namespace porism.check
+
+const TOLERANCE: f64 = 1.0e-40
+const SLOW: f64 = 1.0e-18
+const CROSSING: u64 = 20
+const DIAGRAMS: u64 = 2
+const MOVES: [f64; 8] = [0.05, 0.02, 0.01, 0.004, 0.001, 0.0002, 0.00002, 0.000002]
+
+@derive(Copy)
+struct Spot {
+    x: porism.real.Real
+    y: porism.real.Real
+}
+
+pub struct Report {
+    pub hypotheses: u64
+    pub deductions: u64
+    pub diagrams: u64
+}
+
+@derive(Copy)
+struct Segment {
+    a: u64
+    b: u64
+    c: porism.real.Real
+}
+
+struct Form {
+    system: porism.relation.System
+    terms: Vec<Segment>
+    constant: porism.real.Real
+}
+
+priv fn bad(why: str) -> porism.text.Bad { porism.text.Bad { why: why.clone() } }
+
+priv fn place(names: Vec<str>, name: str) -> Option<u64> {
+    for i in 0..names.len() { if names[i] == name { return .Some(i) } }
+    .None
+}
+
+priv fn form(t: porism.real.Tables, r: porism.relation.Relation, names: Vec<str>) -> Form fails { porism.text.Bad } {
+    let f = Form { system: r.system, terms: [], constant: porism.real.ZERO }
+    for term in r.terms {
+        let c = porism.real.Real.ratio(term.c.num, term.c.den)
+        match term.key {
+            .Pair(a, b) => {
+                let from = place(names, a) ?? std.u64.MAX
+                let to = place(names, b) ?? std.u64.MAX
+                if from == to || from == std.u64.MAX || to == std.u64.MAX { fail bad("no segment $a$b in the diagram") }
+                f.terms.push(Segment { a: from, b: to, c })
+            }
+            .Number(n) => {
+                if r.system != .Dir && n <= 1 { fail bad("no logarithm of $n") }
+                let unit = if r.system == .Dir { t.pi().times(porism.real.Real.ratio(1, 180)) } else { t.log(porism.real.Real.whole(n)) }
+                f.constant = f.constant.plus(c.times(unit))
+            }
+        }
+    }
+    f
+}
+
+priv fn renumbered(f: Form, to: Vec<u64>) -> Form {
+    let terms: Vec<Segment> = []
+    for s in f.terms { terms.push(Segment { a: to[s.a], b: to[s.b], c: s.c }) }
+    Form { system: f.system, terms: move terms, constant: f.constant }
+}
+
+priv fn measure(t: porism.real.Tables, f: Form, at: Vec<Spot>, first: u64, mut slope: Vec<porism.real.Real>) -> Option<porism.real.Real> {
+    let zero = porism.real.ZERO
+    let value = f.constant
+    for i in 0..slope.len() { slope[i] = zero }
+    let more = slope.len() > 0
+    let tiny = porism.real.Real.of(1.0e-120)
+    for s in f.terms {
+        let x = at[s.b].x.less(at[s.a].x)
+        let y = at[s.b].y.less(at[s.a].y)
+        let square = x.times(x).plus(y.times(y))
+        if square.below(tiny) { return .None }
+        let v = zero
+        let g = zero
+        let h = zero
+        match f.system {
+            .Dir => {
+                let i = if more { square.inverse() } else { zero }
+                v = t.atan2(y, x)
+                g = y.minus().times(i)
+                h = x.times(i)
+            }
+            .Log => {
+                let i = if more { square.inverse() } else { zero }
+                v = t.log(square).half()
+                g = x.times(i)
+                h = y.times(i)
+            }
+            .Len => {
+                let (length, i) = square.sqrt()
+                v = length
+                g = x.times(i)
+                h = y.times(i)
+            }
+            .Sqr => {
+                v = square
+                g = x.plus(x)
+                h = y.plus(y)
+            }
+        }
+        value = value.plus(s.c.times(v))
+        if more {
+            if s.a >= first {
+                let k = 2 * (s.a - first)
+                slope[k] = slope[k].less(s.c.times(g))
+                slope[k + 1] = slope[k + 1].less(s.c.times(h))
+            }
+            if s.b >= first {
+                let k = 2 * (s.b - first)
+                slope[k] = slope[k].plus(s.c.times(g))
+                slope[k + 1] = slope[k + 1].plus(s.c.times(h))
+            }
+        }
+    }
+    if f.system == .Dir {
+        let turns = (value.to_f64() / std.f64.PI).round()
+        value = value.less(t.pi().times(porism.real.Real.of(turns)))
+    }
+    .Some(value)
+}
+
+priv fn error(t: porism.real.Tables, f: Form, at: Vec<Spot>) -> f64 {
+    let none: Vec<porism.real.Real> = []
+    match measure(t, f, at, 0, mut none) {
+        .Some(x) => x.to_f64().abs()
+        .None => 1.0e9
+    }
+}
+
+pub struct Place {
+    pub name: str
+    pub x: f64
+    pub y: f64
+}
+
+pub fn holds(fact: porism.language.Fact, points: Vec<Place>) -> bool fails { porism.text.Bad } {
+    let t = porism.real.Tables.new()
+    let names: Vec<str> = []
+    let at: Vec<Spot> = []
+    for p in points {
+        names.push(p.name.clone())
+        at.push(Spot { x: porism.real.Real.of(p.x), y: porism.real.Real.of(p.y) })
+    }
+    for forms in porism.relation.statements(fact)? {
+        let near = false
+        for r in forms {
+            let f = form(t, r, names)?
+            if error(t, f, at) < 1.0e-7 { near = true }
+        }
+        if !near { return false }
+    }
+    true
+}
+
+struct Basis {
+    rows: Vec<Vec<porism.real.Real>>
+    targets: Vec<porism.real.Real>
+}
+
+priv fn dot(a: Vec<porism.real.Real>, b: Vec<porism.real.Real>) -> porism.real.Real {
+    let s = porism.real.ZERO
+    for i in 0..a.len() { s = s.plus(a[i].times(b[i])) }
+    s
+}
+
+priv fn add_row(mut basis: Basis, mut row: Vec<porism.real.Real>, start: porism.real.Real, dependent: f64) {
+    let value = start
+    let (size, _) = dot(row, row).sqrt()
+    for k in 0..basis.rows.len() {
+        let d = dot(row, basis.rows[k])
+        for i in 0..row.len() { row[i] = row[i].less(d.times(basis.rows[k][i])) }
+        value = value.less(d.times(basis.targets[k]))
+    }
+    let (length, inverse) = dot(row, row).sqrt()
+    if size.times(porism.real.Real.of(dependent)).below(length) {
+        let kept: Vec<porism.real.Real> = Vec.with_capacity(row.len())
+        for x in row { kept.push(x.times(inverse)) }
+        basis.rows.push(move kept)
+        basis.targets.push(value.times(inverse))
+    }
+}
+
+priv fn correct(t: porism.real.Tables, mut at: Vec<Spot>, forms: Vec<Form>, first: u64, many: u64) -> Option<f64> {
+    let start: Vec<Spot> = []
+    for i in 0..many { start.push(at[first + i]) }
+    let width = 2 * many
+    let zero = porism.real.ZERO
+    let slopes: Vec<Vec<porism.real.Real>> = []
+    for _ in 0..forms.len() { slopes.push(Vec.filled(width, zero)) }
+    let values: Vec<porism.real.Real> = Vec.filled(forms.len(), zero)
+    for dependent in [1.0e-25f64, 1.0e-3] {
+        for i in 0..many { at[first + i] = start[i] }
+        for round in 0..90 {
+            let size: f64 = 0.0
+            let lost = false
+            for k in 0..forms.len() {
+                match measure(t, forms[k], at, first, mut slopes[k]) {
+                    .Some(v) => {
+                        values[k] = v
+                        size = size.max(v.to_f64().abs())
+                    }
+                    .None => { lost = true }
+                }
+                if lost { break }
+            }
+            if lost { break }
+            if size < TOLERANCE / 1000.0 { return .Some(if round < 15 { TOLERANCE } else { SLOW }) }
+            if size > 3.0 || (round == 14 && size > 1.0e-6) { break }
+            let basis = Basis { rows: [], targets: [] }
+            for k in 0..forms.len() { add_row(mut basis, mut slopes[k], values[k], dependent) }
+            for k in 0..basis.rows.len() {
+                let by = basis.targets[k]
+                for i in 0..many {
+                    let p = at[first + i]
+                    at[first + i] = Spot { x: p.x.less(basis.rows[k][2 * i].times(by)), y: p.y.less(basis.rows[k][2 * i + 1].times(by)) }
+                }
+            }
+        }
+    }
+    .None
+}
+
+priv fn rank(t: porism.real.Tables, forms: Vec<Form>, at: Vec<Spot>) -> u64 {
+    let slope: Vec<porism.real.Real> = Vec.filled(2 * at.len(), porism.real.ZERO)
+    let basis = Basis { rows: [], targets: [] }
+    for f in forms {
+        if measure(t, f, at, 0, mut slope) is .Some(_) { add_row(mut basis, mut slope, porism.real.ZERO, 1.0e-10) }
+    }
+    basis.targets.len()
+}
+
+priv fn shake(mut seed: u64, at: Vec<Spot>, size: f64) -> Vec<Spot> {
+    let out: Vec<Spot> = Vec.with_capacity(at.len())
+    for p in at {
+        let r = size * (-2.0 * (1.0 - porism.field.unit(mut seed)).ln()).sqrt()
+        let turn = std.f64.TAU * porism.field.unit(mut seed)
+        out.push(Spot { x: p.x.plus(porism.real.Real.of(r * turn.cos())), y: p.y.plus(porism.real.Real.of(r * turn.sin())) })
+    }
+    out
+}
+
+priv fn flat(at: Vec<Spot>) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    for p in at { out.push((p.x.to_f64(), p.y.to_f64())) }
+    out
+}
+
+priv fn collapsed(before: Vec<Spot>, after: Vec<Spot>) -> bool {
+    let p = flat(before)
+    let q = flat(after)
+    for i in 0..p.len() {
+        for j in 0..i {
+            let was = (p[i].0 - p[j].0).hypot(p[i].1 - p[j].1)
+            if was > 1.0e-12 && (q[i].0 - q[j].0).hypot(q[i].1 - q[j].1) < was / 3.0 { return true }
+        }
+    }
+    false
+}
+
+priv fn orientations(at: Vec<Spot>) -> Vec<i64> {
+    let p = flat(at)
+    let out: Vec<i64> = []
+    for i in 0..p.len() {
+        for j in (i + 1)..p.len() {
+            for k in (j + 1)..p.len() {
+                let u = (p[j].0 - p[i].0) * (p[k].1 - p[i].1)
+                let v = (p[j].1 - p[i].1) * (p[k].0 - p[i].0)
+                let straight = (u - v).abs() <= 1.0e-9 * (u.abs() + v.abs())
+                out.push(if straight { 0 } else if u > v { 1 } else { -1 })
+            }
+        }
+    }
+    out
+}
+
+struct Checker {
+    t: porism.real.Tables
+    names: Vec<str>
+    base: Vec<Spot>
+    seed: u64
+    claims: Vec<porism.relation.Relation>
+    forms: Vec<Form>
+}
+
+struct Placed {
+    first: u64
+    many: u64
+    forms: Vec<Form>
+}
+
+priv fn items(j: porism.json.Json, key: str) -> Vec<porism.json.Json> {
+    let .Some(v) = j.get(key) else { return [] }
+    match v {
+        .List(l) => l.clone()
+        _ => []
+    }
+}
+
+priv fn claim_of(j: porism.json.Json) -> Option<porism.relation.Relation> {
+    let .Some(c) = j.get("claim") else { return .None }
+    porism.relation.Relation.from_json(c)
+}
+
+pub fn check(proof: porism.json.Json, statement: Option<str>, seed: u64) -> Report fails { porism.text.Bad } {
+    let .Some(words) = proof.get("problem") else { fail bad("the proof has no problem") }
+    let .Some(text) = words.string() else { fail bad("the proof has no problem") }
+    let problem = porism.language.parse(text)?
+    if statement is .Some(s) {
+        let asked = porism.language.parse(s)?
+        if asked.clauses.len() > problem.clauses.len() { fail bad("the proof is about another figure") }
+        for i in 0..asked.clauses.len() {
+            if problem.clauses[i] != asked.clauses[i] { fail bad("the proof is about another figure") }
+        }
+        if problem.goal != asked.goal { fail bad("the proof is about another goal") }
+    }
+    let .Some(points) = proof.get("points") else { fail bad("the proof has no diagram") }
+    let base: Vec<Spot> = []
+    for name in problem.points {
+        let at = items(points, name)
+        if at.len() < 2 { fail bad("the diagram has no point $name") }
+        let .Some(x) = at[0].number() else { fail bad("the diagram has no point $name") }
+        let .Some(y) = at[1].number() else { fail bad("the diagram has no point $name") }
+        base.push(Spot { x: porism.real.Real.of(x), y: porism.real.Real.of(y) })
+    }
+    let c = Checker { t: porism.real.Tables.new(), names: problem.points.clone(), base: move base, seed, claims: [], forms: [] }
+    run(mut c, proof, problem)?
+}
+
+priv fn run(mut c: Checker, proof: porism.json.Json, problem: porism.language.Problem) -> Report fails { porism.text.Bad } {
+    let .Some(goal) = problem.goal else { fail bad("nothing to prove") }
+    let report = Report { hypotheses: 0, deductions: 0, diagrams: 0 }
+    let given: Vec<porism.relation.Relation> = []
+    for fact in problem.facts() {
+        for forms in porism.relation.statements(fact)? {
+            for r in forms { given.push(r.clone()) }
+        }
+    }
+    if !(proof.get("steps") is .Some(_)) { fail bad("the proof has no steps") }
+    if !(proof.get("goal") is .Some(_)) { fail bad("the proof has no goal") }
+    let steps = items(proof, "steps")
+    for number in 0..steps.len() {
+        let .Some(claim) = claim_of(steps[number]) else { fail bad("step $number makes no claim") }
+        let shape = form(c.t, claim, c.names)?
+        let rule = match steps[number].get("rule") { .Some(r) => r.string() ?? "", .None => "" }
+        if rule == "given" {
+            let known = false
+            for r in given { if claim.same_as(r) { known = true } }
+            if !known { fail bad("step $number is not a hypothesis of the problem") }
+            report.hypotheses += 1
+        } else {
+            let premises: Vec<Form> = []
+            for part in items(steps[number], "premises") {
+                let r = combination(c, part, "step $number")?
+                premises.push(form(c.t, r, c.names)?)
+            }
+            if !follows(mut c, premises, shape) { fail bad("step $number does not follow from its premises") }
+            report.deductions += 1
+        }
+        c.claims.push(claim)
+        c.forms.push(shape)
+    }
+    let proved: Vec<porism.relation.Relation> = []
+    for part in items(proof, "goal") {
+        let r = combination(c, part, "the goal")?
+        c.forms.push(form(c.t, r, c.names)?)
+        proved.push(r)
+    }
+    for forms in porism.relation.statements(goal)? {
+        let there = false
+        for f in forms {
+            for r in proved { if r.same_as(f) { there = true } }
+        }
+        if !there { fail bad("the proof does not end with ${goal.show()}") }
+    }
+    let clauses = placed(c, problem)?
+    refine(mut c, clauses)?
+    for _ in 0..DIAGRAMS {
+        elsewhere(mut c, clauses)?
+        report.diagrams += 1
+    }
+    report
+}
+
+priv fn combination(c: Checker, part: porism.json.Json, where_: str) -> porism.relation.Relation fails { porism.text.Bad } {
+    let .Some(target) = claim_of(part) else { fail bad("${where_}: a premise makes no claim") }
+    let total: Vec<porism.relation.Term> = []
+    for origin in items(part, "from") {
+        let numbers: Vec<i64> = []
+        if origin is .List(l) {
+            for x in l {
+                let .Some(n) = x.int() else { fail bad("${where_}: a combination cannot be read") }
+                numbers.push(n)
+            }
+        }
+        if numbers.len() != 3 { fail bad("${where_}: a combination cannot be read") }
+        let index = numbers[0]
+        if index < 0 || index.to_u64() >= c.claims.len() { fail bad("${where_} uses claim $index before it is proved") }
+        let k = index.to_u64()
+        if c.claims[k].system != target.system { fail bad("${where_} mixes systems") }
+        let .Some(factor) = porism.relation.Fraction.of(numbers[1], numbers[2]) else { fail bad("${where_}: x/0") }
+        for t in c.claims[k].terms {
+            let .Some(x) = t.c.times(factor) else { fail bad("${where_}: numbers too large") }
+            total.push(porism.relation.Term { key: t.key.clone(), c: x })
+        }
+    }
+    let .Some(sum) = porism.relation.Relation.of(target.system, move total) else { fail bad("${where_}: numbers too large") }
+    if sum != target { fail bad("${where_}: the linear combination does not give the premise") }
+    target
+}
+
+priv fn follows(mut c: Checker, given: Vec<Form>, claimed: Form) -> bool {
+    let none = std.u64.MAX
+    let to: Vec<u64> = Vec.filled(c.names.len(), none)
+    let start: Vec<Spot> = []
+    for k in 0..(given.len() + 1) {
+        let count = if k < given.len() { given[k].terms.len() } else { claimed.terms.len() }
+        for i in 0..count {
+            let s = if k < given.len() { given[k].terms[i] } else { claimed.terms[i] }
+            for p in [s.a, s.b] {
+                if to[p] == none {
+                    to[p] = start.len()
+                    start.push(c.base[p])
+                }
+            }
+        }
+    }
+    let claim = renumbered(claimed, to)
+    let premises: Vec<Form> = []
+    for f in given { premises.push(renumbered(f, to)) }
+    let trials: u64 = 0
+    let here: u64 = none
+    for size in MOVES {
+        let agreed: u64 = 0
+        let wanted: u64 = 2
+        for _ in 0..(3 * CROSSING) {
+            trials += 1
+            let at = shake(mut c.seed, start, size)
+            let many = at.len()
+            let precision = correct(c.t, mut at, premises, 0, many) ?? 0.0
+            if precision == 0.0 || collapsed(start, at) {
+                if trials % 3 == 0 && agreed == 0 { break }
+                continue
+            }
+            if error(c.t, claim, at) >= precision { break }
+            agreed += 1
+            if agreed == 1 {
+                if here == none { here = rank(c.t, premises, start) }
+                if precision == SLOW || here < rank(c.t, premises, at) { wanted = CROSSING }
+            }
+            if agreed == wanted { return true }
+        }
+    }
+    false
+}
+
+priv fn placed(c: Checker, problem: porism.language.Problem) -> Vec<Placed> fails { porism.text.Bad } {
+    let out: Vec<Placed> = []
+    let first: u64 = 0
+    for clause in problem.clauses {
+        let kept: Vec<Form> = []
+        for fact in clause.facts() {
+            for either in porism.relation.statements(fact)? {
+                let best: Option<Form> = .None
+                let least = std.f64.INFINITY
+                for r in either {
+                    let f = form(c.t, r, c.names)?
+                    let e = error(c.t, f, c.base)
+                    if e < least {
+                        least = e
+                        best = .Some(f)
+                    }
+                }
+                if move best is .Some(f) { kept.push(f) }
+            }
+        }
+        let many = clause.points.len()
+        out.push(Placed { first, many, forms: move kept })
+        first += many
+    }
+    out
+}
+
+priv fn draw(t: porism.real.Tables, mut at: Vec<Spot>, clauses: Vec<Placed>) -> Option<f64> {
+    let precision = TOLERANCE
+    for c in clauses {
+        let .Some(p) = correct(t, mut at, c.forms, c.first, c.many) else { return .None }
+        precision = precision.max(p)
+    }
+    .Some(precision)
+}
+
+priv fn refine(mut c: Checker, clauses: Vec<Placed>) fails { porism.text.Bad } {
+    let at = c.base.clone()
+    let good = draw(c.t, mut at, clauses) is .Some(_)
+    for i in 0..at.len() {
+        if !(at[i].x.less(c.base[i].x).to_f64().abs() <= 1.0e-5) || !(at[i].y.less(c.base[i].y).to_f64().abs() <= 1.0e-5) { good = false }
+    }
+    if !good { fail bad("the diagram does not satisfy the hypotheses") }
+    c.base = at
+}
+
+priv fn elsewhere(mut c: Checker, clauses: Vec<Placed>) fails { porism.text.Bad } {
+    let shape = orientations(c.base)
+    let failed = "no other diagram was found"
+    for size in MOVES {
+        for _ in 0..3 {
+            let at = shake(mut c.seed, c.base, size)
+            let .Some(precision) = draw(c.t, mut at, clauses) else { continue }
+            if orientations(at) != shape || collapsed(c.base, at) { continue }
+            let wrong = c.forms.len()
+            for i in 0..c.forms.len() {
+                if error(c.t, c.forms[i], at) >= precision {
+                    wrong = i
+                    break
+                }
+            }
+            if wrong == c.forms.len() { return }
+            failed = "claim $wrong fails"
+        }
+    }
+    fail bad("on fresh diagrams of the problem, $failed")
+}
+
+const EQUAL: str = r#"{"sys":"log","terms":[[1,"p","x"],[-1,"q","x"]]}"#
+const LINE: str = r#"{"sys":"dir","terms":[[1,"d","p"],[-1,"d","q"]]}"#
+
+priv fn right_angle(step: str, goal: str) -> porism.json.Json fails { porism.text.Bad } {
+    let head = r#"{"name":"a right angle","problem":"p q = segment p q; d = midpoint d p q; x = on_bline x p q ? coll d p q","points":{"p":[-1,0],"q":[1,0],"d":[0,0],"x":[0,3]},"steps":[{"rule":"given","premises":[],"claim":"#
+    let mid = r#"},{"rule":"given","premises":[],"claim":{"sys":"dir","terms":[[1,"d","p"],[-1,"p","q"]]}},{"rule":"given","premises":[],"claim":{"sys":"dir","terms":[[1,"d","q"],[-1,"p","q"]]}},{"rule":"any","claim":{"sys":"dir","terms":[[2,"p","q"],[-1,"p","x"],[-1,"q","x"]]},"premises":[{"claim":"#
+    let after = r#","from":[[0,1,1]]}]}"#
+    let last = r#"],"goal":[{"claim":"#
+    let from = r#","from":"#
+    let text = "$head$EQUAL$mid$EQUAL$after$step$last$LINE$from$goal}]}"
+    porism.json.parse(text)?
+}
+
+test "rejects equal sines at a right angle" {
+    let good = check(right_angle("", "[[1,1,1],[2,-1,1]]")?, .None, 0)?
+    assert good.hypotheses == 3 && good.deductions == 1 && good.diagrams == 2
+    let open = r#",{"rule":"any","claim":"#
+    let mid = r#","premises":[{"claim":{"sys":"dir","terms":[[1,"d","p"],[1,"d","q"],[-1,"p","x"],[-1,"q","x"]]},"from":[[1,1,1],[2,1,1],[3,1,1]]},{"claim":"#
+    let end = r#","from":[[0,1,1]]}]}"#
+    let wrong = right_angle("$open$LINE$mid$EQUAL$end", "[[4,1,1]]")?
+    for seed in 0..5 {
+        match try check(wrong, .None, seed) {
+            .Ok(_) => { assert false }
+            .Err(e) => { assert e.why.contains("step 4 does not follow") }
+        }
+    }
+}

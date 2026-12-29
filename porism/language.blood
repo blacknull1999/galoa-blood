@@ -1,0 +1,215 @@
+namespace porism.language
+
+@derive(Eq)
+pub struct Fact {
+    pub predicate: str
+    pub args: Vec<str>
+    pub numbers: Vec<i64>
+}
+
+@derive(Eq)
+pub struct Call {
+    pub name: str
+    pub args: Vec<str>
+}
+
+@derive(Eq)
+pub struct Clause {
+    pub points: Vec<str>
+    pub calls: Vec<Call>
+}
+
+pub struct Problem {
+    pub clauses: Vec<Clause>
+    pub goal: Option<Fact>
+    pub points: Vec<str>
+}
+
+priv fn is_number(param: str) -> bool {
+    for i in 0..param.len() {
+        if param.byte(i) < 'A' || param.byte(i) > 'Z' { return false }
+    }
+    true
+}
+
+priv fn all_digits(w: str) -> bool {
+    for i in 0..w.len() {
+        if w.byte(i) < '0' || w.byte(i) > '9' { return false }
+    }
+    true
+}
+
+pub fn Fact.show(f: Fact) -> str {
+    let out = "${f.predicate} ${std.text.join(f.args, " ")}"
+    for n in f.numbers { out.push(" $n") }
+    out
+}
+
+pub fn Call.show(c: Call) -> str { "${c.name} ${std.text.join(c.args, " ")}" }
+
+pub fn Clause.show(c: Clause) -> str {
+    let calls: Vec<str> = [x.show() for x in c.calls]
+    "${std.text.join(c.points, " ")} = ${std.text.join(calls, ", ")}"
+}
+
+pub fn Problem.show(p: Problem) -> str {
+    let clauses: Vec<str> = [c.show() for c in p.clauses]
+    let out = std.text.join(clauses, "; ")
+    if p.goal is .Some(g) { out.push(" ? ${g.show()}") }
+    out
+}
+
+pub fn Call.params(c: Call) -> Vec<str> {
+    match porism.defs.find(c.name) {
+        .Some(d) => d.params.split(" ")
+        .None => []
+    }
+}
+
+pub fn Call.value(c: Call, param: str) -> Option<str> {
+    let params = c.params()
+    for i in 0..params.len() {
+        if params[i] == param { return c.args.get_cloned(i) }
+    }
+    .None
+}
+
+pub fn Call.facts(c: Call) -> Vec<Fact> {
+    let out: Vec<Fact> = []
+    let .Some(d) = porism.defs.find(c.name) else { return out }
+    for text in d.facts.split(", ") {
+        if text.is_empty() { continue }
+        let words = text.split(" ")
+        let args: Vec<str> = []
+        let numbers: Vec<i64> = []
+        for i in 1..words.len() {
+            let value = c.value(words[i]) ?? words[i].clone()
+            if is_number(words[i]) || all_digits(words[i]) {
+                numbers.push(std.num.parse_i64(value) ?? 0)
+            } else {
+                args.push(value)
+            }
+        }
+        out.push(Fact { predicate: words[0].clone(), args: move args, numbers: move numbers })
+    }
+    out
+}
+
+pub fn Clause.facts(c: Clause) -> Vec<Fact> {
+    let out: Vec<Fact> = []
+    for x in c.calls { out.append_move(x.facts()) }
+    out
+}
+
+pub fn Problem.facts(p: Problem) -> Vec<Fact> {
+    let out: Vec<Fact> = []
+    for c in p.clauses { out.append_move(c.facts()) }
+    out
+}
+
+pub fn parse(text: str) -> Problem fails { porism.text.Bad } {
+    let (body, goal) = porism.text.split_once(text, "?") ?? (text.clone(), "")
+    let p = Problem { clauses: [], goal: .None, points: [] }
+    for piece in body.split(";") {
+        let chunk = piece.trim()
+        if chunk.is_empty() { continue }
+        let (left, right) = porism.text.split_once(chunk, "=") ?? (chunk.clone(), "")
+        let points: Vec<str> = []
+        for w in porism.text.words(left) { points.push(w.split("@")[0].clone()) }
+        if right.is_empty() || points.is_empty() {
+            fail porism.text.Bad { why: "expected 'points = construction': $chunk" }
+        }
+        for point in points {
+            if p.points.contains(point) { fail porism.text.Bad { why: "point defined twice: $point" } }
+            p.points.push(point.clone())
+        }
+        let calls: Vec<Call> = []
+        for c in right.split(",") { calls.push(call(c, points, p.points)?) }
+        p.clauses.push(Clause { points: move points, calls: move calls })
+    }
+    let words = porism.text.words(goal)
+    if words.len() > 0 {
+        let predicate = match words[0] {
+            "simtrir" => "simtri"
+            "contrir" => "contri"
+            _ => words[0].clone()
+        }
+        let args: Vec<str> = []
+        let numbers: Vec<i64> = []
+        for i in 1..words.len() {
+            if p.points.contains(words[i]) {
+                args.push(words[i].clone())
+            } else {
+                let number: Option<i64> = try std.num.parse_i64(words[i])
+                let .Some(n) = number else { fail porism.text.Bad { why: "unknown point: ${words[i]}" } }
+                numbers.push(n)
+            }
+        }
+        p.goal = .Some(Fact { predicate: move predicate, args: move args, numbers: move numbers })
+    }
+    p
+}
+
+priv fn call(text: str, new: Vec<str>, known: Vec<str>) -> Call fails { porism.text.Bad } {
+    let args = porism.text.words(text)
+    let name = args.get_cloned(0) ?? ""
+    let .Some(d) = porism.defs.find(name) else {
+        fail porism.text.Bad { why: "unknown construction: ${text.trim()}" }
+    }
+    let given: Vec<str> = []
+    for i in 1..args.len() { given.push(args[i].clone()) }
+    let params = d.params.split(" ")
+    let made = d.made.split(" ")
+    let full: Vec<str> = []
+    if given.len() + made.len() == params.len() && new.len() == made.len() {
+        let a: u64 = 0
+        let b: u64 = 0
+        for q in params {
+            if made.contains(q) {
+                full.push(new[a].clone())
+                a += 1
+            } else {
+                full.push(given[b].clone())
+                b += 1
+            }
+        }
+    } else {
+        full = given.clone()
+    }
+    if full.len() != params.len() {
+        fail porism.text.Bad { why: "${d.name} takes ${params.len()} arguments: ${text.trim()}" }
+    }
+    for i in 0..params.len() {
+        if !is_number(params[i]) && !known.contains(full[i]) {
+            fail porism.text.Bad { why: "unknown point: ${full[i]}" }
+        }
+    }
+    Call { name: d.name.clone(), args: move full }
+}
+
+pub fn read_problems(path: str, text: str) -> Vec<(str, str)> fails { porism.text.Bad } {
+    let lines: Vec<str> = []
+    for l in text.lines() {
+        let t = l.trim()
+        if !t.is_empty() && !t.starts_with("#") { lines.push(t) }
+    }
+    if lines.len() % 2 == 1 { fail porism.text.Bad { why: "$path: the last problem has a name and no text" } }
+    let out: Vec<(str, str)> = []
+    let i: u64 = 0
+    while i < lines.len() {
+        out.push((lines[i].clone(), lines[i + 1].clone()))
+        i += 2
+    }
+    out
+}
+
+test "reads a problem" {
+    let p = parse("a b c = triangle a b c; h = on_tline h b a c, on_tline h c a b ? perp a h b c")?
+    assert p.points.len() == 4 && p.facts().len() == 2
+    assert p.facts()[0].show() == "perp h b a c"
+    assert p.show() == "a b c = triangle a b c; h = on_tline h b a c, on_tline h c a b ? perp a h b c"
+    assert parse(p.show())?.show() == p.show()
+    for t in ["a = nothing a", "a a = segment a a", "a b = segment a b; c = midpoint c a z", "a b = segment a b ? cong a z"] {
+        assert (try parse(t)) is .Err(_)
+    }
+}

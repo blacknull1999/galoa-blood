@@ -1,0 +1,232 @@
+namespace porism.real
+
+@derive(Copy)
+pub struct Real {
+    m: [u64; 4]
+    exp: i64
+    neg: bool
+}
+
+pub const ZERO: Real = Real { m: [0, 0, 0, 0], exp: 0, neg: false }
+const STEPS: u64 = 512
+
+priv fn shift_right(m: [u64; 4], by: u64) -> [u64; 4] {
+    let words = by / 64
+    let bits = by % 64
+    let out: [u64; 4] = [0, 0, 0, 0]
+    let i: u64 = 0
+    while i + words < 4 {
+        out[i] = m[i + words] >> bits
+        if bits > 0 && i + words < 3 { out[i] |= m[i + words + 1] << (64 - bits) }
+        i += 1
+    }
+    out
+}
+
+priv fn shift_left(m: [u64; 4], by: u64) -> [u64; 4] {
+    let words = by / 64
+    let bits = by % 64
+    let out: [u64; 4] = [0, 0, 0, 0]
+    let i = words
+    while i < 4 {
+        out[i] = m[i - words] << bits
+        if bits > 0 && i > words { out[i] |= m[i - words - 1] >> (64 - bits) }
+        i += 1
+    }
+    out
+}
+
+priv fn normal(m: [u64; 4], exp: i64, neg: bool) -> Real {
+    let i: u64 = 4
+    while i > 0 && m[i - 1] == 0 { i -= 1 }
+    if i == 0 { return ZERO }
+    let zeros = (4 - i) * 64 + std.u64.leading_zeros(m[i - 1])
+    Real { m: shift_left(m, zeros), exp: exp - zeros.to_i64(), neg }
+}
+
+pub fn Real.is_zero(a: Real) -> bool { a.m[3] == 0 }
+
+pub fn Real.whole(x: i64) -> Real {
+    normal([0, 0, 0, (if x < 0 { -x } else { x }).to_u64()], 64, x < 0)
+}
+
+pub fn Real.ratio(p: i64, q: i64) -> Real {
+    if q == 1 { Real.whole(p) } else { Real.whole(p).times(Real.whole(q).inverse()) }
+}
+
+pub fn Real.of(x: f64) -> Real {
+    let bits = x.abs().to_bits()
+    let e = (bits >> 52).to_i64()
+    let f = bits & 0xFFFFFFFFFFFFF
+    if e == 0 { normal([0, 0, 0, f], 1 - 1075 + 64, x < 0.0) } else { normal([0, 0, 0, f | 0x10000000000000], e - 1075 + 64, x < 0.0) }
+}
+
+pub fn Real.to_f64(a: Real) -> f64 {
+    if a.is_zero() { return 0.0 }
+    let e = std.num.clamp(a.exp, -900, 900) - 64
+    let x = a.m[3].to_f64() * std.f64.from_bits((e + 1023).to_u64() << 52)
+    if a.neg { -x } else { x }
+}
+
+pub fn Real.abs(a: Real) -> Real { Real { neg: false, ..a } }
+
+pub fn Real.half(a: Real) -> Real { if a.is_zero() { a } else { Real { exp: a.exp - 1, ..a } } }
+
+pub fn Real.minus(a: Real) -> Real { Real { neg: !a.neg && !a.is_zero(), ..a } }
+
+priv fn less(a: Real, b: Real) -> bool {
+    if a.is_zero() || b.is_zero() { return a.is_zero() && !b.is_zero() }
+    if a.exp != b.exp { return a.exp < b.exp }
+    let i: u64 = 4
+    while i > 0 {
+        i -= 1
+        if a.m[i] != b.m[i] { return a.m[i] < b.m[i] }
+    }
+    false
+}
+
+pub fn Real.below(a: Real, other: Real) -> bool { less(a, other) }
+
+pub fn Real.plus(x: Real, y: Real) -> Real {
+    let swap = less(x, y)
+    let a = if swap { y } else { x }
+    let b = if swap { x } else { y }
+    if b.is_zero() || a.exp - b.exp >= 256 { return a }
+    let small = shift_right(b.m, (a.exp - b.exp).to_u64())
+    let m: [u64; 4] = [0, 0, 0, 0]
+    let carry = false
+    if a.neg == b.neg {
+        for i in 0..4 {
+            let (s, c) = std.u64.carrying_add(a.m[i], small[i], carry)
+            m[i] = s
+            carry = c
+        }
+        if !carry { return Real { m, ..a } }
+        let half = shift_right(m, 1)
+        half[3] |= 0x8000000000000000
+        return Real { m: half, exp: a.exp + 1, neg: a.neg }
+    }
+    for i in 0..4 {
+        let (s, c) = std.u64.borrowing_sub(a.m[i], small[i], carry)
+        m[i] = s
+        carry = c
+    }
+    normal(m, a.exp, a.neg)
+}
+
+pub fn Real.less(a: Real, b: Real) -> Real { a.plus(b.minus()) }
+
+pub fn Real.times(a: Real, b: Real) -> Real {
+    if a.is_zero() || b.is_zero() { return ZERO }
+    let w: [u64; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    for i in 0..4 {
+        let carry: u64 = 0
+        let j: u64 = if i < 2 { 2 - i } else { 0 }
+        while j < 4 {
+            let lo = a.m[i].wrapping_mul(b.m[j])
+            let hi = std.u64.mul_hi(a.m[i], b.m[j])
+            let (s, c) = std.u64.carrying_add(lo, w[i + j], false)
+            let (t, d) = std.u64.carrying_add(s, carry, false)
+            w[i + j] = t
+            carry = hi + (if c { 1 } else { 0 }) + (if d { 1 } else { 0 })
+            j += 1
+        }
+        w[i + 4] = carry
+    }
+    let m: [u64; 4] = [w[4], w[5], w[6], w[7]]
+    let exp = a.exp + b.exp
+    if m[3] >> 63 == 0 {
+        m = shift_left(m, 1)
+        m[0] |= w[3] >> 63
+        exp -= 1
+    }
+    Real { m, exp, neg: a.neg != b.neg }
+}
+
+pub fn Real.inverse(a: Real) -> Real {
+    if a.is_zero() { return ZERO }
+    let one = Real { exp: 0, neg: false, ..a }
+    let r = Real.of(1.0 / one.to_f64())
+    for _ in 0..3 { r = r.plus(r.times(Real.of(1.0).less(one.times(r)))) }
+    Real { exp: r.exp - a.exp, neg: a.neg, ..r }
+}
+
+pub fn Real.sqrt(a: Real) -> (Real, Real) {
+    if a.is_zero() || a.neg { return (ZERO, ZERO) }
+    let half = a.exp >> 1
+    let x = Real { exp: a.exp - 2 * half, ..a }
+    let r = Real.of(1.0 / x.to_f64().sqrt())
+    for _ in 0..3 { r = r.plus(r.times(Real.of(1.0).less(x.times(r).times(r))).half()) }
+    let root = x.times(r)
+    (Real { exp: root.exp + half, ..root }, Real { exp: r.exp - half, ..r })
+}
+
+pub struct Tables {
+    odd: Vec<Real>
+    ln: Vec<Real>
+    atan: Vec<Real>
+}
+
+priv fn series(t: Tables, z: Real, signs: bool) -> Real {
+    let zz = z.times(z)
+    let q = if signs { zz.minus() } else { zz }
+    let s = ZERO
+    let i: u64 = 14
+    while i > 0 {
+        i -= 1
+        s = t.odd[i].plus(q.times(s))
+    }
+    z.times(s)
+}
+
+pub fn Tables.new() -> Tables {
+    let t = Tables { odd: [], ln: [ZERO], atan: [ZERO] }
+    for i in 0i64..14 { t.odd.push(Real.ratio(1, 2 * i + 1)) }
+    let n = STEPS.to_i64()
+    for k in 0..n {
+        let up = series(t, Real.ratio(1, 2 * (n + k) + 1), false)
+        t.ln.push(t.ln[k.to_u64()].plus(up).plus(up))
+        let turn = series(t, Real.ratio(n, n * n + k * (k + 1)), true)
+        t.atan.push(t.atan[k.to_u64()].plus(turn))
+    }
+    t
+}
+
+pub fn Tables.pi(t: Tables) -> Real {
+    let quarter = t.atan[STEPS]
+    Real { exp: quarter.exp + 2, ..quarter }
+}
+
+pub fn Tables.log(t: Tables, a: Real) -> Real {
+    let m = Real { exp: 1, neg: false, ..a }
+    let k = ((m.to_f64() - 1.0) * STEPS.to_f64()).round().to_u64()
+    let c = Real.of(1.0 + k.to_f64() / STEPS.to_f64())
+    let near = series(t, m.less(c).times(m.plus(c).inverse()), false)
+    t.ln[STEPS].times(Real.of((a.exp - 1).to_f64())).plus(t.ln[k]).plus(near).plus(near)
+}
+
+pub fn Tables.atan2(t: Tables, y: Real, x: Real) -> Real {
+    let steep = x.below(y)
+    let small = if steep { x.abs() } else { y.abs() }
+    let large = if steep { y.abs() } else { x.abs() }
+    if large.is_zero() { return ZERO }
+    let k = (small.to_f64() / large.to_f64() * STEPS.to_f64()).round().to_u64()
+    let c = Real.of(k.to_f64() / STEPS.to_f64())
+    let z = small.less(c.times(large)).times(large.plus(c.times(small)).inverse())
+    let a = t.atan[k].plus(series(t, z, true))
+    if steep { a = t.atan[STEPS].plus(t.atan[STEPS]).less(a) }
+    if x.neg { a = t.pi().less(a) }
+    Real { neg: a.neg != y.neg, ..a }
+}
+
+test "sixty digits" {
+    let t = Tables.new()
+    let close = Real.of(1.0e-70)
+    let two = Real.whole(2)
+    let (root, inverse) = two.sqrt()
+    assert root.times(root).less(two).below(close) && root.times(inverse).less(Real.whole(1)).below(close)
+    assert t.log(Real.whole(6)).less(t.log(two)).less(t.log(Real.whole(3))).below(close)
+    assert t.atan2(Real.whole(1), Real.whole(-1)).less(t.pi().times(Real.ratio(3, 4))).below(close)
+    assert t.pi().to_f64() == std.f64.PI
+    assert Real.ratio(-1, 3).to_f64() == -1.0 / 3.0
+}

@@ -1,0 +1,225 @@
+namespace porism.json
+
+pub enum Json {
+    Null
+    Bool(bool)
+    Number(f64)
+    Text(str)
+    List(Vec<Json>)
+    Object(Vec<Entry>)
+}
+
+pub struct Entry {
+    pub key: str
+    pub value: Json
+}
+
+const DEEPEST: u64 = 64
+
+struct Reader {
+    s: Vec<u8>
+    at: u64
+}
+
+pub fn parse_all(text: str) -> Vec<Json> fails { porism.text.Bad } {
+    let bytes = std.bytes.of_str(text)
+    let r = Reader { s: move bytes, at: 0 }
+    let out: Vec<Json> = []
+    while peek(mut r) is .Some(_) { out.push(value(mut r, 0)?) }
+    out
+}
+
+pub fn parse(text: str) -> Json fails { porism.text.Bad } {
+    let all = parse_all(text)?
+    let n = all.len()
+    if n != 1 { fail porism.text.Bad { why: "expected one JSON value, found $n" } }
+    all.pop() ?? .Null
+}
+
+priv fn peek(mut r: Reader) -> Option<u8> {
+    while r.at < r.s.len() && r.s[r.at] != 11 && porism.text.is_space(r.s[r.at]) { r.at += 1 }
+    if r.at < r.s.len() { .Some(r.s[r.at]) } else { .None }
+}
+
+priv fn bad(r: Reader, what: str) -> porism.text.Bad {
+    porism.text.Bad { why: "not JSON: $what at byte ${r.at}" }
+}
+
+priv fn eat(mut r: Reader, c: u8) -> bool {
+    let there = (peek(mut r) ?? 0) == c
+    if there { r.at += 1 }
+    there
+}
+
+priv fn value(mut r: Reader, depth: u64) -> Json fails { porism.text.Bad } {
+    if depth > DEEPEST { fail bad(r, "too deep") }
+    match peek(mut r) ?? 0 {
+        '{' => {
+            r.at += 1
+            let out: Vec<Entry> = []
+            while !eat(mut r, '}') {
+                if out.len() > 0 && !eat(mut r, ',') { fail bad(r, "expected , or }") }
+                peek(mut r)
+                let key = text(mut r)?
+                if !eat(mut r, ':') { fail bad(r, "expected :") }
+                let v = value(mut r, depth + 1)?
+                out.push(Entry { key: move key, value: move v })
+            }
+            .Object(out)
+        }
+        '[' => {
+            r.at += 1
+            let out: Vec<Json> = []
+            while !eat(mut r, ']') {
+                if out.len() > 0 && !eat(mut r, ',') { fail bad(r, "expected , or ]") }
+                out.push(value(mut r, depth + 1)?)
+            }
+            .List(out)
+        }
+        '"' => .Text(text(mut r)?)
+        't' => word(mut r, "true", .Bool(true))?
+        'f' => word(mut r, "false", .Bool(false))?
+        'n' => word(mut r, "null", .Null)?
+        _ => number(mut r)?
+    }
+}
+
+priv fn word(mut r: Reader, w: str, move v: Json) -> Json fails { porism.text.Bad } {
+    for i in 0..w.len() {
+        if r.at + i >= r.s.len() || r.s[r.at + i] != w.byte(i) { fail bad(r, "unknown word") }
+    }
+    r.at += w.len()
+    v
+}
+
+priv fn numeric(c: u8) -> bool {
+    (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.' || c == 'e' || c == 'E'
+}
+
+priv fn number(mut r: Reader) -> Json fails { porism.text.Bad } {
+    let to = r.at
+    while to < r.s.len() && numeric(r.s[to]) { to += 1 }
+    match try std.num.parse_f64_bytes(r.s.view_of()[r.at..to]) {
+        .Ok(x) => {
+            r.at = to
+            .Number(x)
+        }
+        .Err(_) => fail bad(r, "expected a value")
+    }
+}
+
+priv fn text(mut r: Reader) -> str fails { porism.text.Bad } {
+    if r.at >= r.s.len() || r.s[r.at] != '"' { fail bad(r, "expected a string") }
+    r.at += 1
+    let out = std.bytes.Bytes.new()
+    while true {
+        if r.at >= r.s.len() { fail bad(r, "unfinished string") }
+        let c = r.s[r.at]
+        r.at += 1
+        if c == '"' { break }
+        if c != '\\' {
+            out.push_byte(c)
+            continue
+        }
+        let escaped: u8 = if r.at < r.s.len() { r.s[r.at] } else { 0 }
+        r.at += 1
+        match escaped {
+            'n' => out.push_byte('\n')
+            't' => out.push_byte('\t')
+            'r' => out.push_byte('\r')
+            'b' => out.push_byte(8)
+            'f' => out.push_byte(12)
+            'u' => out.push_str(std.text.from_scalar(unicode(mut r)?))
+            '"' | '\\' | '/' => out.push_byte(escaped)
+            _ => fail bad(r, "unknown escape")
+        }
+    }
+    match try out.to_str() {
+        .Ok(s) => s
+        .Err(_) => fail bad(r, "text is not UTF-8")
+    }
+}
+
+priv fn unit(mut r: Reader) -> Option<u32> {
+    if r.at + 4 > r.s.len() { return .None }
+    let x: u32 = 0
+    for i in 0..4 {
+        let d = std.num.digit_value(r.s[r.at + i])
+        if d >= 16 { return .None }
+        x = x * 16 + d.to_u32()
+    }
+    r.at += 4
+    .Some(x)
+}
+
+priv fn unicode(mut r: Reader) -> u32 fails { porism.text.Bad } {
+    let .Some(first) = unit(mut r) else { fail bad(r, "bad \\u") }
+    if first >= 0xdc00 && first < 0xe000 { return 0xfffd }
+    if first < 0xd800 || first >= 0xe000 { return first }
+    if r.at + 1 < r.s.len() && r.s[r.at] == '\\' && r.s[r.at + 1] == 'u' {
+        r.at += 2
+        if unit(mut r) is .Some(second) && second >= 0xdc00 && second < 0xe000 {
+            return 0x10000 + ((first - 0xd800) << 10) + (second - 0xdc00)
+        }
+    }
+    0xfffd
+}
+
+pub fn Json.get(j: Json, key: str) -> Option<view Json> {
+    match j {
+        .Object(items) => {
+            for i in 0..items.len() {
+                if items[i].key == key { return .Some(items[i].value) }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
+pub fn Json.string(j: Json) -> Option<str> {
+    match j { .Text(s) => .Some(s.clone()), _ => .None }
+}
+
+pub fn Json.number(j: Json) -> Option<f64> {
+    match j { .Number(x) => .Some(x), _ => .None }
+}
+
+pub fn Json.int(j: Json) -> Option<i64> {
+    match j {
+        .Number(x) => if x.trunc() == x && x.abs() < 9.0e15 { .Some(x.to_i64()) } else { .None }
+        _ => .None
+    }
+}
+
+pub fn Json.strings(j: Json) -> Vec<str> {
+    let out: Vec<str> = []
+    if j is .List(items) {
+        for x in items {
+            if x is .Text(s) { out.push(s.clone()) }
+        }
+    }
+    out
+}
+
+pub fn quote(s: str) -> str {
+    let out = "\""
+    for c in s.chars() {
+        let u: u32 = c
+        if u == 34 || u == 92 { out.push("\\") }
+        if u < 32 { out.push("\\u${std.text.fmt_hex_u64(u.to_u64(), 4)}") } else { out.push(std.text.from_scalar(u)) }
+    }
+    out.push("\"")
+    out
+}
+
+test "reads and refuses" {
+    let j = parse(r#" {"a": [1, -2.5e1, true, null], "b": "x\n\u00e9\ud83d\ude00/"} "#)?
+    assert (j.get("b") ?? j).string() == .Some("x\né😀/")
+    let .Some(a) = j.get("a") else { return }
+    assert a is .List(l) && l.len() == 4 && l[1].int() == .Some(-25)
+    for t in ["[1,", "{\"a\" 1}", "tru", "\"\\q\"", "1 2", ""] {
+        assert (try parse(t)) is .Err(_)
+    }
+    assert quote("a\"\n") == "\"a\\\"\\u000a\""
+}

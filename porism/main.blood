@@ -1,0 +1,29 @@
+namespace porism.main
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() < 2 || args[0] != "check" {
+        std.sys.Stdio.eprintln("usage: porism check PROOF.json...")
+        return 2
+    }
+    let failed: u8 = 0
+    for i in 1..args.len() {
+        let text = std.sys.Fs.read_text(args[i]) ?? ""
+        match try verdict(text) {
+            .Ok(r) => say("${args[i]} ${r.hypotheses} ${r.deductions} ${r.diagrams}\n")
+            .Err(e) => {
+                failed = 1
+                say("${args[i]} rejected: ${e.why}\n")
+            }
+        }
+    }
+    failed
+}
+
+priv fn say(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(s) ?? ()
+}
+
+priv fn verdict(text: str) -> porism.check.Report fails { porism.text.Bad } {
+    porism.check.check(porism.json.parse(text)?, .None, 0)?
+}

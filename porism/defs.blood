@@ -1,0 +1,228 @@
+namespace porism.defs
+
+@derive(Copy, Eq)
+pub enum Sketch {
+    Free
+    Quadrangle
+    Pentagon
+    Iso
+    Right
+    Risos
+    Equilateral
+    Triangle12
+    Trapezoid
+    Eqtrapezoid
+    Rtrapezoid
+    Eqquadrangle
+    Eqdia
+    Rectangle
+    Isquare
+    Square
+    Parallelogram
+    Shift
+    Eqtriangle
+    Nsquare
+    Psquare
+    Line
+    Opline
+    Pline
+    Tline
+    TangentAt
+    Bline
+    Aline
+    Bisector
+    Amirror
+    Sangle
+    Circle
+    Dia
+    Circum
+    Eqdistance
+    Aline2
+    Eqangle3
+    Apollonius
+    Eqangle2
+    Midpoint
+    Mirror
+    Reflect
+    Foot
+    Circumcentre
+    Orthocentre
+    Incentre
+    Excentre
+    Incentre2
+    Excentre2
+    Centroid
+    Ninepoints
+    Ll
+    Lp
+    Lt
+    Pp
+    Tt
+    Lc
+    Cc
+    Trisegment
+    Trisect
+    Tangent
+    Cctangent0
+    Cctangent
+    ThreePEq
+    TwoLOneC
+    E5128
+}
+
+pub struct Definition {
+    pub name: str
+    pub params: str
+    pub made: str
+    pub facts: str
+    pub sketch: Sketch
+}
+
+pub fn find(name: str) -> Option<Definition> {
+    match name {
+        "free" => .Some(Definition { name: "free", params: "a", made: "a", facts: "", sketch: .Free })
+        "segment" => .Some(Definition { name: "segment", params: "a b", made: "a b", facts: "", sketch: .Free })
+        "triangle" => .Some(Definition { name: "triangle", params: "a b c", made: "a b c", facts: "", sketch: .Free })
+        "quadrangle" => .Some(Definition { name: "quadrangle", params: "a b c d", made: "a b c d", facts: "", sketch: .Quadrangle })
+        "pentagon" => .Some(Definition { name: "pentagon", params: "a b c d e", made: "a b c d e", facts: "", sketch: .Pentagon })
+        "iso_triangle" => .Some(Definition { name: "iso_triangle", params: "a b c", made: "a b c", facts: "cong a b a c", sketch: .Iso })
+        "r_triangle" => .Some(Definition { name: "r_triangle", params: "a b c", made: "a b c", facts: "perp a b a c", sketch: .Right })
+        "risos" => .Some(Definition { name: "risos", params: "a b c", made: "a b c", facts: "perp a b a c, cong a b a c", sketch: .Risos })
+        "ieq_triangle" => .Some(Definition { name: "ieq_triangle", params: "a b c", made: "a b c", facts: "cong a b b c, cong b c c a", sketch: .Equilateral })
+        "triangle12" => .Some(Definition { name: "triangle12", params: "a b c", made: "a b c", facts: "rconst a b a c 1 2", sketch: .Triangle12 })
+        "trapezoid" => .Some(Definition { name: "trapezoid", params: "a b c d", made: "a b c d", facts: "para a b c d", sketch: .Trapezoid })
+        "eq_trapezoid" => .Some(Definition { name: "eq_trapezoid", params: "a b c d", made: "a b c d", facts: "para d c a b, cong d a b c", sketch: .Eqtrapezoid })
+        "iso_trapezoid" => .Some(Definition { name: "iso_trapezoid", params: "a b c d", made: "a b c d", facts: "para d c a b, cong d a b c", sketch: .Eqtrapezoid })
+        "r_trapezoid" => .Some(Definition { name: "r_trapezoid", params: "a b c d", made: "a b c d", facts: "para a b c d, perp a b a d", sketch: .Rtrapezoid })
+        "eq_quadrangle" => .Some(Definition { name: "eq_quadrangle", params: "a b c d", made: "a b c d", facts: "cong d a b c", sketch: .Eqquadrangle })
+        "eqdia_quadrangle" => .Some(Definition { name: "eqdia_quadrangle", params: "a b c d", made: "a b c d", facts: "cong d b a c", sketch: .Eqdia })
+        "rectangle" => .Some(Definition { name: "rectangle", params: "a b c d", made: "a b c d", facts: "perp a b b c, para a b c d, para a d b c", sketch: .Rectangle })
+        "isquare" => .Some(Definition { name: "isquare", params: "a b c d", made: "a b c d", facts: "perp a b b c, cong a b b c, para a b c d, para a d b c", sketch: .Isquare })
+        "square" => .Some(Definition { name: "square", params: "a b x y", made: "x y", facts: "perp a b b x, cong a b b x, para a b x y, para a y b x", sketch: .Square })
+        "parallelogram" => .Some(Definition { name: "parallelogram", params: "a b c x", made: "x", facts: "para a b c x, para a x b c", sketch: .Parallelogram })
+        "shift" => .Some(Definition { name: "shift", params: "x b c d", made: "x", facts: "cong x b c d, cong x c b d", sketch: .Shift })
+        "eq_triangle" => .Some(Definition { name: "eq_triangle", params: "x b c", made: "x", facts: "cong x b b c, cong b c c x", sketch: .Eqtriangle })
+        "nsquare" => .Some(Definition { name: "nsquare", params: "x a b", made: "x", facts: "cong x a a b, perp x a a b", sketch: .Nsquare })
+        "psquare" => .Some(Definition { name: "psquare", params: "x a b", made: "x", facts: "cong x a a b, perp x a a b", sketch: .Psquare })
+        "on_line" => .Some(Definition { name: "on_line", params: "x a b", made: "x", facts: "coll x a b", sketch: .Line })
+        "on_opline" => .Some(Definition { name: "on_opline", params: "x a b", made: "x", facts: "coll x a b", sketch: .Opline })
+        "on_pline" => .Some(Definition { name: "on_pline", params: "x a b c", made: "x", facts: "para x a b c", sketch: .Pline })
+        "on_tline" => .Some(Definition { name: "on_tline", params: "x a b c", made: "x", facts: "perp x a b c", sketch: .Tline })
+        "lc_tangent" => .Some(Definition { name: "lc_tangent", params: "x a o", made: "x", facts: "perp a x a o", sketch: .TangentAt })
+        "on_bline" => .Some(Definition { name: "on_bline", params: "x a b", made: "x", facts: "cong x a x b", sketch: .Bline })
+        "on_aline" => .Some(Definition { name: "on_aline", params: "x a b c d e", made: "x", facts: "eqangle a x a b d c d e", sketch: .Aline })
+        "angle_bisector" => .Some(Definition { name: "angle_bisector", params: "x a b c", made: "x", facts: "eqangle b a b x b x b c", sketch: .Bisector })
+        "angle_mirror" => .Some(Definition { name: "angle_mirror", params: "x a b c", made: "x", facts: "eqangle b a b c b c b x", sketch: .Amirror })
+        "s_angle" => .Some(Definition { name: "s_angle", params: "a b x Y", made: "x", facts: "aconst a b x Y", sketch: .Sangle })
+        "on_circle" => .Some(Definition { name: "on_circle", params: "x o a", made: "x", facts: "cong o x o a", sketch: .Circle })
+        "on_dia" => .Some(Definition { name: "on_dia", params: "x a b", made: "x", facts: "perp x a x b", sketch: .Dia })
+        "on_circum" => .Some(Definition { name: "on_circum", params: "x a b c", made: "x", facts: "cyclic a b c x", sketch: .Circum })
+        "eqdistance" => .Some(Definition { name: "eqdistance", params: "x a b c", made: "x", facts: "cong x a b c", sketch: .Eqdistance })
+        "eqratio6" => .Some(Definition { name: "eqratio6", params: "x a c e f g h", made: "x", facts: "eqratio a x c x e f g h", sketch: .Apollonius })
+        "on_aline2" => .Some(Definition { name: "on_aline2", params: "x a b c d e", made: "x", facts: "eqangle x a x b d c d e", sketch: .Aline2 })
+        "eqangle3" => .Some(Definition { name: "eqangle3", params: "x a b d e f", made: "x", facts: "eqangle x a x b d e d f", sketch: .Eqangle3 })
+        "eqangle2" => .Some(Definition { name: "eqangle2", params: "x a b c", made: "x", facts: "eqangle a b a x c x c b", sketch: .Eqangle2 })
+        "midpoint" => .Some(Definition { name: "midpoint", params: "x a b", made: "x", facts: "coll x a b, cong x a x b", sketch: .Midpoint })
+        "mirror" => .Some(Definition { name: "mirror", params: "x a b", made: "x", facts: "coll x a b, cong b a b x", sketch: .Mirror })
+        "reflect" => .Some(Definition { name: "reflect", params: "x a b c", made: "x", facts: "cong b a b x, cong c a c x", sketch: .Reflect })
+        "foot" => .Some(Definition { name: "foot", params: "x a b c", made: "x", facts: "perp x a b c, coll x b c", sketch: .Foot })
+        "circle" => .Some(Definition { name: "circle", params: "x a b c", made: "x", facts: "cong x a x b, cong x b x c", sketch: .Circumcentre })
+        "circumcenter" => .Some(Definition { name: "circumcenter", params: "x a b c", made: "x", facts: "cong x a x b, cong x b x c", sketch: .Circumcentre })
+        "orthocenter" => .Some(Definition { name: "orthocenter", params: "x a b c", made: "x", facts: "perp x a b c, perp x b c a, perp x c a b", sketch: .Orthocentre })
+        "incenter" => .Some(Definition { name: "incenter", params: "x a b c", made: "x", facts: "eqangle a b a x a x a c, eqangle c a c x c x c b, eqangle b c b x b x b a", sketch: .Incentre })
+        "excenter" => .Some(Definition { name: "excenter", params: "x a b c", made: "x", facts: "eqangle a b a x a x a c, eqangle c a c x c x c b, eqangle b c b x b x b a", sketch: .Excentre })
+        "incenter2" => .Some(Definition { name: "incenter2", params: "x y z i a b c", made: "x y z i", facts: "eqangle a b a i a i a c, eqangle c a c i c i c b, eqangle b c b i b i b a, coll x b c, perp i x b c, coll y c a, perp i y c a, coll z a b, perp i z a b, cong i x i y, cong i y i z", sketch: .Incentre2 })
+        "excenter2" => .Some(Definition { name: "excenter2", params: "x y z i a b c", made: "x y z i", facts: "eqangle a b a i a i a c, eqangle c a c i c i c b, eqangle b c b i b i b a, coll x b c, perp i x b c, coll y c a, perp i y c a, coll z a b, perp i z a b, cong i x i y, cong i y i z", sketch: .Excentre2 })
+        "centroid" => .Some(Definition { name: "centroid", params: "x y z i a b c", made: "x y z i", facts: "coll x b c, cong x b x c, coll y c a, cong y c y a, coll z a b, cong z a z b, coll a x i, coll b y i, coll c z i", sketch: .Centroid })
+        "ninepoints" => .Some(Definition { name: "ninepoints", params: "x y z i a b c", made: "x y z i", facts: "coll x b c, cong x b x c, coll y c a, cong y c y a, coll z a b, cong z a z b, cong i x i y, cong i y i z", sketch: .Ninepoints })
+        "intersection_ll" => .Some(Definition { name: "intersection_ll", params: "x a b c d", made: "x", facts: "coll x a b, coll x c d", sketch: .Ll })
+        "intersection_lp" => .Some(Definition { name: "intersection_lp", params: "x a b c m n", made: "x", facts: "coll x a b, para c x m n", sketch: .Lp })
+        "intersection_lt" => .Some(Definition { name: "intersection_lt", params: "x a b c d e", made: "x", facts: "coll x a b, perp x c d e", sketch: .Lt })
+        "intersection_pp" => .Some(Definition { name: "intersection_pp", params: "x a b c d e f", made: "x", facts: "para x a b c, para x d e f", sketch: .Pp })
+        "intersection_tt" => .Some(Definition { name: "intersection_tt", params: "x a b c d e f", made: "x", facts: "perp x a b c, perp x d e f", sketch: .Tt })
+        "intersection_lc" => .Some(Definition { name: "intersection_lc", params: "x a o b", made: "x", facts: "coll x a b, cong o b o x", sketch: .Lc })
+        "intersection_cc" => .Some(Definition { name: "intersection_cc", params: "x o w a", made: "x", facts: "cong o a o x, cong w a w x", sketch: .Cc })
+        "trisegment" => .Some(Definition { name: "trisegment", params: "x y a b", made: "x y", facts: "coll x a b, coll y a b, cong x a x y, cong y x y b", sketch: .Trisegment })
+        "trisect" => .Some(Definition { name: "trisect", params: "x y a b c", made: "x y", facts: "coll x a c, coll y a c, eqangle b a b x b x b y, eqangle b x b y b y b c", sketch: .Trisect })
+        "tangent" => .Some(Definition { name: "tangent", params: "x y a o b", made: "x y", facts: "cong o x o b, perp a x o x, cong o y o b, perp a y o y", sketch: .Tangent })
+        "cc_tangent0" => .Some(Definition { name: "cc_tangent0", params: "x y o a w b", made: "x y", facts: "cong o x o a, cong w y w b, perp x o x y, perp y w y x", sketch: .Cctangent0 })
+        "cc_tangent" => .Some(Definition { name: "cc_tangent", params: "x y z i o a w b", made: "x y z i", facts: "cong o x o a, cong w y w b, perp x o x y, perp y w y x, cong o z o a, cong w i w b, perp z o z i, perp i w i z", sketch: .Cctangent })
+        "3peq" => .Some(Definition { name: "3peq", params: "x y z a b c", made: "x y z", facts: "coll z b c, coll x a b, coll y a c, coll x y z, cong z x z y", sketch: .ThreePEq })
+        "2l1c" => .Some(Definition { name: "2l1c", params: "x y z i a b c o", made: "x y z i", facts: "coll x a c, coll y b c, cong o a o z, coll i o z, cong i x i y, cong i y i z, perp i x a c, perp i y b c", sketch: .TwoLOneC })
+        "e5128" => .Some(Definition { name: "e5128", params: "x y a b c d", made: "x y", facts: "cong c b c x, coll y a b, coll x y d, eqangle a b a d x a x y", sketch: .E5128 })
+        _ => .None
+    }
+}
+
+pub fn names() -> Vec<str> {
+    ["free",
+     "segment",
+     "triangle",
+     "quadrangle",
+     "pentagon",
+     "iso_triangle",
+     "r_triangle",
+     "risos",
+     "ieq_triangle",
+     "triangle12",
+     "trapezoid",
+     "eq_trapezoid",
+     "iso_trapezoid",
+     "r_trapezoid",
+     "eq_quadrangle",
+     "eqdia_quadrangle",
+     "rectangle",
+     "isquare",
+     "square",
+     "parallelogram",
+     "shift",
+     "eq_triangle",
+     "nsquare",
+     "psquare",
+     "on_line",
+     "on_opline",
+     "on_pline",
+     "on_tline",
+     "lc_tangent",
+     "on_bline",
+     "on_aline",
+     "angle_bisector",
+     "angle_mirror",
+     "s_angle",
+     "on_circle",
+     "on_dia",
+     "on_circum",
+     "eqdistance",
+     "eqratio6",
+     "on_aline2",
+     "eqangle3",
+     "eqangle2",
+     "midpoint",
+     "mirror",
+     "reflect",
+     "foot",
+     "circle",
+     "circumcenter",
+     "orthocenter",
+     "incenter",
+     "excenter",
+     "incenter2",
+     "excenter2",
+     "centroid",
+     "ninepoints",
+     "intersection_ll",
+     "intersection_lp",
+     "intersection_lt",
+     "intersection_pp",
+     "intersection_tt",
+     "intersection_lc",
+     "intersection_cc",
+     "trisegment",
+     "trisect",
+     "tangent",
+     "cc_tangent0",
+     "cc_tangent",
+     "3peq",
+     "2l1c",
+     "e5128"]
+}

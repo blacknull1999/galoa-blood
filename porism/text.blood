@@ -1,0 +1,68 @@
+namespace porism.text
+
+pub struct Bad {
+    pub why: str
+}
+
+pub fn words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let n = text.len()
+    while from < n {
+        while from < n && is_space(text.byte(from)) { from += 1 }
+        let to = from
+        while to < n && !is_space(text.byte(to)) { to += 1 }
+        if to > from { out.push(cut(text, from, to)) }
+        from = to
+    }
+    out
+}
+
+pub fn is_space(c: u8) -> bool { c == ' ' || (c >= 9 && c <= 13) }
+
+pub fn cut(text: str, from: u64, to: u64) -> str {
+    let part: view str = text[from..to]
+    part.to_owned()
+}
+
+pub fn split_once(text: str, by: str) -> Option<(str, str)> {
+    match try text.find(by) {
+        .Ok(at) => .Some((cut(text, 0, at), cut(text, at + by.len(), text.len())))
+        .Err(_) => .None
+    }
+}
+
+priv fn short(s: str) -> str {
+    if !s.contains(".") { return s.clone() }
+    let to = s.len()
+    while to > 0 && s.byte(to - 1) == '0' { to -= 1 }
+    if to > 0 && s.byte(to - 1) == '.' { to -= 1 }
+    cut(s, 0, to)
+}
+
+pub fn general(x: f64, asked: u64) -> str {
+    if x.is_nan() { return "nan" }
+    if x.is_infinite() { return if x > 0.0 { "inf" } else { "-inf" } }
+    let digits = std.num.max(asked, 1)
+    let e = std.text.fmt_f64_sci(x, digits - 1)
+    let (mantissa, power) = split_once(e, "e") ?? (e.clone(), "0")
+    let exponent = std.num.parse_i64(if power.starts_with("+") { cut(power, 1, power.len()) } else { power.clone() }) ?? 0
+    if exponent < -4 || exponent >= digits.to_i64() {
+        let sign = if exponent < 0 { "-" } else { "+" }
+        let size = if exponent < 0 { -exponent } else { exponent }
+        let pad = if size < 10 { "0" } else { "" }
+        return "${short(mantissa)}e$sign$pad$size"
+    }
+    short(std.text.fmt_f64_fixed_ties_even(x, (digits.to_i64() - 1 - exponent).to_u64()))
+}
+
+pub fn g17(x: f64) -> str { general(x, 17) }
+
+test "general matches %g" {
+    assert general(0.1, 17) == "0.10000000000000001"
+    assert general(1500000.0, 3) == "1.5e+06"
+    assert general(0.00001234, 3) == "1.23e-05"
+    assert general(0.0, 17) == "0"
+    assert general(-2.50, 6) == "-2.5"
+    assert general(123.0, 3) == "123"
+}

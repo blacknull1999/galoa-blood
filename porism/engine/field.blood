@@ -1,0 +1,102 @@
+namespace porism.field
+
+pub const P: u64 = 2305843009213693951
+
+pub fn add(a: u64, b: u64) -> u64 {
+    let s = a + b
+    if s >= P { s - P } else { s }
+}
+
+pub fn sub(a: u64, b: u64) -> u64 { if a >= b { a - b } else { a + P - b } }
+
+pub fn neg(a: u64) -> u64 { if a == 0 { 0 } else { P - a } }
+
+pub fn mul(a: u64, b: u64) -> u64 {
+    let lo = a.wrapping_mul(b)
+    let hi = std.u64.mul_hi(a, b)
+    let r = (lo & P) + ((hi << 3) | (lo >> 61))
+    if r >= P { r - P } else { r }
+}
+
+pub fn inv(a: u64) -> u64 {
+    let r: u64 = 1
+    let x = a
+    let e = P - 2
+    while e > 0 {
+        if e & 1 == 1 { r = mul(r, x) }
+        x = mul(x, x)
+        e >>= 1
+    }
+    r
+}
+
+pub fn whole(x: i64) -> u64 { if x >= 0 { x.to_u64() } else { P - (-x).to_u64() } }
+
+pub fn scale(a: u64, c: i64) -> u64 {
+    match c {
+        1 => a
+        -1 => neg(a)
+        2 => add(a, a)
+        -2 => neg(add(a, a))
+        _ => mul(a, whole(c))
+    }
+}
+
+pub fn to_frac(a: u64) -> Option<(i64, i64)> {
+    let bound: i64 = 1_000_000_000
+    let r0 = P.to_i64()
+    let r1 = a.to_i64()
+    let t0: i64 = 0
+    let t1: i64 = 1
+    while r1 > bound {
+        let q = r0 / r1
+        let r2 = r0 - q * r1
+        r0 = r1
+        r1 = r2
+        let t2 = t0 - q * t1
+        t0 = t1
+        t1 = t2
+    }
+    if t1 < 0 {
+        r1 = -r1
+        t1 = -t1
+    }
+    if t1 != 0 && t1 <= bound { .Some((r1, t1)) } else { .None }
+}
+
+pub fn mix(mut s: u64) -> u64 {
+    s = s.wrapping_add(0x9E3779B97F4A7C15)
+    let z = s
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9)
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB)
+    z ^ (z >> 31)
+}
+
+pub fn random(mut s: u64) -> u64 {
+    while true {
+        let r = mix(mut s) >> 3
+        if r < P && r != 0 { return r }
+    }
+    1
+}
+
+pub fn below(mut s: u64, n: u64) -> u64 { mix(mut s) % n }
+
+pub fn unit(mut s: u64) -> f64 { (mix(mut s) >> 11).to_f64() * (1.0 / 9007199254740992.0) }
+
+pub fn stream(seed: u64, kind: u64, i: u64) -> u64 {
+    let s = seed.wrapping_mul(0x2545F4914F6CDD1D).wrapping_add(kind)
+    let t = mix(mut s).wrapping_add(i.wrapping_mul(0xD6E8FEB86659FD93))
+    mix(mut t)
+}
+
+test "the field" {
+    let s: u64 = 7
+    for _ in 0..50 {
+        let a = random(mut s)
+        assert mul(a, inv(a)) == 1
+        assert add(a, neg(a)) == 0
+        assert scale(a, -3) == neg(add(a, add(a, a)))
+    }
+    assert to_frac(mul(whole(-22), inv(7))) == .Some((-22, 7))
+}

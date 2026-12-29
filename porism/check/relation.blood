@@ -1,0 +1,311 @@
+namespace porism.relation
+
+@derive(Copy, Eq)
+pub struct Fraction {
+    pub num: i64
+    pub den: i64
+}
+
+priv fn size(a: i64) -> i64 { if a < 0 { -a } else { a } }
+
+priv fn gcd(a: i64, b: i64) -> i64 {
+    let x = size(a)
+    let y = size(b)
+    while y != 0 {
+        let r = x % y
+        x = y
+        y = r
+    }
+    x
+}
+
+pub fn Fraction.of(num: i64, den: i64) -> Option<Fraction> {
+    if den == 0 || num == std.i64.MIN || den == std.i64.MIN { return .None }
+    let g = gcd(num, den) * (if den < 0 { -1 } else { 1 })
+    .Some(Fraction { num: num / g, den: den / g })
+}
+
+pub fn Fraction.whole(x: i64) -> Fraction { Fraction { num: x, den: 1 } }
+
+pub fn Fraction.plus(a: Fraction, o: Fraction) -> Option<Fraction> {
+    let d = gcd(a.den, o.den)
+    let sum = try {
+        let left = a.num.checked_mul(o.den / d)?
+        let right = o.num.checked_mul(a.den / d)?
+        (left.checked_add(right)?, a.den.checked_mul(o.den / d)?)
+    }
+    match sum {
+        .Ok(s) => Fraction.of(s.0, s.1)
+        .Err(_) => .None
+    }
+}
+
+pub fn Fraction.times(a: Fraction, o: Fraction) -> Option<Fraction> {
+    if a.num == 0 || o.num == 0 { return .Some(Fraction.whole(0)) }
+    let g = gcd(a.num, o.den)
+    let h = gcd(o.num, a.den)
+    let made = try { ((a.num / g).checked_mul(o.num / h)?, (a.den / h).checked_mul(o.den / g)?) }
+    match made {
+        .Ok(s) => Fraction.of(s.0, s.1)
+        .Err(_) => .None
+    }
+}
+
+pub fn Fraction.over(a: Fraction, o: Fraction) -> Option<Fraction> {
+    match Fraction.of(o.den, o.num) {
+        .Some(turned) => a.times(turned)
+        .None => .None
+    }
+}
+
+@derive(Copy, Eq)
+pub enum System {
+    Dir
+    Log
+    Len
+    Sqr
+}
+
+@derive(Eq, Ord)
+pub enum Key {
+    Pair(str, str)
+    Number(i64)
+}
+
+pub fn pair(a: str, b: str) -> Key {
+    if std.text.cmp(b, a) is .Less { .Pair(b.clone(), a.clone()) } else { .Pair(a.clone(), b.clone()) }
+}
+
+@derive(Eq)
+pub struct Term {
+    pub key: Key
+    pub c: Fraction
+}
+
+@derive(Eq)
+pub struct Relation {
+    pub system: System
+    pub terms: Vec<Term>
+}
+
+pub fn Relation.of(system: System, move terms: Vec<Term>) -> Option<Relation> {
+    terms.sort_by { a, b => Ord.cmp(a.key, b.key) }
+    let kept: Vec<Term> = []
+    for t in terms {
+        let n = kept.len()
+        if n > 0 && kept[n - 1].key == t.key {
+            let .Some(c) = kept[n - 1].c.plus(t.c) else { return .None }
+            kept[n - 1].c = c
+        } else {
+            kept.push(t.clone())
+        }
+    }
+    kept.retain { t => t.c.num != 0 }
+    .Some(Relation { system, terms: move kept })
+}
+
+pub fn Relation.from_json(data: porism.json.Json) -> Option<Relation> {
+    let .Some(sys) = data.get("sys") else { return .None }
+    let system: System = match sys.string() ?? "" {
+        "dir" => .Dir
+        "log" => .Log
+        "len" => .Len
+        "sqr" => .Sqr
+        _ => return .None
+    }
+    let .Some(list) = data.get("terms") else { return .None }
+    let terms: Vec<Term> = []
+    if list is .List(items) {
+        for t in items {
+            let .Some(term) = term_from(t) else { return .None }
+            terms.push(term)
+        }
+    }
+    Relation.of(system, move terms)
+}
+
+priv fn term_from(t: porism.json.Json) -> Option<Term> {
+    match t {
+        .List(l) => {
+            if l.len() < 2 || l.len() > 3 { return .None }
+            let .Some(c) = l[0].int() else { return .None }
+            if l.len() == 3 {
+                let .Some(a) = l[1].string() else { return .None }
+                let .Some(b) = l[2].string() else { return .None }
+                return .Some(Term { key: pair(a, b), c: Fraction.whole(c) })
+            }
+            let .Some(n) = l[1].int() else { return .None }
+            .Some(Term { key: .Number(n), c: Fraction.whole(c) })
+        }
+        _ => .None
+    }
+}
+
+struct Parts {
+    rest: Vec<Term>
+    turn: Fraction
+}
+
+priv fn parts(r: Relation) -> Parts {
+    let out = Parts { rest: [], turn: Fraction.whole(0) }
+    for t in r.terms {
+        if r.system == .Dir && t.key == .Number(1) { out.turn = t.c } else { out.rest.push(t.clone()) }
+    }
+    out
+}
+
+pub fn Relation.same_as(r: Relation, other: Relation) -> bool {
+    let a = parts(r)
+    let b = parts(other)
+    if r.system != other.system || a.rest.is_empty() || a.rest.len() != b.rest.len() { return false }
+    let .Some(ratio) = a.rest[0].c.over(b.rest[0].c) else { return false }
+    for i in 0..a.rest.len() {
+        if a.rest[i].key != b.rest[i].key || ratio.times(b.rest[i].c) != .Some(a.rest[i].c) { return false }
+    }
+    if r.system != .Dir { return true }
+    if size(ratio.num) != 1 || ratio.den != 1 { return false }
+    let .Some(back) = b.turn.times(Fraction { num: -ratio.num, den: ratio.den }) else { return false }
+    let .Some(off) = a.turn.plus(back) else { return false }
+    off.den == 1 && off.num % 180 == 0
+}
+
+priv fn signed(c: i64, a: str, b: str) -> Term { Term { key: pair(a, b), c: Fraction.whole(c) } }
+
+priv fn directions(move terms: Vec<Term>, degrees: i64) -> Option<Relation> {
+    terms.push(Term { key: .Number(1), c: Fraction.whole(-degrees) })
+    Relation.of(.Dir, move terms)
+}
+
+priv fn lengths(move terms: Vec<Term>, m: i64, n: i64) -> Option<Relation> {
+    let primes: [i64; 4] = [2, 3, 5, 7]
+    for side in 0..2 {
+        let x = if side == 0 { m } else { n }
+        for prime in primes {
+            while x != 0 && x % prime == 0 {
+                x /= prime
+                terms.push(Term { key: .Number(prime), c: Fraction.whole(if side == 0 { -1 } else { 1 }) })
+            }
+        }
+        if x != 1 { return .None }
+    }
+    Relation.of(.Log, move terms)
+}
+
+priv fn along(p: Vec<str>, c: [i64]) -> Option<Vec<Term>> {
+    if p.len() != 2 * c.len() { return .None }
+    let out: Vec<Term> = []
+    for i in 0..c.len() { out.push(signed(c[i], p[2 * i], p[2 * i + 1])) }
+    .Some(out)
+}
+
+pub fn statements(fact: porism.language.Fact) -> Vec<Vec<Relation>> fails { porism.text.Bad } {
+    let out: Vec<Vec<Relation>> = []
+    if !meaning(fact.predicate, fact.args, fact.numbers, mut out) {
+        fail porism.text.Bad { why: "no meaning is known for: ${fact.show()}" }
+    }
+    out
+}
+
+priv fn put(mut out: Vec<Vec<Relation>>, move r: Option<Relation>) -> bool {
+    let .Some(x) = r else { return false }
+    let one: Vec<Relation> = []
+    one.push(x)
+    out.push(move one)
+    true
+}
+
+priv fn put_all(mut out: Vec<Vec<Relation>>, move l: Vec<Option<Relation>>) -> bool {
+    let all: Vec<Relation> = []
+    for x in move l {
+        let .Some(r) = x else { return false }
+        all.push(r)
+    }
+    out.push(move all)
+    true
+}
+
+priv fn meaning(predicate: str, p: Vec<str>, numbers: Vec<i64>, mut out: Vec<Vec<Relation>>) -> bool {
+    match predicate {
+        "coll" => {
+            if p.len() < 3 { return false }
+            for k in 2..p.len() {
+                let s: Vec<(u64, u64)> = [(0, 1), (0, k), (1, k)]
+                let forms: Vec<Option<Relation>> = []
+                for e in [(0u64, 1u64), (0, 2), (1, 2)] {
+                    let (a, b) = s[e.0]
+                    let (c, d) = s[e.1]
+                    forms.push(directions([signed(1, p[a], p[b]), signed(-1, p[c], p[d])], 0))
+                }
+                if !put_all(mut out, move forms) { return false }
+            }
+            true
+        }
+        "para" | "perp" => {
+            let .Some(t) = along(p, [1, -1]) else { return false }
+            put(mut out, directions(t, if predicate == "perp" { 90 } else { 0 }))
+        }
+        "cong" => {
+            let .Some(t) = along(p, [1, -1]) else { return false }
+            put(mut out, lengths(t, 1, 1))
+        }
+        "eqangle" => {
+            let .Some(t) = along(p, [-1, 1, 1, -1]) else { return false }
+            put(mut out, directions(t, 0))
+        }
+        "eqratio" => {
+            let .Some(t) = along(p, [1, -1, -1, 1]) else { return false }
+            put(mut out, lengths(t, 1, 1))
+        }
+        "cyclic" => {
+            if p.len() < 4 { return false }
+            for d in 3..p.len() {
+                let s: Vec<((u64, u64), (u64, u64))> = [((0, 1), (2, d)), ((0, 2), (1, d)), ((0, d), (1, 2))]
+                let forms: Vec<Option<Relation>> = []
+                for e in [(0u64, 1u64), (0, 2), (1, 2)] {
+                    let (x, y) = s[e.0]
+                    let (u, v) = s[e.1]
+                    forms.push(directions([signed(1, p[x.0], p[x.1]), signed(1, p[y.0], p[y.1]), signed(-1, p[u.0], p[u.1]), signed(-1, p[v.0], p[v.1])], 0))
+                }
+                if !put_all(mut out, move forms) { return false }
+            }
+            true
+        }
+        "midp" => {
+            if p.len() != 3 { return false }
+            let four: Vec<str> = [p[0].clone(), p[1].clone(), p[0].clone(), p[2].clone()]
+            meaning("coll", p, [], mut out) && meaning("cong", four, [], mut out)
+        }
+        "rconst" => {
+            if numbers.len() != 2 { return false }
+            let .Some(t) = along(p, [1, -1]) else { return false }
+            put(mut out, lengths(t, numbers[0], numbers[1]))
+        }
+        "aconst" => {
+            if p.len() != 3 || numbers.len() != 1 { return false }
+            put(mut out, directions([signed(1, p[1], p[2]), signed(-1, p[1], p[0])], numbers[0]))
+        }
+        "simtri" | "contri" => {
+            if p.len() != 6 { return false }
+            for w in [(0u64, 1u64, 2u64), (1, 2, 0)] {
+                let (x, y, z) = w
+                let forms: Vec<Option<Relation>> = []
+                for s in [1i64, -1] {
+                    forms.push(directions([signed(1, p[x], p[z]), signed(-1, p[x], p[y]), signed(-s, p[x + 3], p[z + 3]), signed(s, p[x + 3], p[y + 3])], 0))
+                }
+                if !put_all(mut out, move forms) { return false }
+            }
+            if !put(mut out, lengths([signed(1, p[0], p[1]), signed(-1, p[1], p[2]), signed(-1, p[3], p[4]), signed(1, p[4], p[5])], 1, 1)) { return false }
+            predicate == "simtri" || put(mut out, lengths([signed(1, p[0], p[1]), signed(-1, p[3], p[4])], 1, 1))
+        }
+        _ => false
+    }
+}
+
+test "fractions" {
+    assert Fraction.of(6, -4) == .Some(Fraction { num: -3, den: 2 })
+    let half = Fraction { num: 1, den: 2 }
+    assert half.plus(Fraction { num: 1, den: 3 }) == .Some(Fraction { num: 5, den: 6 })
+    assert half.over(half) == .Some(Fraction.whole(1))
+    assert half.over(Fraction.whole(0)) == .None
+    assert Fraction.whole(std.i64.MAX).times(Fraction.whole(2)) == .None
+}
