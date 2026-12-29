@@ -11,7 +11,7 @@ pub const TOOLS: str = r###"You work in a loop. Each message you send may contai
 @done                submit your final Lean code on the following lines, up to a line with only @end
 You receive the results in the next message. Think briefly, then act; compile early and often. Never write import lines; the app adds them. Commands that run code or add axioms (#eval, elab, macro, axiom, native_decide, unsafe …) are rejected, and so are `sorry` in @done unless said otherwise."###
 
-pub const STATE: str = r###"You translate mathematics written in natural language into Lean 4 with a recent Mathlib. You only state the problem; you do not prove it. A program compiles your answer; nobody else compares it with the problem, so read the problem again before you answer."###
+pub const STATE: str = r###"You translate mathematics written in natural language into Lean 4 with a recent Mathlib. You only state the problem; you do not prove it. A program compiles your answer; nobody else compares it with the problem, so read the problem again before you answer. For a game, a winning strategy must have legal moves only at the positions that can arise when that player follows it, not at every position. When the answer depends on a parameter, work out the boundary cases separately before you state it."###
 
 pub const GRADER: str = r###"You are a strict, fast examiner of formal mathematics. You did not write the work you are given and you look for mistakes in it. You answer with one JSON object and nothing else."###
 

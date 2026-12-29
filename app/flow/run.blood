@@ -16,6 +16,7 @@ pub struct Work {
     pub refuted: Map<str, str>
     pub parent: Map<str, str>
     pub doubted: Vec<str>
+    pub restated: u64
     pub spent: u64
     pub calls: u64
     pub start: u64
@@ -363,6 +364,7 @@ priv fn deny(mut w: Work, name: str, why: str) -> bool needs { std.sys.Clock, st
         return true
     }
     w.doubted.push(name.clone())
+    if name == w.goal && !w.problem.is_empty() && w.restated < 2 { fail galoa.host.Bad { why: "DOUBT: $why" } }
     false
 }
 
@@ -522,19 +524,21 @@ priv fn finish(mut w: Work, base: galoa.lean.raw.Raw, name: str, code: str) need
 
 pub fn solve(mut w: Work) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
     if w.code.is_empty() { formal(mut w, "")? }
-    for turn in 0..3 {
+    while true {
         match try pursue(mut w) {
             .Ok(_) => return
             .Err(e) => {
-                if turn == 2 || w.problem.is_empty() || !e.why.starts_with("FALSE: ") { fail galoa.host.Bad { why: e.why.clone() } }
-                w.log("Flow", "Lean proved that the statement is false; stating the problem again")
+                let sure = e.why.starts_with("FALSE: ")
+                if (!sure && !e.why.starts_with("DOUBT: ")) || w.restated > 1 || w.problem.is_empty() { fail galoa.host.Bad { why: e.why.clone() } }
+                w.restated += 1
+                w.log("Flow", "the statement ${if sure { "is false" } else { "may be false" }}; stating the problem again")
                 let old = w.claim.clone()
                 w.code = ""
                 w.words = ""
                 w.refuted = Map.new()
                 w.parent = Map.new()
                 w.doubted = []
-                formal(mut w, "\n\nAn earlier version was:\n```lean\n$old\n```\nLean proved that this version is false:\n${porism.text.cut(e.why, 7, e.why.len())}\nFind the mistake, in the answer or in the definitions, and state the problem correctly.")?
+                formal(mut w, "\n\nAn earlier version was:\n```lean\n$old\n```\n${if sure { "Lean proved that this version is false" } else { "A prover believes that this version is false, which Lean has not confirmed" }}:\n${porism.text.cut(e.why, 7, e.why.len())}\nLook for a mistake in the answer and in the definitions, and state the problem correctly. A mistake of the definitions must be corrected there, not by adapting the answer to them.")?
             }
         }
     }
@@ -622,7 +626,7 @@ priv fn begun(args: Vec<str>) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, st
     }
     let now = std.sys.Clock.now()
     let minutes = std.num.parse_u64(args.get_cloned(2) ?? "60") ?? 60
-    let w = Work { server: galoa.lean.serve.Server.new(), exe: galoa.claude.ready({ _ => () })?, effort: galoa.claude.effort(model), model, key: galoa.host.variable("GALOA_KEY"), base: galoa.host.variable("GALOA_BASE"), dir, problem: if lean { "" } else { text.trim() }, goal: "goal", claim, code, words: std.sys.Fs.read_text(galoa.host.join(args[1], "words.txt")) ?? "", refuted: Map.new(), parent: Map.new(), doubted: [], spent: 0, calls: 0, start: now, until: now + minutes * 60000000000 }
+    let w = Work { server: galoa.lean.serve.Server.new(), exe: galoa.claude.ready({ _ => () })?, effort: galoa.claude.effort(model), model, key: galoa.host.variable("GALOA_KEY"), base: galoa.host.variable("GALOA_BASE"), dir, problem: if lean { "" } else { text.trim() }, goal: "goal", claim, code, words: std.sys.Fs.read_text(galoa.host.join(args[1], "words.txt")) ?? "", refuted: Map.new(), parent: Map.new(), doubted: [], restated: 0, spent: 0, calls: 0, start: now, until: now + minutes * 60000000000 }
     let r = try solve(mut w)
     let Work { server, words, code: solution, .. } = move w
     server.close()
