@@ -47,16 +47,20 @@ priv fn save(w: Work) needs { std.sys.Fs } {
     std.sys.write_text(galoa.host.join(w.dir, "words.txt"), w.words) ?? ()
 }
 
-priv fn late(w: Work) -> bool needs { std.sys.Clock } { std.sys.Clock.now() > w.until }
+priv fn halted(w: Work) -> bool needs { std.sys.Fs } { galoa.host.is_file(galoa.host.join(w.dir, "stop")) }
+
+priv fn late(w: Work) -> bool needs { std.sys.Clock, std.sys.Fs } { std.sys.Clock.now() > w.until || halted(w) }
 
 pub fn Work.ask(mut w: Work, who: str, system: str, talk: Vec<galoa.agent.Entry>, effort: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
     let why = ""
     for turn in 0..4 {
+        if halted(w) { fail galoa.host.Bad { why: "STOPPED" } }
         if late(w) { fail galoa.host.Bad { why: "OUT_OF_TIME" } }
         if turn > 0 { std.sys.Clock.sleep(std.time.millis(5000)) }
         let q = galoa.claude.Question { system: system.clone(), text: galoa.agent.script(talk), model: w.model.clone(), effort: effort.clone(), key: w.key.clone(), base: w.base.clone(), door: "", seconds: 900 }
         w.calls += 1
-        match try galoa.claude.ask(w.exe, q, { _ => true }) {
+        let mark = galoa.host.join(w.dir, "stop")
+        match try galoa.claude.ask(w.exe, q, { _ => !galoa.host.is_file(mark) }) {
             .Ok(r) => {
                 w.spent += r.tokens
                 w.log(who, "answered, ${r.tokens} tokens")
@@ -184,9 +188,9 @@ priv fn press(mut w: Work, who: str, system: str, ask: str, kind: Kind, tries: u
     .None
 }
 
-priv fn formal(mut w: Work) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+priv fn formal(mut w: Work, before: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
     let ask = galoa.prompts.formal(w.problem)
-    let notes = ""
+    let notes = before.clone()
     for _ in 0..3 {
         let .Some(got) = press(mut w, "Statement", galoa.prompts.STATE, "$ask$notes", .State, 6)? else { fail galoa.host.Bad { why: "NO_STATEMENT" } }
         w.claim = got.code.clone()
@@ -517,11 +521,31 @@ priv fn finish(mut w: Work, base: galoa.lean.raw.Raw, name: str, code: str) need
 }
 
 pub fn solve(mut w: Work) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
-    if w.code.is_empty() { formal(mut w)? }
+    if w.code.is_empty() { formal(mut w, "")? }
+    for turn in 0..3 {
+        match try pursue(mut w) {
+            .Ok(_) => return
+            .Err(e) => {
+                if turn == 2 || w.problem.is_empty() || !e.why.starts_with("FALSE: ") { fail galoa.host.Bad { why: e.why.clone() } }
+                w.log("Flow", "Lean proved that the statement is false; stating the problem again")
+                let old = w.claim.clone()
+                w.code = ""
+                w.words = ""
+                w.refuted = Map.new()
+                w.parent = Map.new()
+                w.doubted = []
+                formal(mut w, "\n\nAn earlier version was:\n```lean\n$old\n```\nLean proved that this version is false:\n${porism.text.cut(e.why, 7, e.why.len())}\nFind the mistake, in the answer or in the definitions, and state the problem correctly.")?
+            }
+        }
+    }
+}
+
+priv fn pursue(mut w: Work) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
     let cuts: Map<str, str> = Map.new()
     automatic(mut w, false, mut cuts)?
     let stuck: Map<str, u64> = Map.new()
     for depth in 0..40 {
+        if halted(w) { fail galoa.host.Bad { why: "STOPPED" } }
         if late(w) { fail galoa.host.Bad { why: "OUT_OF_TIME" } }
         mend(mut w)?
         let holes = w.holes()?
@@ -567,7 +591,13 @@ pub fn command(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys
         std.sys.Stdio.eprintln("usage: galoa solve PROBLEM.txt|CLAIM.lean DIR [MINUTES]")
         return 2
     }
-    match try begun(args) {
+    let r = try begun(args)
+    let state = match r {
+        .Ok(_) => "solved"
+        .Err(e) => if e.why.contains("STOPPED") { "stopped" } else { galoa.lean.check.brief(e.why.replace("not solved: ", ""), 300) }
+    }
+    std.sys.write_text(galoa.host.join(args[1], "state"), state) ?? ()
+    match r {
         .Ok(_) => 0
         .Err(e) => {
             std.sys.Stdio.eprintln(e.why)

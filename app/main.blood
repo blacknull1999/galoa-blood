@@ -1,11 +1,13 @@
 namespace galoa.main
 
-pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Stdio } {
     let args = std.os.args()
     let name = args.get_cloned(0) ?? ""
     let rest: Vec<str> = []
     for i in 1..args.len() { rest.push(args[i].clone()) }
     match name {
+        "" | "web" => galoa.web.command(rest)
+        "mcp" => galoa.mcp.command()
         "geometry" => {
             provide { std.tasks.Tasks = std.tasks.PoolTasks } { galoa.geometry.command(rest) }
         }
@@ -14,7 +16,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
         "solve" => galoa.flow.command(rest)
         "ask" => galoa.claude.asked(rest)
         _ => {
-            std.sys.Stdio.eprintln("usage: galoa solve PROBLEM.txt DIR [MINUTES] | ask QUESTION | claude status | claude install | lean ... | geometry ...")
+            std.sys.Stdio.eprintln("usage: galoa [web] | mcp | solve PROBLEM.txt DIR [MINUTES] | ask QUESTION | claude status | claude install | lean ... | geometry ...")
             2
         }
     }

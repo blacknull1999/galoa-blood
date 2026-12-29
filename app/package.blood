@@ -3,6 +3,6 @@ Package {
     version: "0.1.0"
     src: "."
     entry: "galoa.main.main"
-    caps: [Clock, Env, Fs, Process, Scheduler, Stdio]
+    caps: [Clock, Env, Fs, Net, Process, Random, Scheduler, Stdio]
     deps: [Dep { name: "porism", source: .Path { path: "../porism" }, caps: [Clock, Env, Fs, Scheduler, Stdio] }]
 }

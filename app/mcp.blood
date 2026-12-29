@@ -1,0 +1,104 @@
+namespace galoa.mcp
+
+const TOOLS: str = r###"[{"name":"solve","description":"Start solving a mathematical problem. Returns its id at once; follow it with show. An answer counts only when the state is solved: Lean has then checked it.","inputSchema":{"type":"object","properties":{"problem":{"type":"string","description":"the whole problem, in any language"},"minutes":{"type":"integer","description":"time limit, 60 by default"}},"required":["problem"]}},{"name":"list","description":"All problems with their states.","inputSchema":{"type":"object","properties":{}}},{"name":"show","description":"One problem: its state, the statement and proof in Lean, the solution in words and the log.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}},{"name":"stop","description":"Stop solving a problem; it can be resumed.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}},{"name":"resume","description":"Go on with a stopped problem.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"minutes":{"type":"integer"}},"required":["id"]}},{"name":"lean_check","description":"Check Lean 4 code with Mathlib and return the messages.","inputSchema":{"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}},{"name":"lean_search","description":"Search the installed Mathlib by words.","inputSchema":{"type":"object","properties":{"words":{"type":"string"}},"required":["words"]}},{"name":"status","description":"Whether Claude Code and Lean are ready.","inputSchema":{"type":"object","properties":{}}}]"###
+
+priv fn field(j: Option<view porism.json.Json>, name: str) -> str {
+    let .Some(a) = j else { return "" }
+    match a.get(name) { .Some(x) => x.string() ?? "", .None => "" }
+}
+
+priv fn number(j: Option<view porism.json.Json>, name: str) -> u64 {
+    let .Some(a) = j else { return 0 }
+    match a.get(name) {
+        .Some(x) => {
+            let n = x.int() ?? 0
+            if n > 0 { n.to_u64() } else { 0 }
+        }
+        .None => 0
+    }
+}
+
+pub fn call(name: str, a: Option<view porism.json.Json>) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    match name {
+        "solve" => "{\"id\":\"${galoa.store.add(field(a, "problem"), number(a, "minutes"))?}\"}"
+        "list" => galoa.store.list()
+        "show" => galoa.store.show(field(a, "id"))?
+        "stop" => {
+            galoa.store.stop(field(a, "id"))?
+            "{\"ok\":true}"
+        }
+        "resume" => {
+            galoa.store.begin(field(a, "id"), number(a, "minutes"))?
+            "{\"ok\":true}"
+        }
+        "delete" => {
+            galoa.store.delete(field(a, "id"))?
+            "{\"ok\":true}"
+        }
+        "lean_check" => {
+            let c = galoa.lean.check.fresh(galoa.lean.body(field(a, "code")))?
+            "{\"ok\":${c.ok},\"messages\":${porism.json.quote(c.say(6000))}}"
+        }
+        "lean_search" => "{\"found\":${porism.json.quote(std.text.join(galoa.lean.library.search(field(a, "words"), 30), "\n"))}}"
+        "status" => galoa.store.status()
+        _ => fail galoa.host.Bad { why: "no such command: $name" }
+    }
+}
+
+priv fn raw(j: view porism.json.Json) -> str {
+    if j.string() is .Some(s) { return porism.json.quote(s) }
+    if j.int() is .Some(n) { return "$n" }
+    "null"
+}
+
+pub fn answer(line: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let read: Option<porism.json.Json> = try porism.json.parse(line)
+    let .Some(j) = move read else { return "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"not JSON\"}}" }
+    let id = match j.get("id") { .Some(x) => raw(x), .None => return "" }
+    let method = match j.get("method") { .Some(x) => x.string() ?? "", .None => "" }
+    let good = match method {
+        "initialize" => {
+            let asked = field(j.get("params"), "protocolVersion")
+            "{\"protocolVersion\":${porism.json.quote(if asked.is_empty() { "2025-06-18" } else { asked })},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"galoa\",\"version\":\"0.1.0\"}}"
+        }
+        "ping" => "{}"
+        "tools/list" => "{\"tools\":$TOOLS}"
+        "tools/call" => {
+            let p = j.get("params")
+            let name = field(p, "name")
+            let a: Option<view porism.json.Json> = match p { .Some(x) => x.get("arguments"), .None => .None }
+            if name == "delete" { "{\"content\":[{\"type\":\"text\",\"text\":\"no such command: delete\"}],\"isError\":true}" } else {
+                match try call(name, a) {
+                    .Ok(s) => "{\"content\":[{\"type\":\"text\",\"text\":${porism.json.quote(s)}}]}"
+                    .Err(e) => "{\"content\":[{\"type\":\"text\",\"text\":${porism.json.quote(e.why)}}],\"isError\":true}"
+                }
+            }
+        }
+        _ => return "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"no such method\"}}"
+    }
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$good}"
+}
+
+pub fn command() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let r = std.io.StdinLineReader.new(.{})
+    while true {
+        let l: Option<Option<str>> = try r.next_line()
+        let .Some(got) = move l else { return 0 }
+        let .Some(line) = move got else { return 0 }
+        if line.trim().is_empty() { continue }
+        let s = answer(line)
+        if !s.is_empty() { std.sys.Stdio.write_out("$s\n") catch { _ => return 0 } }
+    }
+    0
+}
+
+test "speaks the protocol" {
+    provide { std.sys.Host } {
+        assert answer("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}") == "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}"
+        assert answer("{\"method\":\"notifications/initialized\"}") == ""
+        let l = answer("{\"id\":\"a\",\"method\":\"tools/list\"}")
+        assert l.starts_with("{\"jsonrpc\":\"2.0\",\"id\":\"a\"") && (try porism.json.parse(l)) is .Ok(_)
+        assert answer("{\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"nope\"}}").contains("isError")
+        assert answer("x").contains("-32700")
+    }
+}

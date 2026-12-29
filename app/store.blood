@@ -1,0 +1,130 @@
+namespace galoa.store
+
+pub fn root() -> str needs { std.sys.Env } { galoa.host.join(galoa.host.data_dir(), "problems") }
+
+pub fn good(id: str) -> bool {
+    for c in id.chars() { if !(c >= 48 && c <= 57) { return false } }
+    !id.is_empty() && id.len() < 24
+}
+
+pub fn dir(id: str) -> str needs { std.sys.Env, std.sys.Fs } fails { galoa.host.Bad } {
+    let d = galoa.host.join(root(), id)
+    if !good(id) || !galoa.host.is_file(galoa.host.join(d, "problem.txt")) { fail galoa.host.Bad { why: "no such problem: $id" } }
+    d
+}
+
+pub fn part(dir: str, name: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(galoa.host.join(dir, name)) ?? "" }
+
+pub fn write(dir: str, name: str, text: str) needs { std.sys.Fs } fails { galoa.host.Bad } {
+    std.sys.write_text(galoa.host.join(dir, name), text) catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
+}
+
+pub fn ids() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    let found: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(root())
+    let .Some(all) = move found else { return out }
+    for e in all { if e.kind == .Dir && good(e.name) { out.push(e.name.clone()) } }
+    std.slice.sort_by(mut out, |a, b| b.cmp(a))
+    out
+}
+
+pub fn alive(dir: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let pid = std.num.parse_u64(part(dir, "pid").trim()) ?? 0
+    if pid == 0 { return false }
+    (try std.sys.Process.kill(pid, 0)) is .Ok(_)
+}
+
+pub fn state(dir: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    if alive(dir) { return if part(dir, "stop").is_empty() { "working" } else { "stopping" } }
+    let s = part(dir, "state").trim()
+    if s.is_empty() { "stopped" } else { s }
+}
+
+pub fn title(text: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for w in porism.text.words(text) {
+        if n > 90 { return "$out…" }
+        out = if out.is_empty() { w.clone() } else { "$out $w" }
+        n = out.len()
+    }
+    out
+}
+
+pub fn begin(id: str, minutes: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let d = dir(id)?
+    if alive(d) { fail galoa.host.Bad { why: "this problem is already being solved" } }
+    for f in ["stop", "state"] { std.sys.Fs.remove(galoa.host.join(d, f)) ?? () }
+    let me = std.sys.Process.self_path() catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
+    let cmd = std.sys.command(me)
+    let time = if minutes == 0 { 60 } else { std.num.min(minutes, 1440) }
+    for a in ["solve", galoa.host.join(d, "problem.txt"), d.clone(), "$time"] { cmd.args.push(a.clone()) }
+    cmd.timeout_ns = 0
+    let how = std.sys.SpawnOptions.piped()
+    how.stdin = .Null
+    how.stdout = .Null
+    how.stderr = .Null
+    how.detached = true
+    let kid = std.sys.spawn_io(cmd, how) catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
+    match kid.detach() {
+        .Ok(pid) => write(d, "pid", "$pid")?
+        .Err(e) => {
+            let std.sys.IoDetachError { child, .. } = move e
+            child.abort()
+            fail galoa.host.Bad { why: "the solver could not start" }
+        }
+    }
+}
+
+pub fn add(text: str, minutes: u64) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    if text.trim().is_empty() { fail galoa.host.Bad { why: "the problem is empty" } }
+    if text.len() > 100000 { fail galoa.host.Bad { why: "the problem is too long" } }
+    let id = "${std.sys.Clock.wall().ns / 1000000}"
+    let d = galoa.host.join(root(), id)
+    std.sys.Fs.make_dir_all(d) catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
+    write(d, "problem.txt", text)?
+    begin(id, minutes)?
+    id
+}
+
+pub fn stop(id: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let d = dir(id)?
+    if alive(d) { write(d, "stop", "stop")? }
+}
+
+pub fn delete(id: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let d = dir(id)?
+    if alive(d) { fail galoa.host.Bad { why: "stop this problem first" } }
+    std.sys.Fs.remove_tree(d) catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
+}
+
+pub fn list() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let out: Vec<str> = []
+    for id in ids() {
+        let d = galoa.host.join(root(), id)
+        out.push("{\"id\":\"$id\",\"title\":${porism.json.quote(title(part(d, "problem.txt")))},\"state\":${porism.json.quote(state(d))}}")
+    }
+    "[${std.text.join(out, ",")}]"
+}
+
+pub fn show(id: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let d = dir(id)?
+    let out: Vec<str> = ["\"id\":\"$id\"", "\"state\":${porism.json.quote(state(d))}"]
+    for f in [("problem", "problem.txt"), ("statement", "claim.lean"), ("lean", "code.lean"), ("solution", "words.txt"), ("log", "log.txt")] {
+        let (key, file) = f
+        out.push("\"$key\":${porism.json.quote(part(d, file))}")
+    }
+    "{${std.text.join(out, ",")}}"
+}
+
+pub fn status() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let c = galoa.claude.find() ?? ""
+    let l = (try galoa.lean.check.ready()) is .Ok(_)
+    let key = !galoa.host.variable("GALOA_KEY").is_empty()
+    "{\"claude\":${porism.json.quote(c)},\"lean\":$l,\"key\":$key}"
+}
+
+test "problem ids are digits only" {
+    assert good("1767000000000") && !good("") && !good("../x") && !good("1/2")
+    assert title("  a\n b ") == "a b"
+}
