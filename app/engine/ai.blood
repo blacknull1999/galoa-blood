@@ -722,3 +722,30 @@ test "old seats become agents" {
         assert picks(c).len() == 1
     } }
 }
+pub fn Ai.work(a: Ai, system: str, turns: Vec<Turn>, effort: str, door: galoa.engine.tools.Door, stop: u64, hand: |str, str| -> str) -> Reply needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let from = std.sys.Clock.now()
+    let r = try a.served(system, turns, effort, door, stop, { n, x => hand(n, x) })
+    a.logged(from, effort, system, r)
+    match r {
+        .Ok(x) => x.clone()
+        .Err(e) => fail e.clone()
+    }
+}
+fn Ai.served(a: Ai, system: str, turns: Vec<Turn>, effort: str, door: galoa.engine.tools.Door, stop: u64, hand: |str, str| -> str) -> Reply needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let g = a.begin(system, turns, [], effort, door.url())?
+    while true {
+        let _ = hand("", "")
+        let call = door.knock()
+        if move call is .Some(fd) {
+            let o = match door.read(fd) {
+                .Call(id, name, x) => galoa.engine.tools.reply("200 OK", galoa.engine.tools.said(id, hand(name, x)))
+                .Say(o) => o.clone()
+            }
+            galoa.engine.tools.answer(fd, o)
+            std.sys.Net.close_quiet(move fd)
+            continue
+        }
+        if g.step(25000000, stop) { break }
+    }
+    a.finish((move g), turns)?
+}

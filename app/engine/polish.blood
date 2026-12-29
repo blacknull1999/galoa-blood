@@ -1,0 +1,145 @@
+namespace galoa.engine.polish
+
+const LONG: u64 = 60
+const TURNS: u64 = 12
+const TRIES: u64 = 2
+const BEATS: u64 = 200000
+const HANDS: u64 = 10
+struct Job { name: str, decl: str, code: str, near: str, size: u64 }
+struct Sum { asked: u64 = 0, refused: u64 = 0, taken: u64 = 0, gain: u64 = 0 }
+struct Won { name: str, decl: str }
+struct Done { won: Vec<(u64, Won)>, sums: Vec<Sum> }
+
+fn body(s: str, size: u64) -> Option<str> {
+    let v = galoa.engine.flow.tags(s, "proof")
+    if v.is_empty() { return .None }
+    let l = galoa.engine.util.lines(galoa.engine.util.trim_end(galoa.engine.util.trim_of(v[0].body, "\n"))).filter({ x => !galoa.engine.util.trim_start(x).starts_with("```") })
+    let t = std.text.join(l, "\n")
+    if !galoa.engine.util.trim(t).is_empty() && (try galoa.engine.lean.guard(t)) is .Ok(_) && !galoa.engine.lean.plain(t).contains("sorry") && galoa.engine.lean.tokens(t) < size { .Some(t) } else { .None }
+}
+fn galoa.engine.flow.Run.jobs(r: galoa.engine.flow.Run) -> Vec<Job> needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let p = r.get()
+    let raw = r.raw(p.code)?
+    let bare = galoa.engine.flow.stub(p.code, raw)
+    let l: Vec<Job> = []
+    for i in p.graph.live() {
+        if p.graph.nodes[i].kind != "theorem" { continue }
+        let name = p.graph.nodes[i].name.clone()
+        let .Ok(s) = try galoa.engine.flow.slot(p.code, raw, name) else { continue }
+        let .Some(b) = galoa.engine.flow.steps(s.decl) else { continue }
+        let size = galoa.engine.lean.tokens(b)
+        if size < LONG { continue }
+        let .Some(k) = raw.find(name) else { continue }
+        let code = galoa.engine.flow.view_of(bare, raw, p.graph, i)
+        let near = galoa.engine.util.lines(code)
+        near.truncate(std.num.max(raw.decls[k].from, 1) - 1)
+        near.retain({ x => !galoa.engine.util.trim(x).is_empty() })
+        l.push(Job { name, decl: s.decl.clone(), code, near: std.text.join(near, "\n"), size })
+    }
+    l.sort_by({ a, b => b.size.cmp(a.size) })
+    l
+}
+fn galoa.engine.flow.Run.tested(r: galoa.engine.flow.Run, base: galoa.engine.graph.Raw, j: Job, t: str, gate: str) -> Option<str> needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    galoa.engine.rig.hold(gate)
+    let v = try r.probe(j.code, base, [galoa.engine.flow.Todo { name: j.name.clone(), tries: [t.clone()] }], BEATS, true, false)
+    galoa.engine.rig.Rig.let_go(gate)
+    match v {
+        .Err(e) => .Some(e.why.clone())
+        .Ok(o) => if o[0][0] is .Err(e) { .Some(e.clone()) } else { .None }
+    }
+}
+fn galoa.engine.flow.Run.shrink(r: galoa.engine.flow.Run, ai: galoa.engine.ai.Ai, base: galoa.engine.graph.Raw, j: Job, gate: str, mut sums: Vec<Sum>) -> Option<str> needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let (decl, size) = (j.decl.clone(), j.size)
+    let dry: u64 = 0
+    let best: Option<str> = .None
+    let ways = galoa.engine.prompts.ways()
+    for turn in 0..TURNS {
+        let bad = ""
+        let won = false
+        for _ in 0..TRIES {
+            if r.halt() { return best }
+            let a = try ai.ask(galoa.engine.prompts.POLISH, [galoa.engine.ai.user(galoa.engine.prompts.polish(j.near, j.name, decl, ways[turn % ways.len()], bad))], "medium", r.stop)
+            if a is .Err(e) {
+                if !r.halt() { r.note(ai.title(), "", e.why) }
+                return best
+            }
+            let .Ok(a) = a else { return best }
+            let t = body(a.text, size)
+            let why: Option<str> = if t is .Some(x) { r.tested(base, j, x, gate) } else { .None }
+            let gain: u64 = 0
+            if t is .Some(x) { if why is .None { gain = size - galoa.engine.lean.tokens(x) } }
+            while sums.len() <= turn { sums.push(Sum {}) }
+            sums[turn].asked += 1
+            if why is .Some(_) { sums[turn].refused += 1 }
+            if gain > 0 { sums[turn].taken += 1 }
+            sums[turn].gain += gain
+            let .Some(x) = t else { break }
+            if why is .Some(e) {
+                bad = "$x\n---\n${galoa.engine.util.first(e, 600)}"
+                continue
+            }
+            size -= gain
+            if galoa.engine.flow.fit(decl, x) is .Some(d) {
+                decl = d.clone()
+                best = .Some(d.clone())
+                won = true
+            }
+            break
+        }
+        dry = if won { 0 } else { dry + 1 }
+        if dry > 1 || size < LONG { break }
+    }
+    best
+}
+fn galoa.engine.flow.Run.toil(r: galoa.engine.flow.Run, ai: galoa.engine.ai.Ai, base: galoa.engine.graph.Raw, jobs: Vec<Job>, next: std.sync.Atomic<u64>, gates: u64) -> Done needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let o = Done { won: [], sums: [] }
+    while true {
+        let i = next.fetch_add(1, .SeqCst)
+        if i >= jobs.len() { break }
+        if r.shrink(ai, base, jobs[i], "polish${r.stop}-${i % gates}", mut o.sums) is .Some(d) { o.won.push((i, Won { name: jobs[i].name.clone(), decl: d.clone() })) }
+    }
+    o
+}
+pub fn galoa.engine.flow.Run.polish(r: galoa.engine.flow.Run) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let ais = galoa.engine.ai.clerks(r.ais)
+    let .Some(k) = ais.find_index({ a => a.small() }) else { return }
+    let ai = ais[k].clone()
+    let (jobs, start) = (r.jobs()?, std.sys.Clock.now())
+    if jobs.is_empty() { return }
+    let p = r.get()
+    let (was, base) = (galoa.engine.lean.tokens(p.code), r.raw(p.code)?)
+    let next = std.sync.Atomic.new(0u64)
+    let gates = galoa.engine.lean.hands()
+    let hands = std.num.min(std.num.max(std.num.min(HANDS, galoa.engine.rig.Rig.machine().memory / 1000), 2), jobs.len())
+    let all = Done { won: [], sums: [] }
+    scope {
+        let t = std.Vec.new()
+        for _ in 0..hands { t.push(fork { r.toil(ai, base, jobs, next, gates) }) }
+        for x in move t {
+            let d = std.tasks.Task.join_ok(move x)
+            all.won.append_cloned(d.won)
+            for i in 0..d.sums.len() {
+                if all.sums.len() <= i { all.sums.push(Sum {}) }
+                let (a, b) = (all.sums[i].clone(), d.sums[i].clone())
+                all.sums[i] = Sum { asked: a.asked + b.asked, refused: a.refused + b.refused, taken: a.taken + b.taken, gain: a.gain + b.gain }
+            }
+        }
+    }
+    all.won.sort_by({ a, b => a.0.cmp(b.0) })
+    let bill = galoa.engine.ai.settle([ai.clone()])
+    let _ = galoa.engine.rig.Rig.edit(r.id, { mut p => p.spent.add(bill) })
+    for i in 0..all.sums.len() {
+        let s = all.sums[i].clone()
+        galoa.engine.log.add("polish", "turn ${i + 1}: ${s.asked} asked, ${s.refused} refused by Lean, ${s.taken} taken, ${s.gain} tokens fewer")
+    }
+    if !r.halt() {
+        if !all.won.is_empty() {
+            let _ = r.fill(all.won.map({ x => galoa.engine.flow.Put { name: x.1.name.clone(), text: x.1.decl.clone() } }))?
+            r.sweep()?
+        }
+        let now = galoa.engine.lean.tokens(r.get().code)
+        galoa.engine.log.add("polish", "$was → $now in ${(std.sys.Clock.now() - start) / 1000000000} s · ${ai.title()} · ${bill.say()}")
+        r.note("Lean", "tidy", "$was → $now")
+    }
+    galoa.engine.ai.close([ai])
+}

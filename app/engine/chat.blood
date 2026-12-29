@@ -1,0 +1,194 @@
+namespace galoa.engine.chat
+
+pub struct Answer { pub text: str = "", pub solve: Option<str> = .None, pub geometry: Option<bool> = .None, pub hint: Option<str> = .None, pub ask: Option<str> = .None, pub form: Option<str> = .None }
+struct Order { k: str, rest: str }
+fn order(x: str) -> Option<Order> {
+    for k in ["@solve", "@geometry", "@tell", "@ask", "@form"] { if galoa.engine.util.strip(galoa.engine.util.trim(x), k) is .Some(r) { if r.is_empty() || !galoa.engine.util.alnum(galoa.engine.util.scalar(r, 0)) { return .Some(Order { k: k.clone(), rest: galoa.engine.util.trim(r) }) } } }
+    .None
+}
+pub fn orders(s: str) -> Answer {
+    let a = Answer {}
+    let l = galoa.engine.util.lines(s)
+    let i: u64 = 0
+    while i < l.len() {
+        let x = l[i].clone()
+        i += 1
+        let .Some(o) = order(x) else {
+            if galoa.engine.util.trim(x) != "@end" { a.text.push("$x\n") }
+            continue
+        }
+        let b = ""
+        let y = o.rest.clone()
+        while true {
+            if galoa.engine.util.split_once(y, "@end") is .Some(z) {
+                b.push(z.0)
+                break
+            }
+            b.push("$y\n")
+            if i >= l.len() { break }
+            y = l[i].clone()
+            i += 1
+        }
+        b = galoa.engine.util.trim(b)
+        if o.k == "@solve" || o.k == "@geometry" {
+            a.geometry = .Some(o.k == "@geometry")
+            a.solve = .Some(b)
+        } else if !b.is_empty() {
+            if o.k == "@tell" { a.hint = .Some(b) } else if o.k == "@ask" { a.ask = .Some(b) } else { a.form = .Some(b) }
+        }
+    }
+    a.text = galoa.engine.util.trim(a.text)
+    a
+}
+fn state(p: galoa.engine.project.Project) -> str needs { galoa.host.Vars, std.sys.Fs } {
+    if !p.settled { return "not started; the problem is not settled yet" }
+    let steps: Vec<str> = ["formal statement", "solving and cutting into lemmas", "proving the lemmas", "splitting what is stuck", "shortening", "final check and prose", "finished"]
+    let s = "problem: ${galoa.engine.util.cut(p.input, 3000)}\nstep: ${steps[std.num.min(p.stage, galoa.engine.project.STAGES)]} (${if p.running { "running" } else if p.stage >= galoa.engine.project.STAGES { "done" } else { "stopped" }})\n"
+    if !p.error.is_empty() { s.push("error: ${galoa.engine.util.cut(p.error, 400)}\n") }
+    if !p.note.is_empty() {
+        if galoa.engine.util.strip(p.note, galoa.engine.flow.SURE) is .Some(w) { s.push("the formal statement is false, Lean has proved its negation: ${galoa.engine.util.cut(w, 600)}\n") } else { s.push("a model claimed that the statement is false, nothing has verified that: ${galoa.engine.util.cut(p.note, 600)}\n") }
+    }
+    if !p.geo.is_empty() { s.push("geometry problem, handled by the geometry prover instead of Lean; proved and re-checked in full: ${p.solved()}\n${galoa.engine.util.cut(galoa.engine.geo.script(p.geo), 8000)}\n") }
+    if !p.code.is_empty() { s.push("accepted by the Lean kernel in full: ${p.graph.solved()}\nLean file:\n${galoa.engine.util.cut(p.code, 6000)}\n") }
+    if p.stage >= galoa.engine.project.STAGES { for c in p.text.proof { s.push("prose of ${c.name}: ${galoa.engine.util.cut(c.text, 2500)}\n") } } else {
+        let led = galoa.engine.memory.of(p.dir()).list().filter({ e => e.kind == "lead" })
+        for i in (if led.len() > 3 { led.len() - 3 } else { 0 })..led.len() { s.push("[your last orders to the team] ${galoa.engine.util.cut(led[i].text, 1500)}\n") }
+        for i in (if p.log.len() > 8 { p.log.len() - 8 } else { 0 })..p.log.len() { s.push("[${p.log[i].who} ${p.log[i].kind}] ${galoa.engine.util.cut(p.log[i].text, 300)}\n") }
+    }
+    s
+}
+fn turns(p: galoa.engine.project.Project) -> Vec<galoa.engine.ai.Turn> needs { galoa.host.Vars, std.sys.Fs } {
+    let o: Vec<galoa.engine.ai.Turn> = []
+    for i in (if p.chat.len() > 60 { p.chat.len() - 60 } else { 0 })..p.chat.len() {
+        let l = p.chat[i].clone()
+        if l.kind == "error" { continue }
+        let user = l.who == "user"
+        let text = if galoa.engine.util.among(l.kind, "go ask form") { "@${if l.kind != "go" { l.kind.clone() } else if p.geometry == .Some(true) { "geometry" } else { "solve" }}\n${l.text}\n@end" } else { galoa.engine.util.cut(l.text, 12000) }
+        let n = o.len()
+        if n > 0 && o[n - 1].user == user { o[n - 1].text.push("\n\n$text") } else if n > 0 || user { o.push(galoa.engine.ai.Turn { user, text }) }
+    }
+    let n = o.len()
+    if n > 0 { o[n - 1].text = "<state>\n${galoa.engine.util.trim(state(p))}\n</state>\n\n${o[n - 1].text}" }
+    o
+}
+pub fn reply(ais: Vec<galoa.engine.ai.Ai>, id: str, stop: u64, aloud: bool) -> Answer needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let r = try talk(ais, id, stop, aloud)
+    let b = galoa.engine.ai.settle(ais)
+    if b.used.all() > 0 { if galoa.engine.rig.Rig.edit(id, { mut p => p.spent.add(b) }) is .Some(p) { galoa.engine.log.add("$id · total", p.spent.say()) } }
+    r?
+}
+fn first(ais: Vec<galoa.engine.ai.Ai>, stop: u64, go: |galoa.engine.ai.Ai| -> Result<galoa.engine.ai.Reply, galoa.host.Bad>) -> galoa.engine.ai.Reply needs { galoa.engine.rig.Rig } fails { galoa.host.Bad } {
+    let why: Option<galoa.host.Bad> = .None
+    let k = galoa.engine.ai.lead(ais)
+    for i in 0..ais.len() {
+        match go(ais[(k + i) % ais.len()]) {
+            .Ok(r) => return r.clone()
+            .Err(e) => {
+                if galoa.engine.rig.Rig.on(stop) { fail e.clone() }
+                if why is .None { why = .Some(e.clone()) }
+            }
+        }
+    }
+    fail why ?? galoa.host.bad("NO_KEY")
+}
+fn talk(ais: Vec<galoa.engine.ai.Ai>, id: str, stop: u64, aloud: bool) -> Answer needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let p = galoa.engine.rig.Rig.get(id) ?? galoa.engine.project.Project {}
+    if !p.files.is_empty() {
+        let r = first(ais, stop, { ai => try ai.read(p.files, stop) })?
+        let _ = galoa.engine.rig.Rig.edit(id, { mut p =>
+            p.files = []
+            let k = p.chat.len()
+            while k > 0 {
+                k -= 1
+                if p.chat[k].who == "user" {
+                    p.chat[k].text = "${p.chat[k].text}\n\n${galoa.engine.util.trim(r.text)}"
+                    break
+                }
+            }
+        })
+    }
+    let p = galoa.engine.rig.Rig.get(id) ?? galoa.engine.project.Project {}
+    let r = first(ais, stop, { ai => try ai.ask("${galoa.engine.prompts.chat(galoa.engine.prompts.langs()[std.num.min(p.lang, 3)])}${if aloud { galoa.engine.prompts.ALOUD } else { "" }}", turns(p), "low", stop) })?
+    orders(r.text)
+}
+pub fn galoa.engine.project.Project.tell(mut p: galoa.engine.project.Project, who: str, kind: str, text: str) { if !galoa.engine.util.trim(text).is_empty() { p.chat.push(galoa.engine.project.Line { who: who.clone(), kind: kind.clone(), text: galoa.engine.util.trim(text) }) } }
+fn mine(p: galoa.engine.project.Project, from: u64) -> Vec<str> {
+    let o: Vec<str> = []
+    for i in from..p.chat.len() { if p.chat[i].who == "user" { o.push(p.chat[i].text.clone()) } }
+    o
+}
+pub fn galoa.engine.project.Project.wishes(p: galoa.engine.project.Project) -> Vec<str> {
+    let from = p.chat.len()
+    for i in 0..p.chat.len() { if p.chat[i].kind == "go" { from = i + 1 } }
+    let l = mine(p, from)
+    l.slice(if l.len() > 6 { l.len() - 6 } else { 0 }, l.len())
+}
+pub fn galoa.engine.project.Project.asks(p: galoa.engine.project.Project) -> u64 { mine(p, 0).len() }
+fn title(s: str) -> str {
+    for l in galoa.engine.util.lines(s) { if !galoa.engine.util.trim(l).is_empty() { return galoa.engine.util.cut(galoa.engine.util.trim(l), 70) } }
+    ""
+}
+pub fn galoa.engine.project.Project.settle(mut p: galoa.engine.project.Project, s0: str) {
+    let form: Option<str> = .None
+    if s0.is_empty() { for l in p.chat { if l.kind == "form" { form = .Some(l.text.clone()) } } }
+    let s = if form is .Some(f) { f.clone() } else { s0.clone() }
+    let l = mine(p, 0)
+    let one = l.len() < 2 && form is .None
+    p.input = if one || s.is_empty() { std.text.join(l, "\n\n") } else { s }
+    if !one {
+        p.title = title(p.input)
+        let t = p.input.clone()
+        p.tell("ai", "go", t)
+    }
+    p.settled = true
+}
+pub fn galoa.engine.project.Project.restart(mut p: galoa.engine.project.Project, s: str) needs { galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    for e in galoa.engine.store.names(p.dir()) { if galoa.engine.util.rsplit_once(e.name, ".") is .Some(x) { if galoa.engine.util.among(x.1, "jsonl false refuted doubt draft facts cuts web memory") { galoa.engine.store.drop_file(galoa.host.join(p.dir(), e.name)) } } }
+    let q = galoa.engine.project.new(s, p.lang)
+    q.id = p.id.clone()
+    q.chat = p.chat.clone()
+    q.talking = p.talking
+    q.spent = p.spent.clone()
+    q.pasted = false
+    q.settled = true
+    q.tell("ai", "go", s)
+    p = q
+}
+
+fn same(a: Option<str>, b: str) -> bool { if a is .Some(x) { x == b } else { false } }
+test "chat reads orders" {
+    let a = orders("Hello!\nEmail a@solve.vn")
+    assert a.text == "Hello!\nEmail a@solve.vn" && a.solve is .None && a.geometry is .None
+    let a = orders("Clear.\n\n@solve\nLet n be given.\nProve n = n.\n@end\n@tell use induction @end\nPlease wait.")
+    assert a.text == "Clear.\n\nPlease wait." && same(a.solve, "Let n be given.\nProve n = n.") && same(a.hint, "use induction")
+    assert same(orders("@solve\nno end mark").solve, "no end mark")
+    let a = orders("One thing is missing.\n@ask\nWhere does n live?\n- ℕ\n- ℤ\n@end")
+    assert a.text == "One thing is missing." && same(a.ask, "Where does n live?\n- ℕ\n- ℤ") && same(orders("@form\nLet n ∈ ℕ.\n@end").form, "Let n ∈ ℕ.")
+    let a = orders("A geometry problem.\n@geometry\nLet ABC be a triangle.\n@end")
+    assert a.geometry == .Some(true) && same(a.solve, "Let ABC be a triangle.") && orders("@solve\nx\n@end").geometry == .Some(false) && orders("hello").geometry is .None
+    assert orders("@tell @end").hint is .None && orders("@solved x").solve is .None
+}
+test "chat settles the problem" {
+    provide { galoa.host.Vars.Kept([("GALOA_DATA", "/data")]), std.sys.MemFs, std.sys.Clock.Fixed } {
+        let p = galoa.engine.project.with("Prove 1 = 1", 3, []) ?? galoa.engine.project.Project {}
+        assert !p.settled && p.asks() == 1
+        let q = p.clone()
+        q.settle("rewritten")
+        assert q.settled && q.input == "Prove 1 = 1" && q.chat.len() == 1
+        p.tell("ai", "", "Over which set?")
+        p.tell("user", "", "The reals")
+        let q = p.clone()
+        q.tell("ai", "form", "Final problem")
+        q.settle("")
+        assert q.input == "Final problem" && q.settled
+        p.settle("Prove 1 = 1 in ℝ")
+        assert p.input == "Prove 1 = 1 in ℝ" && p.title == p.input && p.chat[p.chat.len() - 1].kind == "go"
+        let t = turns(p)
+        assert t.len() == 4 && t[0].user && t[3].text.contains("@solve") && t[3].text.contains("<state>")
+        p.stage = 3
+        p.code = "x"
+        p.restart("Another problem")
+        assert p.stage == 0 && p.code.is_empty() && p.settled && p.input == "Another problem" && p.chat.len() == 5
+        assert (galoa.engine.project.with("theorem a : 1 = 1 := rfl", 0, []) ?? galoa.engine.project.Project {}).settled
+    }
+}

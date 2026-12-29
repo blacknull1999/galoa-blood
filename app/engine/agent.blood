@@ -1,0 +1,457 @@
+namespace galoa.engine.agent
+
+const GRACE: u64 = 20000000000
+pub const FULL: u64 = 400000
+const KEEP: u64 = 40000
+const CLIP: u64 = 1500
+const MARK: str = "\n\n<checkpoint>\n"
+const SEP: str = "\u{1f}"
+fn ends(s: str, n: u64) -> str {
+    let c = galoa.engine.util.chars(s)
+    if c.len() <= 2 * n { return s.clone() }
+    "${galoa.engine.util.text(c, 0, n)}\n[… ${c.len() - 2 * n} characters left out …]\n${galoa.engine.util.text(c, c.len() - n, c.len())}"
+}
+fn over(e0: str) -> bool {
+    let e = galoa.engine.util.lowercase(e0)
+    for w in ["prompt is too long", "context length", "context window", "context_length", "maximum context"] { if e.contains(w) { return true } }
+    false
+}
+@derive(Eq)
+pub struct Entry { pub id: u64, pub parent: Option<u64>, pub kind: str, pub text: str }
+pub struct Session { path: str, pub list: Vec<Entry>, pub leaf: Option<u64> }
+pub fn open(path: str) -> Session needs { std.sys.Fs } {
+    let list: Vec<Entry> = []
+    for l in galoa.engine.util.lines(galoa.engine.store.text(path)) { if galoa.engine.json.parse(l) is .Some(v) {
+        let i = list.len()
+        let parent: Option<u64> = .None
+        if v.f("parent") is .Some(p) { if p >= 0.0 && p.to_u64() < i { parent = .Some(p.to_u64()) } }
+        list.push(Entry { id: i, parent, kind: v.s("kind"), text: v.s("text") })
+    } }
+    let leaf: Option<u64> = if list.is_empty() { .None } else { .Some(list.len() - 1) }
+    Session { path: path.clone(), list, leaf }
+}
+pub fn Session.add(mut s: Session, kind: str, text: str) needs { std.sys.Fs } {
+    let id = s.list.len()
+    std.sys.Fs.make_dir_all(galoa.engine.store.parent(s.path)) ?? ()
+    let v = galoa.engine.json.obj().num_("id", id).with("parent", galoa.engine.graph.maybe(s.leaf)).str_("kind", kind).str_("text", text)
+    galoa.engine.store.append(s.path, "${v.dump()}\n")
+    s.list.push(Entry { id, parent: s.leaf, kind: kind.clone(), text: text.clone() })
+    s.leaf = .Some(id)
+}
+fn Session.walk(s: Session) -> Vec<Entry> {
+    let v: Vec<Entry> = []
+    let at = s.leaf
+    while at is .Some(i) {
+        if i >= s.list.len() { break }
+        v.push(s.list[i].clone())
+        if s.list[i].kind == "summary" { break }
+        at = s.list[i].parent
+    }
+    v.reverse()
+    v
+}
+pub fn Session.close(s: Session) needs { std.sys.Fs } { galoa.engine.store.drop_file(s.path) }
+pub fn Session.owed(s: Session) -> Option<str> {
+    let .Some(i) = s.leaf else { return .None }
+    if i < s.list.len() && s.list[i].kind == "assistant" { .Some(s.list[i].text.clone()) } else { .None }
+}
+fn Session.size(s: Session) -> u64 {
+    let n: u64 = 0
+    for e in s.walk() { n += e.text.len() }
+    n
+}
+struct Parts { first: str = "", body: Vec<Entry> = [], tail: Vec<Entry> = [] }
+fn Session.parts(s: Session) -> Parts {
+    let w = s.walk()
+    if w.is_empty() { return Parts {} }
+    let head = w[0].clone()
+    let (first, old) = if galoa.engine.util.split_once(head.text, MARK) is .Some(x) { (x.0.clone(), true) } else { (head.text.clone(), false) }
+    let (at, n): (u64, u64) = (w.len(), 0)
+    while at > 1 && n + w[at - 1].text.len() <= KEEP {
+        at -= 1
+        n += w[at].text.len()
+    }
+    let body: Vec<Entry> = if old { [head] } else { [] }
+    body.append_cloned(w.slice(1, at))
+    Parts { first, body, tail: w.slice(at, w.len()) }
+}
+fn script(l: Vec<Entry>, level: u64) -> str {
+    let o: Vec<str> = []
+    for e in l {
+        let t = if e.kind == "summary" { if galoa.engine.util.split_once(e.text, MARK) is .Some(x) { x.1.clone() } else { e.text.clone() } } else { e.text.clone() }
+        if e.kind == "result" {
+            if level == 0 { o.push("[result]\n${ends(t, CLIP / 2)}") }
+        } else if e.kind == "assistant" && level > 0 { o.push("[assistant]\n${ends(t, CLIP)}") } else if e.kind == "summary" { o.push(t) } else { o.push("[${e.kind}]\n$t") }
+    }
+    std.text.join(o, "\n\n")
+}
+fn Session.checkpoint(mut s: Session, words: Option<str>) needs { std.sys.Fs } {
+    let p = s.parts()
+    let recent = std.text.join(p.tail.map({ e => "[${e.kind}]\n${e.text}" }), "\n\n")
+    let old = match words {
+        .Some(w) => galoa.engine.util.trim(w)
+        .None => {
+            let t = script(p.body, 0)
+            if t.len() <= FULL / 2 { t } else { ends(script(p.body, 1), FULL / 8) }
+        }
+    }
+    s.add("summary", "${p.first}$MARK$old\n</checkpoint>\n\n<recent>\n$recent\n</recent>\nThe checkpoint holds the earlier part of your own work, the recent part follows word for word. Go on from there.")
+}
+pub fn Session.turns(s: Session) -> Vec<galoa.engine.ai.Turn> {
+    let o: Vec<galoa.engine.ai.Turn> = []
+    for e in s.walk() {
+        let user = e.kind != "assistant"
+        let n = o.len()
+        if n > 0 && o[n - 1].user == user { o[n - 1].text.push("\n\n${e.text}") } else { o.push(galoa.engine.ai.Turn { user, text: e.text.clone() }) }
+    }
+    o
+}
+
+@derive(Eq)
+pub enum Move { Lean(str), Search(str), Read(str), Done(str), Wrong(str) }
+pub fn moves(s0: str) -> Vec<Move> {
+    let l = galoa.engine.util.lines(s0.replace("@end", "\n@end\n"))
+    let o: Vec<Move> = []
+    let i: u64 = 0
+    while i < l.len() {
+        let x = galoa.engine.util.trim(l[i])
+        i += 1
+        let .Some(r) = galoa.engine.util.strip(x, "@") else { continue }
+        let n: u64 = 0
+        while n < r.len() && !galoa.engine.util.space(galoa.engine.util.scalar(r, n)) { n += galoa.engine.util.wide(r.byte(n)) }
+        let (k, rest) = (galoa.engine.util.cut_at(r, 0, n), galoa.engine.util.trim(galoa.engine.util.from(r, n)))
+        if k == "search" { o.push(.Search(rest)) } else if k == "read" { o.push(.Read(rest)) } else if galoa.engine.util.among(k, "lean done false") {
+            let b = if rest.is_empty() { "" } else { "$rest\n" }
+            while i < l.len() {
+                let y = l[i].clone()
+                i += 1
+                if galoa.engine.util.trim(y) == "@end" { break }
+                b.push("$y\n")
+            }
+            o.push(if k == "lean" { .Lean(galoa.engine.lean.body(b)) } else if k == "done" { .Done(galoa.engine.lean.body(b)) } else { .Wrong(galoa.engine.util.trim(b)) })
+        }
+    }
+    o
+}
+fn written(s: str) -> Vec<Move> {
+    let m = moves(s)
+    m.truncate(6)
+    if !m.is_empty() { return m }
+    let v = galoa.engine.util.split(s, "```lean")
+    let o: Vec<Move> = []
+    for i in 1..v.len() {
+        let b = galoa.engine.util.split(v[i], "```")[0].clone()
+        if b.contains("theorem ") || b.contains("lemma ") { o = [.Lean(galoa.engine.lean.body(b))] }
+    }
+    o
+}
+
+pub struct Job { pub ai: galoa.engine.ai.Ai, pub system: str, pub effort: str, pub most: u64, pub stop: u64, pub mail: u64 }
+@derive(Eq)
+pub enum End { Done(str), Wrong(str), Tired(str), Failed(str) }
+struct Best { code: str = "", dry: u64 = 0 }
+
+pub fn fit(ai: galoa.engine.ai.Ai, system: str, mut s: Session, stop: u64) -> bool needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    if s.size() <= FULL { return false }
+    shrink(ai, system, mut s, stop)?
+    true
+}
+fn shrink(ai: galoa.engine.ai.Ai, system: str, mut s: Session, stop: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let words: Option<str> = .None
+    if script(s.parts().body, 0).len() > FULL / 2 {
+        let t = s.turns()
+        let n = t.len()
+        if n > 0 && t[n - 1].user { t[n - 1].text.push("\n\n${galoa.engine.prompts.SHRINK}") } else { t.push(galoa.engine.ai.user(galoa.engine.prompts.SHRINK)) }
+        match try ai.ask(system, t, "low", stop) {
+            .Ok(r) => { words = .Some(r.text.clone()) }
+            .Err(e) => { if e.why == "STOPPED" { fail e.clone() } }
+        }
+    }
+    s.checkpoint(words)
+}
+pub fn talk(ai: galoa.engine.ai.Ai, system: str, mut s: Session, effort: str, stop: u64) -> galoa.engine.ai.Reply needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    if s.owed() is .Some(text) { return galoa.engine.ai.Reply { text } }
+    let _ = fit(ai, system, mut s, stop)?
+    let r = try ai.ask(system, s.turns(), effort, stop)
+    if r is .Err(e) { if over(e.why) {
+        shrink(ai, system, mut s, stop)?
+        r = try ai.ask(system, s.turns(), effort, stop)
+    } }
+    match r {
+        .Err(e) => fail e.clone()
+        .Ok(x) => {
+            s.add("assistant", x.text)
+            x.clone()
+        }
+    }
+}
+fn hands(t: str) -> str { t.replace(galoa.engine.prompts.TOOLS, galoa.engine.prompts.HANDS) }
+fn Job.trim(j: Job, mut s: Session, force: bool, note: |str, str| -> ()) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    if force {
+        shrink(j.ai, j.system, mut s, j.stop)?
+        note("shrink", "")
+    } else if fit(j.ai, j.system, mut s, j.stop)? { note("shrink", "") }
+}
+fn Job.hear(j: Job, mut s: Session, note: |str, str| -> ()) needs { galoa.engine.rig.Rig, std.sys.Fs } {
+    for m in galoa.engine.rig.Rig.letters(j.mail) {
+        note("steer", m)
+        s.add("steer", "[Message from the user]\n$m")
+    }
+}
+pub fn Job.run(j: Job, mut s: Session, tryit: |str| -> str, accept: |str| -> Result<(), galoa.host.Bad>, note: |str, str| -> (), whole: |str| -> bool) -> End needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    if j.ai.hands() { return j.work(mut s, { c => tryit(c) }, { c => accept(c) }, { k, t => note(k, t) }, { c => whole(c) }) }
+    let best = Best {}
+    let full = false
+    let left = j.most
+    while left > 0 {
+        left -= 1
+        j.hear(mut s, { k, t => note(k, t) })
+        if (try j.trim(mut s, false, { k, t => note(k, t) })) is .Err(e) { return .Failed(e.why.clone()) }
+        let r = try j.ai.ask(j.system, s.turns(), j.effort, j.stop)
+        if r is .Err(e) {
+            if !over(e.why) || full { return .Failed(e.why.clone()) }
+            full = true
+            if (try j.trim(mut s, true, { k, t => note(k, t) })) is .Err(e) { return .Failed(e.why.clone()) }
+            continue
+        }
+        let .Ok(a) = r else { continue }
+        full = false
+        s.add("assistant", a.text)
+        note("say", "${a.used.all()}$SEP${a.text}")
+        let out = ""
+        let todo = moves(a.text)
+        if todo.is_empty() { out = galoa.engine.prompts.NO_MOVE }
+        todo.truncate(6)
+        for m in todo {
+            if galoa.engine.rig.Rig.on(j.stop) { return .Failed("STOPPED") }
+            match step(m, mut best, { c => tryit(c) }, { c => accept(c) }, { k, t => note(k, t) }, { c => whole(c) }) {
+                .Ok(t) => { out.push("$t\n\n") }
+                .Err(e) => {
+                    if e is .Done(_) { s.add("result", "[accepted]") }
+                    return e.clone()
+                }
+            }
+        }
+        s.add("result", "${galoa.engine.util.trim(out)}\n($left turns left)")
+    }
+    .Tired(best.code)
+}
+fn named(n: str) -> bool {
+    for c in galoa.engine.util.chars(n) { if !galoa.engine.util.alnum(c) && c != '_' && c != '.' && c != '\'' && c != '«' && c != '»' { return false } }
+    true
+}
+fn step(m: Move, mut best: Best, tryit: |str| -> str, accept: |str| -> Result<(), galoa.host.Bad>, note: |str, str| -> (), whole: |str| -> bool) -> Result<str, End> needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    match m {
+        .Lean(c) => {
+            if whole(c) { if accept(c) is .Ok(_) {
+                note("pass", "")
+                return .Err(.Done(c.clone()))
+            } }
+            let m = tryit(c)
+            best.code = c.clone()
+            note("lean", m)
+            .Ok("[lean]\n$m")
+        }
+        .Search(q) => {
+            let l = galoa.engine.mathlib.search(q, 14)
+            best.dry = if l.is_empty() { best.dry + 1 } else { 0 }
+            note("search", "$q: ${l.len()}")
+            .Ok("[search $q]\n${if !l.is_empty() { std.text.join(l, "\n") } else if best.dry > 2 { galoa.engine.prompts.DRY.clone() } else { "nothing found; try fewer or other words" }}")
+        }
+        .Read(n) => {
+            let m = if named(n) { tryit("#check @$n\n#print $n") } else { "not a name" }
+            note("read", n)
+            .Ok("[read $n]\n$m")
+        }
+        .Done(c) => match accept(c) {
+            .Ok(_) => {
+                note("pass", "")
+                .Err(.Done(c.clone()))
+            }
+            .Err(e) => {
+                best.code = c.clone()
+                note("lean", e.why)
+                .Ok("[done: rejected]\n${e.why}")
+            }
+        }
+        .Wrong(w) => .Err(.Wrong(w.clone()))
+    }
+}
+fn asked(name: str, x: str) -> (Move, str) {
+    match name {
+        "search" => (.Search(x.clone()), "@search $x")
+        "read" => (.Read(x.clone()), "@read $x")
+        "lean" => (.Lean(galoa.engine.lean.body(x)), "@lean\n$x\n@end")
+        "done" => (.Done(galoa.engine.lean.body(x)), "@done\n$x\n@end")
+        _ => (.Wrong(x.clone()), "@false\n$x\n@end")
+    }
+}
+fn Job.work(j: Job, mut s: Session, tryit: |str| -> str, accept: |str| -> Result<(), galoa.host.Bad>, note: |str, str| -> (), whole: |str| -> bool) -> End needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let door = match try galoa.engine.tools.open() {
+        .Ok(d) => d
+        .Err(e) => return .Failed(e.why)
+    }
+    let r = j.serve(mut s, door, { c => tryit(c) }, { c => accept(c) }, { k, t => note(k, t) }, { c => whole(c) })
+    door.close()
+    r
+}
+struct Tally { best: Best, left: u64, end: Option<End>, won: u64 }
+fn Job.call(j: Job, mut s: Session, mut w: Tally, leg: u64, name: str, x0: str, tryit: |str| -> str, accept: |str| -> Result<(), galoa.host.Bad>, note: |str, str| -> (), whole: |str| -> bool) -> str needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    if name.is_empty() {
+        if w.won > 0 && std.sys.Clock.now() - w.won > GRACE { galoa.engine.rig.Rig.halt(leg) }
+        return ""
+    }
+    if w.end is .Some(_) || galoa.engine.rig.Rig.on(leg) { return "Stop now." }
+    if w.left == 0 { return "No tool calls are left. Stop, and say in two sentences where you are stuck." }
+    w.left -= 1
+    let (m, said) = asked(name, galoa.engine.util.trim(x0))
+    s.add("assistant", said)
+    if name == "lean" || name == "done" { note("say", said) }
+    let out = match step(m, mut w.best, { c => tryit(c) }, { c => accept(c) }, { k, t => note(k, t) }, { c => whole(c) }) {
+        .Ok(t) => {
+            let o = t.clone()
+            for m in galoa.engine.rig.Rig.letters(j.mail) {
+                note("steer", m)
+                o.push("\n\n[Message from the user]\n$m")
+            }
+            o
+        }
+        .Err(e) => {
+            w.end = .Some(e.clone())
+            w.won = std.sys.Clock.now()
+            "Accepted. The work is finished: reply with the single word done and call no more tools."
+        }
+    }
+    s.add("result", out)
+    out
+}
+fn Job.leg(j: Job, mut s: Session, mut w: Tally, system: str, turns: Vec<galoa.engine.ai.Turn>, door: galoa.engine.tools.Door, leg: u64, tryit: |str| -> str, accept: |str| -> Result<(), galoa.host.Bad>, note: |str, str| -> (), whole: |str| -> bool) -> galoa.engine.ai.Reply needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } { j.ai.work(system, turns, j.effort, door, leg, { name, x0 => j.call(mut s, mut w, leg, name, x0, { c => tryit(c) }, { c => accept(c) }, { k, t => note(k, t) }, { c => whole(c) }) })? }
+fn Job.serve(j: Job, mut s: Session, door: galoa.engine.tools.Door, tryit: |str| -> str, accept: |str| -> Result<(), galoa.host.Bad>, note: |str, str| -> (), whole: |str| -> bool) -> End needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let system = hands(j.system)
+    let w = Tally { best: Best {}, left: j.most * 3, end: .None, won: 0 }
+    let idle: u64 = 0
+    let full = false
+    let faults: u64 = 0
+    while true {
+        j.hear(mut s, { k, t => note(k, t) })
+        if (try j.trim(mut s, false, { k, t => note(k, t) })) is .Err(e) { return .Failed(e.why.clone()) }
+        let turns = s.turns().map({ t => galoa.engine.ai.Turn { user: t.user, text: hands(t.text) } })
+        let leg = galoa.engine.rig.Rig.stop(j.stop)
+        w.won = 0
+        let r = try j.leg(mut s, mut w, system, turns, door, leg, { c => tryit(c) }, { c => accept(c) }, { k, t => note(k, t) }, { c => whole(c) })
+        if w.end is .Some(e) { return e.clone() }
+        if r is .Err(e) {
+            if over(e.why) && !full {
+                full = true
+                if (try j.trim(mut s, true, { k, t => note(k, t) })) is .Err(e) { return .Failed(e.why.clone()) }
+                continue
+            }
+            if galoa.engine.ai.pause(e.why, faults, j.stop) {
+                faults += 1
+                continue
+            }
+            return .Failed(e.why.clone())
+        }
+        let .Ok(a) = r else { continue }
+        full = false
+        faults = 0
+        s.add("assistant", a.text)
+        note("say", "${a.used.all()}$SEP${a.text}")
+        let out = ""
+        for m in written(a.text) {
+            if w.left == 0 { break }
+            if galoa.engine.rig.Rig.on(j.stop) { return .Failed("STOPPED") }
+            w.left -= 1
+            match step(m, mut w.best, { c => tryit(c) }, { c => accept(c) }, { k, t => note(k, t) }, { c => whole(c) }) {
+                .Ok(t) => { out.push("$t\n\n") }
+                .Err(e) => {
+                    if e is .Done(_) { s.add("result", "[accepted]") }
+                    return e.clone()
+                }
+            }
+        }
+        if w.left == 0 { break }
+        if out.is_empty() {
+            idle += 1
+            if idle == 3 { break }
+            s.add("steer", galoa.engine.prompts.GO_ON)
+        } else { s.add("result", "${galoa.engine.util.trim(out)}\n${galoa.engine.prompts.BY_HAND}") }
+    }
+    .Tired(w.best.code)
+}
+pub struct Typed { pub v: galoa.engine.json.V, pub spent: u64 }
+pub fn typed(ai: galoa.engine.ai.Ai, system: str, q: str, effort: str, stop: u64, good: |galoa.engine.json.V| -> Option<str>) -> Typed needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let t: Vec<galoa.engine.ai.Turn> = [galoa.engine.ai.user(q)]
+    let spent: u64 = 0
+    let last = ""
+    for _ in 0..3 {
+        let r = ai.ask(system, t, effort, stop)?
+        spent += r.used.all()
+        match galoa.engine.ai.json(r.text) {
+            .Some(v) => match good(v) {
+                .None => return Typed { v: v.clone(), spent }
+                .Some(e) => { last = e.clone() }
+            }
+            .None => { last = "no JSON object found" }
+        }
+        t.push(galoa.engine.ai.Turn { user: false, text: r.text.clone() })
+        t.push(galoa.engine.ai.user("Your answer was not usable: $last. Reply with the full corrected JSON object only."))
+    }
+    fail galoa.host.bad("SHAPE|$last")
+}
+
+test "agent reads moves" {
+    assert moves("@lean\na\n@endby\nx @end@done\nb @end").len() == 2
+    let m = moves("Thinking…\n@search add comm\n@lean\n```lean\nimport Mathlib\ntheorem x : a := b\n```\n@end\n@read Nat.add_comm\n@done\nabc\n")
+    let want: Vec<Move> = [.Search("add comm"), .Lean("theorem x : a := b"), .Read("Nat.add_comm"), .Done("abc")]
+    assert m == want
+    assert moves("@[simp] theorem\nemail@x").is_empty()
+}
+test "agent reads a proof written as text" {
+    let want: Vec<Move> = [.Lean("theorem x : a := b")]
+    assert written("```lean\ntheorem a : b := c\n```\nthen\n```lean\ntheorem x : a := b\n```\ndone") == want
+    assert written("Stuck. ```lean\n#check a\n```").is_empty() && written("@done\nabc\n@end").len() == 1
+}
+fn many(s: str, n: u64) -> str {
+    let o = ""
+    for _ in 0..n { o.push(s) }
+    o
+}
+test "agent keeps the task and the newest work of a long session" {
+    provide { std.sys.MemFs } {
+        let s = open("/w/long.jsonl")
+        s.add("user", "the task")
+        for i in 0..60 {
+            s.add("assistant", "idea $i;")
+            s.add("result", "answer $i; ${many("x", 9000)} last $i;")
+        }
+        assert s.size() > FULL
+        s.checkpoint(.None)
+        let t = s.turns()
+        assert t.len() == 1 && s.size() < FULL / 2 && t[0].text.starts_with("the task")
+        for w in ["idea 0;", "answer 0;", "last 0;", "idea 59;"] { assert t[0].text.contains(w) }
+        assert t[0].text.contains("answer 59; ${many("x", 9000)} last 59;")
+        s.add("assistant", "new idea")
+        s.checkpoint(.Some("the summary"))
+        let t = s.turns()
+        assert t[0].text.starts_with("the task") && galoa.engine.util.hits(t[0].text, "<checkpoint>").len() == 1 && t[0].text.contains("the summary") && t[0].text.contains("new idea") && !t[0].text.contains("idea 0;")
+        let again = open("/w/long.jsonl").turns()
+        assert again.len() == t.len() && again[0].text == t[0].text
+    }
+    assert over("Claude Code: Prompt is too long") && !over("no answer")
+}
+test "agent history is a tree" {
+    provide { std.sys.MemFs } {
+        let s = open("/w/tree.jsonl")
+        s.add("user", "problem")
+        s.add("assistant", "idea 1")
+        s.leaf = .Some(0)
+        s.add("steer", "try another")
+        s.add("assistant", "idea 2")
+        assert std.text.join(s.turns().map({ t => t.text.clone() }), "|") == "problem\n\ntry another|idea 2"
+        let r = open("/w/tree.jsonl")
+        assert r.list.len() == 4 && r.turns().len() == 2
+        r.add("summary", "short")
+        assert r.turns().len() == 1
+    }
+}

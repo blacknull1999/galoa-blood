@@ -143,7 +143,9 @@ struct Clock {
 
 priv fn seconds(c: Clock) -> f64 needs { std.sys.Clock } { (std.sys.Clock.now() - c.start).to_f64() / 1.0e9 }
 
-priv fn over(c: Clock) -> bool needs { std.sys.Clock } { c.limit > 0.0 && seconds(c) > c.limit }
+pub shareable service Halt { fn on() -> bool; }
+pub layer Halt.Never: Halt { fn on() -> bool { false } }
+priv fn over(c: Clock) -> bool needs { Halt, std.sys.Clock } { (c.limit > 0.0 && seconds(c) > c.limit) || Halt.on() }
 
 enum Tried {
     Nothing
@@ -157,7 +159,7 @@ struct Batch {
     useful: Vec<Vec<porism.system.System>>
 }
 
-priv fn run_batch(j: Ground, o: Options, clock: Clock, first: u64, last: u64) -> Batch needs { std.sys.Clock, std.tasks.Tasks } {
+priv fn run_batch(j: Ground, o: Options, clock: Clock, first: u64, last: u64) -> Batch needs { Halt, std.sys.Clock, std.tasks.Tasks } {
     let found = std.sync.Atomic.new(NONE)
     let items: Vec<u64> = []
     for i in first..last { items.push(i) }
@@ -469,7 +471,7 @@ priv fn first_figure(p: porism.problem.Problem, o: Options, mut drawn: porism.pr
     .None
 }
 
-pub fn solve(p: porism.problem.Problem, o: Options) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } {
+pub fn solve(p: porism.problem.Problem, o: Options) -> Outcome needs { Halt, std.sys.Clock, std.tasks.Tasks } {
     let clock = Clock { start: std.sys.Clock.now(), limit: o.seconds }
     let from = porism.problem.Drawing { p: p.clone(), pts: [] }
     let r = Outcome { drawn: false, solved: false, attempts: 0, seconds: 0.0, drawing: from.clone() }

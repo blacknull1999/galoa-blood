@@ -66,7 +66,7 @@ priv fn solved(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.
     let all = porism.language.read_problems(args[1], text) catch { _ => [] }
     let o = porism.search.Options.new()
     if args.len() > 3 { o.seconds = std.num.parse_f64(args[3]) ?? 0.0 }
-    for p in all {
+    provide { porism.search.Halt.Never } { for p in all {
         if args.len() > 4 && p.0 != args[4] { continue }
         match try porism.api.solve(p.0, p.1, o, 4) {
             .Ok(a) => {
@@ -82,7 +82,7 @@ priv fn solved(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.
             }
             .Err(e) => say("${p.0} error: ${e.why}\n")
         }
-    }
+    } }
     0
 }
 

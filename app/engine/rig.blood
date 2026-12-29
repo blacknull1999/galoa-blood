@@ -1,7 +1,7 @@
 namespace galoa.engine.rig
 
 pub struct Machine { pub zone: i64, pub cpus: u64, pub memory: u64 }
-pub enum Job { Snap }
+pub enum Job { Snap, Open(bool, u64) }
 struct Halted { on: bool, up: u64 }
 pub linear struct Room { pub id: str, p: galoa.engine.project.Project, gone: bool, talk: u64 }
 pub linear struct Seat { pub kids: Vec<galoa.engine.lean.Server>, busy: bool, used: u64 }

@@ -1,0 +1,318 @@
+namespace galoa.engine.place
+
+@derive(Eq)
+enum Kind { Order, Inside, Outside, Same, Opposite, Less, Differ, Convex, Angle }
+@derive(Eq)
+pub struct Rule { pub text: str, pub claim: bool, kind: Kind, on: Vec<str>, left: Vec<Vec<str>> = [], sign: str = "", right: Vec<Vec<str>> = [], n: f64 = 0.0 }
+
+fn cross(a: porism.problem.Vec2, b: porism.problem.Vec2, c: porism.problem.Vec2) -> f64 { (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) }
+fn dot(a: porism.problem.Vec2, b: porism.problem.Vec2, c: porism.problem.Vec2) -> f64 { (b.x - a.x) * (c.x - a.x) + (b.y - a.y) * (c.y - a.y) }
+fn side(p: porism.problem.Vec2, a: porism.problem.Vec2, b: porism.problem.Vec2) -> f64 {
+    let d = a.far(b)
+    cross(a, b, p) / (if d > 1.0e-300 { d } else { 1.0e-300 })
+}
+fn degrees(a: porism.problem.Vec2, o: porism.problem.Vec2, b: porism.problem.Vec2) -> f64 { cross(o, a, b).abs().atan2(dot(o, a, b)) * (180.0 / std.f64.PI) }
+fn bad(text: str, why: str) -> galoa.host.Bad { galoa.host.bad("<where> `$text`: $why") }
+fn corners(text: str, s: str) -> Vec<Vec<str>> fails { galoa.host.Bad } {
+    let o: Vec<Vec<str>> = []
+    for c in s.split("+") {
+        let w = galoa.engine.util.words(c)
+        if w.len() != 3 { fail bad(text, "every angle is written with three points, the vertex in the middle") }
+        o.push(w)
+    }
+    o
+}
+pub fn read(s: str) -> Rule fails { galoa.host.Bad } {
+    let text = galoa.engine.util.squash(s)
+    let (claim, body) = if galoa.engine.util.strip(text, "claim ") is .Some(x) { (true, x.clone()) } else { (false, text.clone()) }
+    let .Some(p) = galoa.engine.util.split_once(body, " ") else { fail bad(text, "points are missing") }
+    let (word, rest) = p
+    if word == "angle" {
+        let at: u64 = 0
+        while at < rest.len() && rest.byte(at) != '<' && rest.byte(at) != '>' && rest.byte(at) != '=' { at += 1 }
+        if at == rest.len() { fail bad(text, "`<`, `>` or `=` is missing") }
+        let left = corners(text, galoa.engine.util.cut_at(rest, 0, at))?
+        let r = galoa.engine.util.trim(galoa.engine.util.from(rest, at + 1))
+        let right: Vec<Vec<str>> = []
+        let n = 0.0
+        match try std.num.parse_f64(r) {
+            .Ok(x) => { n = x }
+            .Err(_) => { right = corners(text, r)? }
+        }
+        let on: Vec<str> = []
+        for c in left { on.append_cloned(c) }
+        for c in right { on.append_cloned(c) }
+        return Rule { text, claim, kind: .Angle, on, left, sign: galoa.engine.util.cut_at(rest, at, at + 1), right, n }
+    }
+    let on = galoa.engine.util.words(rest)
+    let n = on.len()
+    let (kind, fits, need): (Kind, bool, str) = match word {
+        "order" => (.Order, n > 2, "three or more points")
+        "convex" => (.Convex, n > 3, "four or more points")
+        "inside" => (.Inside, n > 3, "a point and at least three corners")
+        "outside" => (.Outside, n > 3, "a point and at least three corners")
+        "same" => (.Same, n == 4, "four points")
+        "opposite" => (.Opposite, n == 4, "four points")
+        "less" => (.Less, n == 4, "four points")
+        "differ" => (.Differ, n == 4, "four points")
+        _ => fail bad(text, "unknown condition")
+    }
+    if !fits { fail bad(text, "`$word` needs $need") }
+    Rule { text, claim, kind, on }
+}
+pub fn Rule.fits(r: Rule, p: porism.language.Problem) -> bool {
+    for n in r.on { if !p.points.contains(n) { return false } }
+    true
+}
+fn least(l: Vec<f64>) -> f64 {
+    let m = std.f64.MAX
+    for x in l { if x < m { m = x } }
+    m
+}
+fn both(l: Vec<f64>) -> f64 {
+    let (a, b) = (least(l), least(l.map({ x => -x })))
+    if a > b { a } else { b }
+}
+fn within(p: Vec<porism.problem.Vec2>, size: f64) -> f64 {
+    let n = p.len() - 1
+    let l: Vec<f64> = []
+    for i in 0..n { l.push(side(p[0], p[1 + i], p[1 + (i + 1) % n])) }
+    both(l) / size
+}
+fn sum(p: Vec<porism.problem.Vec2>, from: u64, n: u64) -> f64 {
+    let s = 0.0
+    for i in 0..n { s += degrees(p[from + 3 * i], p[from + 3 * i + 1], p[from + 3 * i + 2]) }
+    s
+}
+fn Rule.margin(r: Rule, p: Vec<porism.problem.Vec2>, size: f64) -> f64 {
+    match r.kind {
+        .Order => {
+            let l: Vec<f64> = []
+            for i in 0..p.len() - 2 {
+                let (a, b, c) = (p[i], p[i + 1], p[i + 2])
+                let d = if a.far(c) > 1.0e-300 { a.far(c) } else { 1.0e-300 }
+                let (x, y) = (dot(a, b, c), dot(c, b, a))
+                l.push(if side(b, a, c).abs() > 1.0e-6 * size { -1.0 } else { (if x < y { x } else { y }) / d / size })
+            }
+            least(l)
+        }
+        .Inside => within(p, size)
+        .Outside => -within(p, size)
+        .Same | .Opposite => {
+            let (a, b) = (side(p[0], p[2], p[3]), side(p[1], p[2], p[3]))
+            let m = (if a.abs() < b.abs() { a.abs() } else { b.abs() }) / size
+            if (a * b > 0.0) == (r.kind == .Same) { m } else { -m }
+        }
+        .Less => (p[2].far(p[3]) - p[0].far(p[1])) / size
+        .Differ => (p[2].far(p[3]) - p[0].far(p[1])).abs() / size
+        .Convex => {
+            let n = p.len()
+            let l: Vec<f64> = []
+            for i in 0..n { for j in 2..n { l.push(side(p[(i + j) % n], p[i], p[(i + 1) % n])) } }
+            both(l) / size
+        }
+        .Angle => {
+            let d = (sum(p, 3 * r.left.len(), r.right.len()) + r.n - sum(p, 0, r.left.len())) / 180.0
+            if r.sign == "<" { d } else if r.sign == ">" { -d } else if d.abs() < 1.0e-6 { 1.0 } else { -d.abs() }
+        }
+    }
+}
+fn angles(l: Vec<Vec<str>>) -> str { std.text.join(l.map({ c => "∠${galoa.engine.util.concat(c.map({ x => porism.prose.point(x) }))}" }), " + ") }
+pub fn Rule.say(r: Rule) -> str {
+    let p = r.on.map({ x => porism.prose.point(x) })
+    let rest = galoa.engine.util.concat(p.slice(1, p.len()))
+    match r.kind {
+        .Order => "${std.text.join(p, ", ")} in this order"
+        .Convex => "${galoa.engine.util.concat(p)} convex"
+        .Inside => "${p[0]} inside $rest"
+        .Outside => "${p[0]} outside $rest"
+        .Same => "${p[0]}, ${p[1]} on the same side of ${p[2]}${p[3]}"
+        .Opposite => "${p[0]}, ${p[1]} on opposite sides of ${p[2]}${p[3]}"
+        .Less => "${p[0]}${p[1]} < ${p[2]}${p[3]}"
+        .Differ => "${p[0]}${p[1]} ≠ ${p[2]}${p[3]}"
+        .Angle => "${angles(r.left)} ${r.sign} ${if r.right.is_empty() { "${galoa.engine.json.number(r.n)}°" } else { angles(r.right) }}"
+    }
+}
+
+fn none(x: f64) -> bool { x.sin().abs() < 1.0e-6 }
+fn alike(a: f64, b: f64) -> bool { (a - b).abs() < 1.0e-6 * (a.abs() + b.abs()) }
+fn turn(a: porism.problem.Vec2, b: porism.problem.Vec2) -> f64 { (b.y - a.y).atan2(b.x - a.x) }
+fn holds(f: porism.language.Fact, p: Vec<porism.problem.Vec2>) -> bool {
+    let n = p.len()
+    let num: Vec<f64> = [std.f64.NAN, std.f64.NAN]
+    for i in 0..std.num.min(f.numbers.len(), 2) { num[i] = f.numbers[i].to_f64() }
+    match f.predicate {
+        "coll" => {
+            if n < 3 { return false }
+            for i in 2..n { if !none(turn(p[0], p[i]) - turn(p[0], p[1])) { return false } }
+            true
+        }
+        "cyclic" => {
+            if n < 4 { return false }
+            for i in 3..n { if !none(turn(p[i], p[0]) - turn(p[i], p[1]) - turn(p[2], p[0]) + turn(p[2], p[1])) { return false } }
+            true
+        }
+        "para" => n == 4 && none(turn(p[0], p[1]) - turn(p[2], p[3]))
+        "perp" => n == 4 && none(turn(p[0], p[1]) - turn(p[2], p[3]) - std.f64.PI / 2.0)
+        "cong" => n == 4 && alike(p[0].far(p[1]), p[2].far(p[3]))
+        "midp" => n == 3 && alike(p[0].far(p[1]), p[0].far(p[2])) && none(turn(p[0], p[1]) - turn(p[0], p[2]))
+        "eqangle" => n == 8 && none(turn(p[2], p[3]) - turn(p[0], p[1]) - turn(p[6], p[7]) + turn(p[4], p[5]))
+        "eqratio" => n == 8 && alike(p[0].far(p[1]) * p[6].far(p[7]), p[2].far(p[3]) * p[4].far(p[5]))
+        "simtri" | "contri" => n == 6 && alike(p[0].far(p[1]) * p[4].far(p[5]), p[1].far(p[2]) * p[3].far(p[4])) && alike(p[1].far(p[2]) * p[3].far(p[5]), p[0].far(p[2]) * p[4].far(p[5])) && (f.predicate == "simtri" || alike(p[0].far(p[1]), p[3].far(p[4])))
+        "aconst" => n == 3 && none(turn(p[1], p[2]) - turn(p[1], p[0]) - num[0] * (std.f64.PI / 180.0))
+        "rconst" => n == 4 && alike(p[0].far(p[1]) * num[1], p[2].far(p[3]) * num[0])
+        _ => false
+    }
+}
+
+const NOWHERE: porism.problem.Vec2 = porism.problem.Vec2 { x: std.f64.NAN, y: std.f64.NAN }
+struct Judge { names: Vec<str>, facts: Vec<porism.language.Fact>, rules: Vec<Rule> }
+fn Judge.at(j: Judge, v: Vec<porism.problem.Vec2>, l: Vec<str>) -> Vec<porism.problem.Vec2> { l.map({ n => if j.names.find_index({ x => x == n }) is .Some(i) { v[i] } else { NOWHERE } }) }
+fn Judge.margins(j: Judge, v: Vec<porism.problem.Vec2>) -> Vec<f64> {
+    let size = 1.0e-300
+    for a in v { for b in v { if a.far(b) > size { size = a.far(b) } } }
+    j.rules.map({ r =>
+        let x = r.margin(j.at(v, r.on), size)
+        if x.is_nan() { -1.0 } else { x }
+    })
+}
+@derive(Copy)
+struct Rate { off: f64, room: f64 }
+struct Try { r: Rate, v: Vec<porism.problem.Vec2> }
+fn Judge.rate(j: Judge, v: Vec<porism.problem.Vec2>) -> Option<Rate> {
+    let (near, wide): (f64, f64) = (std.f64.MAX, 1.0e-300)
+    for i in 0..v.len() {
+        if !v[i].finite() { return .None }
+        for k in 0..i {
+            let d = v[i].far(v[k])
+            if d < near { near = d }
+            if d > wide { wide = d }
+        }
+    }
+    if near < 1.0e-4 * wide { return .None }
+    for f in j.facts { if !holds(f, j.at(v, f.args)) { return .None } }
+    let o = Rate { off: 0.0, room: near / wide }
+    for x in j.margins(v) {
+        if x < 0.02 { o.off += 0.02 - x }
+        if x < o.room { o.room = x }
+    }
+    .Some(o)
+}
+fn better(a: Rate, b: Rate) -> bool { a.off < b.off - 1.0e-12 || (a.off <= b.off && a.room > b.room) }
+fn any(mut n: u64) -> f64 {
+    n ^= n << 13
+    n ^= n >> 7
+    n ^= n << 17
+    (n >> 11).to_f64() / 9007199254740992.0 * 2.0 - 1.0
+}
+fn jump(mut n: u64, a: porism.problem.Vec2, s: f64) -> porism.problem.Vec2 {
+    let x = a.x + any(mut n) * s
+    porism.problem.Vec2 { x, y: a.y + any(mut n) * s }
+}
+fn pick(x: f64, n: u64) -> u64 { std.num.min((x.abs() * n.to_f64()).to_u64(), std.num.max(n, 1) - 1) }
+fn hunt(text: str, j: Judge, first: Vec<porism.problem.Vec2>, start: u64, stop: u64, seed: u64) -> Option<Try> needs { galoa.engine.rig.Rig, std.sys.Clock } {
+    let n = (0x9E3779B97F4A7C15u64).wrapping_mul(seed + 1) | 1
+    let top: Option<Try> = if j.rate(first) is .Some(r) { .Some(Try { r, v: first.clone() }) } else { .None }
+    let now = top.clone()
+    let idle: u64 = 0
+    let found: f64 = -1.0
+    while true {
+        let t = (std.sys.Clock.now() - start).to_f64() / 1.0e9
+        if galoa.engine.rig.Rig.on(stop) || t > 8.0 || (found >= 0.0 && t > found + 0.7) { break }
+        if idle > 250 && found < 0.0 {
+            now = .None
+            idle = 0
+        }
+        let from = if now is .Some(x) { x.v.clone() } else { first.clone() }
+        let size = 0.0
+        for a in from { if a.far(from[0]) > size { size = a.far(from[0]) } }
+        let .Ok(b) = try porism.board.open(text, from) else { break }
+        let steps: Vec<f64> = [1.0, 0.3, 0.1, 0.02]
+        let step = size * steps[(any(mut n).abs() * 4.0).to_u64() % 4]
+        let free: Vec<u64> = []
+        for i in 0..from.len() { if b.freedom(i) > 0 { free.push(i) } }
+        let r = jump(mut n, porism.problem.Vec2 { x: 0.0, y: 0.0 }, 1.0)
+        let v: Vec<porism.problem.Vec2> = []
+        if now is .None {
+            for i in free { b.put(i, jump(mut n, from[0], size)) }
+            v = b.draw()
+        } else if r.x > 0.4 || free.is_empty() {
+            let w = from.clone()
+            let i = pick(r.y, w.len())
+            w[i] = jump(mut n, w[i], size)
+            let .Some(x) = porism.board.complete(text, w) else {
+                idle += 1
+                continue
+            }
+            v = x
+        } else {
+            let i = free[pick(r.y, free.len())]
+            b.put(i, jump(mut n, from[i], step))
+            v = b.draw()
+        }
+        idle += 1
+        let .Some(q) = j.rate(v) else { continue }
+        if (if now is .Some(x) { better(q, x.r) } else { true }) {
+            now = .Some(Try { r: q, v: v.clone() })
+            idle = 0
+        }
+        if (if top is .Some(x) { better(q, x.r) } else { true }) {
+            if q.off == 0.0 && found < 0.0 { found = (std.sys.Clock.now() - start).to_f64() / 1.0e9 }
+            top = .Some(Try { r: q, v })
+        }
+    }
+    top
+}
+pub fn soft(e: porism.text.Bad) -> galoa.host.Bad { galoa.host.bad(e.why) }
+pub fn fit(whole: str, rules: Vec<Rule>, stop: u64) -> Vec<porism.problem.Vec2> needs { galoa.engine.rig.Rig, std.sys.Clock, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let text = galoa.engine.util.trim(whole.split("?")[0])
+    let p = porism.language.parse(text) catch { e => fail soft(e) }
+    let j = Judge { names: p.points.clone(), facts: p.facts(), rules: rules.filter({ r => !r.claim && r.fits(p) }) }
+    let board = porism.board.open(text, []) catch { e => fail soft(e) }
+    let first = board.draw()
+    let start = std.sys.Clock.now()
+    let cpus = galoa.engine.rig.Rig.machine().cpus
+    let n = std.num.clamp(if cpus > 2 { cpus - 2 } else { 0 }, 1, 8)
+    let best: Option<Try> = .None
+    scope {
+        let l = std.Vec.new()
+        for i in 0..n { l.push(fork { hunt(text, j, first, start, stop, i) }) }
+        for t in move l { if std.tasks.Task.join_ok(move t) is .Some(x) {
+            let ok = if best is .Some(b) { x.r.off < b.r.off || (x.r.off == b.r.off && x.r.room > b.r.room) } else { true }
+            if ok { best = .Some(x.clone()) }
+        } }
+    }
+    if galoa.engine.rig.Rig.on(stop) { fail galoa.host.bad("STOPPED") }
+    let .Some(b) = best else { fail galoa.host.bad("no diagram of this figure has all its points apart") }
+    let m = j.margins(b.v)
+    let bad: Vec<str> = []
+    for i in 0..m.len() { if m[i] < 1.0e-3 { bad.push(j.rules[i].text.clone()) } }
+    if !bad.is_empty() { fail galoa.host.bad("No diagram of this figure satisfies all of <where>. On the closest one these fail: ${std.text.join(bad, "; ")}") }
+    b.v.clone()
+}
+pub fn wrong(p: porism.language.Problem, rules: Vec<Rule>, points: Vec<porism.show.Point>) -> Vec<str> {
+    let v = p.points.map({ n => if points.find_index({ x => x.name == n }) is .Some(i) { points[i].at } else { NOWHERE } })
+    let j = Judge { names: p.points.clone(), facts: [], rules: rules.filter({ r => r.fits(p) }) }
+    let m = j.margins(v)
+    let o: Vec<str> = []
+    for i in 0..m.len() { if m[i] <= 0.0 { o.push(j.rules[i].text.clone()) } }
+    if p.goal is .Some(g) { if !holds(g, j.at(v, g.args)) { o.push("the goal") } }
+    o
+}
+
+fn rules_of(s: str) -> Vec<Rule> { s.split(";").map({ x =>
+    read(x) catch { _ => Rule { text: "?", claim: false, kind: .Order, on: [] } }
+}) }
+fn told(s: str) -> str { rules_of(s)[0].say() }
+test "place reads and says" {
+    assert told("inside k b m c") == "K inside BMC" && told("less a b a c") == "AB < AC" && told("angle a b c + b c a < 120") == "∠ABC + ∠BCA < 120°" && told("claim  angle k i l = y p x") == "∠KIL = ∠YPX"
+    assert rules_of("claim order a b c")[0].claim && !rules_of("order a b c")[0].claim
+    for s in ["", "inside", "inside k a b", "near a b", "angle a b c", "angle a b < 90", "less a b c", "angle a b c < x"] { assert (try read(s)) is .Err(_) }
+}
+test "place measures" {
+    let .Ok(p) = try porism.language.parse("a b c d = quadrangle a b c d; m = free m") else { assert false }
+    let raw: Vec<(str, f64, f64)> = [("a", 0.0, 0.0), ("b", 4.0, 0.0), ("c", 4.0, 3.0), ("d", 0.0, 3.0), ("m", 2.0, 0.0)]
+    let at = raw.map({ x => porism.show.Point { name: x.0.clone(), at: porism.problem.Vec2 { x: x.1, y: x.2 } } })
+    for s in ["order a m b", "convex a b c d", "same c d a b; opposite a c b d", "outside c a b d", "less b c a b", "differ a b b c", "angle a b c = 90", "angle a b c + b c d = 180", "angle b a c < a c b", "angle a c b > 45"] { assert wrong(p, rules_of(s), at).is_empty() }
+    for s in ["inside m a b c d", "order m a b", "order a c b", "convex a c b d", "outside m a b d; inside c a b d", "same a c b d", "less a b b c", "differ a b c d", "angle a b c < 90", "angle b a c = a c b"] { assert !wrong(p, rules_of(s), at).is_empty() }
+}

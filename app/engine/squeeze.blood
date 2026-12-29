@@ -1,0 +1,449 @@
+namespace galoa.engine.squeeze
+
+@derive(Eq)
+pub struct Edit { pub from: u64 = 0, pub to: u64 = 0, pub new: Vec<str> = [], pub gain: u64 = 0 }
+pub fn ends() -> Vec<str> { ["rfl", "assumption", "ring", "omega", "positivity", "fun_prop", "gcongr", "simp", "linarith", "grind", "norm_num", "simp_all", "nlinarith", "aesop"] }
+const WIDE: u64 = 100
+
+fn far(s: str) -> u64 {
+    let n: u64 = 0
+    while n < s.len() && s.byte(n) == ' ' { n += 1 }
+    n
+}
+fn size(l: Vec<str>) -> u64 { galoa.engine.lean.tokens(std.text.join(l, "\n")) }
+fn opens(s0: str) -> bool {
+    let s = galoa.engine.util.trim_end(s0)
+    let t = galoa.engine.util.trim_start(s)
+    s.ends_with("=>") || t == "·" || t == "by" || s.ends_with(" by") || s.ends_with("(by")
+}
+fn tied(s0: str) -> bool {
+    let s = galoa.engine.util.trim_start(s0)
+    for k in ["|", "<;>", ")", "]", "⟩", "}", "else ", "at ", "using ", "--"] { if s.starts_with(k) { return true } }
+    false
+}
+
+pub fn lines(body: str) -> Vec<str> {
+    let o: Vec<str> = []
+    for x in galoa.engine.util.lines(body) {
+        if galoa.engine.util.trim(x).is_empty() { continue }
+        let l = x.clone()
+        let d = far(l)
+        while galoa.engine.util.strip(galoa.engine.util.trim_start(l), "· ") is .Some(r) {
+            o.push("${galoa.engine.util.spaces(d)}·")
+            d += 2
+            l = "${galoa.engine.util.spaces(d)}${galoa.engine.util.trim_start(r)}"
+        }
+        o.push(l)
+    }
+    o
+}
+fn dots(p: str) -> bool {
+    let t = galoa.engine.util.trim_start(p)
+    if !t.ends_with("·") { return false }
+    for c in galoa.engine.util.chars(t) { if c != '·' && c != ' ' { return false } }
+    true
+}
+pub fn text(l: Vec<str>) -> str {
+    let o: Vec<str> = []
+    for x in l {
+        let n = o.len()
+        if n > 0 && dots(o[n - 1]) && far(x) == galoa.engine.util.count(o[n - 1]) + 1 { o[n - 1] = "${o[n - 1]} ${galoa.engine.util.trim_start(x)}" } else { o.push(x.clone()) }
+    }
+    std.text.join(o.map({ x => wrap(x) }), "\n")
+}
+fn wrap(l: str) -> str {
+    if galoa.engine.util.count(l) <= WIDE { return l.clone() }
+    let t = galoa.engine.util.trim_start_of(l, " ·")
+    let pad = galoa.engine.util.count(l) - galoa.engine.util.count(t) + 4
+    let o = ""
+    let from: u64 = 0
+    let last: Option<u64> = .None
+    let held: Vec<bool> = [false]
+    let wide: u64 = 0
+    let i = l.len() - t.len()
+    while i < l.len() {
+        let b = galoa.engine.util.bracket(l, i)
+        if b > 0 { held.push(false) } else if b < 0 && held.len() > 1 { let _ = try held.pop() } else if l.byte(i) == ' ' {
+            let s = galoa.engine.util.cut_at(l, 0, i)
+            if s.ends_with(" by") || s.ends_with("(by") || s.ends_with("⟨by") { held[held.len() - 1] = true } else if !held[held.len() - 1] { last = .Some(i) }
+        }
+        wide += 1
+        if wide + pad > WIDE { if last is .Some(k) {
+            last = .None
+            o.push(galoa.engine.util.cut_at(l, from, k))
+            o.push("\n")
+            o.push(galoa.engine.util.spaces(pad))
+            from = k + 1
+            wide = if from <= i { galoa.engine.util.count(galoa.engine.util.cut_at(l, from, i)) } else { 0 }
+        } }
+        i += galoa.engine.util.wide(l.byte(i))
+    }
+    "$o${galoa.engine.util.from(l, from)}"
+}
+pub struct Cast { pub from: u64, pub to: u64, pub deep: u64, pub new: str }
+fn whole(x: str) -> bool {
+    let ok = true
+    for c in galoa.engine.util.chars(x) { if !galoa.engine.util.wordy(c) && c != '.' { ok = false } }
+    if ok { return true }
+    let .Some(r) = galoa.engine.util.strip(x, "!₂[") else { return false }
+    find(r, "]", 0) is .Some(k) && k + 1 == r.len()
+}
+pub fn casts(s: str) -> Vec<Cast> {
+    let o: Vec<Cast> = []
+    let deep: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '(' {
+            if find(s, ")", i + 1) is .Some(z) {
+                if find(galoa.engine.util.cut_at(s, 0, z), ":", i + 1) is .Some(k) { if s.byte(k + 1) != '=' {
+                    let x = galoa.engine.util.trim(galoa.engine.util.cut_at(s, i + 1, k))
+                    if !x.is_empty() { o.push(Cast { from: i, to: z + 1, deep, new: if whole(x) { x.clone() } else { "($x)" } }) }
+                } }
+            }
+        }
+        let b = galoa.engine.util.bracket(s, i)
+        if b > 0 { deep += 1 } else if b < 0 && deep > 0 { deep -= 1 }
+        i += galoa.engine.util.wide(s.byte(i))
+    }
+    o
+}
+pub fn colon(s: str) -> Option<u64> { find(s, ":", 0) }
+pub struct Spot { pub at: u64, pub e: Edit }
+pub struct Twin { pub name: str, pub says: str, pub at: Vec<Spot> }
+struct Seen { key: str, t: Twin, n: u64 }
+fn apart_from(o: Vec<Twin>, t: Twin) -> bool {
+    for a in t.at { for x in o { for b in x.at { if a.at == b.at && !(a.e.to <= b.e.from || b.e.to <= a.e.from) { return false } } } }
+    true
+}
+pub fn twins(all: Vec<Vec<str>>) -> Vec<Twin> {
+    let seen: Vec<Seen> = []
+    for w in 0..all.len() {
+        let l = all[w].clone()
+        for b in blocks(l) { for r in b {
+            let s = std.text.join(l.slice(r.0, r.1), "\n")
+            let .Some(h) = typed(s) else { continue }
+            let d = far(l[r.0])
+            let says: Vec<str> = []
+            for x in galoa.engine.util.lines(galoa.engine.util.from(s, h.at)) { says.push(if says.is_empty() { x.clone() } else if x.len() >= d && far(x) >= d { galoa.engine.util.from(x, d) } else { galoa.engine.util.trim_start(x) }) }
+            let say = std.text.join(says, "\n")
+            let key = galoa.engine.util.squash(say)
+            let e = Spot { at: w, e: Edit { from: r.0, to: r.1, new: [], gain: size(l.slice(r.0, r.1)) } }
+            if seen.find_index({ x => x.key == key }) is .Some(i) { seen[i].t.at.push(e) } else { seen.push(Seen { key, n: galoa.engine.lean.tokens(say), t: Twin { name: h.name.clone(), says: say, at: [e] } }) }
+        } }
+    }
+    seen.retain({ x => (x.t.at.len() - 1) * x.n > 4 * x.t.at.len() + 4 })
+    seen.sort_by({ a, b => b.n.cmp(a.n) })
+    let o: Vec<Twin> = []
+    for x in seen { if apart_from(o, x.t) { o.push(x.t.clone()) } }
+    o
+}
+pub fn blocks(l: Vec<str>) -> Vec<Vec<(u64, u64)>> {
+    let o: Vec<Vec<(u64, u64)>> = []
+    for i in 0..l.len() {
+        if (i > 0 && !(opens(l[i - 1]) && far(l[i]) > far(l[i - 1]))) || tied(l[i]) { continue }
+        let d = far(l[i])
+        let at: Vec<u64> = [i]
+        let b = i + 1
+        while b < l.len() && far(l[b]) >= d {
+            if far(l[b]) == d && !tied(l[b]) { at.push(b) }
+            b += 1
+        }
+        let v: Vec<(u64, u64)> = []
+        for k in 0..at.len() { v.push((at[k], if k + 1 < at.len() { at[k + 1] } else { b })) }
+        o.push(v)
+    }
+    o
+}
+pub fn find(s: str, what: str, from: u64) -> Option<u64> {
+    let deep: i64 = 0
+    let i = from
+    while i < s.len() {
+        if deep == 0 && galoa.engine.util.starts_at(s, i, what) { return .Some(i) }
+        deep += galoa.engine.util.bracket(s, i)
+        if deep < 0 { return .None }
+        i += galoa.engine.util.wide(s.byte(i))
+    }
+    .None
+}
+fn uses(s: str, name: str) -> Vec<u64> {
+    let o: Vec<u64> = []
+    for i in galoa.engine.util.hits(s, name) {
+        let (a, z) = (galoa.engine.util.before(s, i), galoa.engine.util.scalar(s, i + name.len()))
+        if !galoa.engine.util.wordy(a) && a != '.' && !galoa.engine.util.wordy(z) { o.push(i) }
+    }
+    o
+}
+fn split(s: str) -> Vec<str> {
+    let o: Vec<str> = []
+    let a: u64 = 0
+    while find(s, ",", a) is .Some(i) {
+        o.push(galoa.engine.util.trim(galoa.engine.util.cut_at(s, a, i)))
+        a = i + 1
+    }
+    o.push(galoa.engine.util.trim(galoa.engine.util.from(s, a)))
+    o.retain({ x => !x.is_empty() })
+    o
+}
+fn list(s: str) -> Option<(u64, u64)> {
+    let t = galoa.engine.util.trim_start(s)
+    let n: u64 = 0
+    while n < t.len() && galoa.engine.util.wordy(galoa.engine.util.scalar(t, n)) { n += galoa.engine.util.wide(t.byte(n)) }
+    if !galoa.engine.util.among(galoa.engine.util.cut_at(t, 0, n), "simp rw nlinarith linarith grind simpa simp_all field_simp") { return .None }
+    let .Some(a) = find(s, "[", 0) else { return .None }
+    let .Some(b) = find(s, "]", a + 1) else { return .None }
+    .Some((a, b))
+}
+struct Typed { name: str, at: u64, set: u64 }
+fn typed(s: str) -> Option<Typed> {
+    let .Some(r) = galoa.engine.util.strip(galoa.engine.util.trim_start(s), "have ") else { return .None }
+    let at = s.len() - r.len()
+    let n: u64 = 0
+    while n < r.len() && galoa.engine.util.wordy(galoa.engine.util.scalar(r, n)) { n += galoa.engine.util.wide(r.byte(n)) }
+    if n == r.len() { return .None }
+    let .Some(set) = find(s, ":=", at + n) else { return .None }
+    let rest = galoa.engine.util.trim_start(galoa.engine.util.from(s, at + n))
+    if n == 0 || !rest.starts_with(":") || rest.starts_with(":=") { return .None }
+    .Some(Typed { name: galoa.engine.util.cut_at(r, 0, n), at: at + n, set })
+}
+fn close_of(l: Vec<str>, to: u64, d: u64) -> u64 {
+    let i = to
+    while i < l.len() && far(l[i]) >= d { i += 1 }
+    i
+}
+fn needed(l: Vec<str>, from: u64, to: u64) -> bool {
+    let s = galoa.engine.util.trim_start(l[from])
+    let word = if galoa.engine.util.split_once(s, " ") is .Some(x) { x.0.clone() } else { s.clone() }
+    if !galoa.engine.util.among(word, "have let set obtain intro rintro") { return false }
+    let end = std.num.min(galoa.engine.util.find(s, " : ", 0) ?? s.len(), galoa.engine.util.find(s, ":=", 0) ?? s.len())
+    let stop = close_of(l, to, far(l[from]))
+    let names: Vec<str> = []
+    let w = ""
+    let part = if end > word.len() { galoa.engine.util.cut_at(s, word.len(), end) } else { "" }
+    for c in galoa.engine.util.chars("$part ") {
+        if galoa.engine.util.wordy(c) { w.push(galoa.engine.util.char(c)) } else {
+            if !w.is_empty() && galoa.engine.util.alphabetic(galoa.engine.util.scalar(w, 0)) && w != "rfl" { names.push(w.clone()) }
+            w = ""
+        }
+    }
+    for n in names { for i in to..stop { if !uses(l[i], n).is_empty() { return true } } }
+    false
+}
+fn hide(l: Vec<str>, mut o: Vec<Edit>, from: u64, to: u64, s: str) { if from < to { o.push(Edit { from, to, new: ["${galoa.engine.util.spaces(far(l[from]))}$s"], gain: to - from }) } }
+pub fn focus(l: Vec<str>, e: Edit) -> Vec<str> {
+    let put: Vec<Edit> = []
+    for b in blocks(l) {
+        let end = if b.is_empty() { 0 } else { b[b.len() - 1].1 }
+        for r in b {
+            let (from, to) = r
+            let s = std.text.join(l.slice(from, to), "\n")
+            let at = from + 1
+            if !galoa.engine.util.trim_start(s).starts_with("·\n") {
+                let .Some(h) = typed(s) else { continue }
+                let r = galoa.engine.util.trim_start(galoa.engine.util.from(s, h.set + 2))
+                if !r.starts_with("by\n") { continue }
+                at = from + galoa.engine.util.hits(galoa.engine.util.cut_at(s, 0, s.len() - r.len()), "\n").len() + 1
+            }
+            if e.to <= at || to <= e.from { hide(l, mut put, at, to, "sorry") } else if at <= e.from && e.to <= to { hide(l, mut put, to, end, "all_goals sorry") }
+        }
+    }
+    let all = apart(put)
+    all.retain({ h => e.to <= h.from || h.to <= e.from })
+    all.push(e.clone())
+    apply(l, all)
+}
+pub fn key(l: Vec<str>, e: Edit) -> str { "${std.text.join(l.slice(e.from, e.to), "\n")}\0${std.text.join(e.new, "\n")}" }
+fn put(l: Vec<str>, mut o: Vec<Edit>, from: u64, to: u64, new: Vec<str>) {
+    let (a, b) = (size(l.slice(from, to)), size(new))
+    if b < a {
+        let e = Edit { from, to, new: new.clone(), gain: a - b }
+        if !o.contains(e) { o.push(e) }
+    }
+}
+fn one_line(l: Vec<str>, a: u64, z: u64) -> Option<str> {
+    if z != a + 1 { for i in a..z {
+        if i + 1 < z && opens(l[i]) { return .None }
+        let t = galoa.engine.util.trim_start(l[i])
+        if i > a && (t.starts_with("·") || t.starts_with("|")) { return .None }
+    } }
+    let v: Vec<str> = [galoa.engine.util.trim_end(l[a])]
+    for i in a + 1..z { v.push(galoa.engine.util.trim(l[i])) }
+    .Some(std.text.join(v, " "))
+}
+fn bare(s: str, dot: bool) -> bool {
+    for c in galoa.engine.util.chars(s) { if !galoa.engine.util.wordy(c) && !(dot && c == '.') { return false } }
+    true
+}
+fn inlined(l: Vec<str>, mut o: Vec<Edit>, t: str, from: u64, to: u64, pad: u64) {
+    let .Some(r) = galoa.engine.util.strip(t, "have ") else { return }
+    let .Some(x) = galoa.engine.util.split_once(r, " := ") else { return }
+    let (n, e) = x
+    if !bare(n, false) || e.starts_with("by") || e.starts_with("fun") { return }
+    let hits: Vec<(u64, u64)> = []
+    if n.is_empty() { return }
+    for i in to..close_of(l, to, pad) { for j in uses(l[i], n) { hits.push((i, j)) } }
+    if hits.len() == 1 {
+        let (i, j) = hits[0]
+        let w = if bare(e, true) { e.clone() } else { "($e)" }
+        let new = l.slice(to, i)
+        new.push("${galoa.engine.util.cut_at(l[i], 0, j)}$w${galoa.engine.util.from(l[i], j + n.len())}")
+        put(l, mut o, from, i + 1, new)
+    } else if hits.len() > 1 && bare(e, true) {
+        let z = hits[hits.len() - 1].0
+        let new: Vec<str> = []
+        for i in to..z + 1 {
+            let x = l[i].clone()
+            let v = uses(x, n)
+            v.reverse()
+            for j in v { x = "${galoa.engine.util.cut_at(x, 0, j)}$e${galoa.engine.util.from(x, j + n.len())}" }
+            new.push(x)
+        }
+        put(l, mut o, from, z + 1, new)
+    }
+}
+pub fn edits(l: Vec<str>) -> Vec<Edit> {
+    let o: Vec<Edit> = []
+    for i in 0..l.len() {
+        let s = l[i].clone()
+        let c = casts(s)
+        for x in c { put(l, mut o, i, i + 1, ["${galoa.engine.util.cut_at(s, 0, x.from)}${x.new}${galoa.engine.util.from(s, x.to)}"]) }
+        if c.len() > 1 {
+            let t = s.clone()
+            while true {
+                let v = casts(t)
+                if v.is_empty() { break }
+                t = "${galoa.engine.util.cut_at(t, 0, v[0].from)}${v[0].new}${galoa.engine.util.from(t, v[0].to)}"
+            }
+            put(l, mut o, i, i + 1, [t])
+        }
+    }
+    for b in blocks(l) { for k in 0..b.len() {
+        let (from, to) = b[k]
+        if k + 1 < b.len() && !needed(l, from, to) { put(l, mut o, from, to, []) }
+        let pad = galoa.engine.util.spaces(far(l[from]))
+        let s = std.text.join(l.slice(from, to), "\n")
+        if typed(s) is .Some(h) {
+            let e = galoa.engine.util.trim_start(galoa.engine.util.from(s, h.set + 2))
+            if !e.starts_with("by") && !e.starts_with("fun") && !e.starts_with("⟨") { put(l, mut o, from, to, galoa.engine.util.lines("${galoa.engine.util.cut_at(s, 0, h.at)} ${galoa.engine.util.from(s, h.set)}")) }
+            if h.name == "this" { put(l, mut o, from, to, galoa.engine.util.lines("${pad}have${galoa.engine.util.from(s, h.at)}")) }
+        }
+        if one_line(l, from, to) is .Some(s) {
+            let t = galoa.engine.util.trim(s)
+            inlined(l, mut o, t, from, to, pad.len())
+            if list(s) is .Some(p) {
+                let (a, z) = p
+                let items = split(galoa.engine.util.cut_at(s, a + 1, z))
+                let (head, rest) = (galoa.engine.util.cut_at(s, 0, a), galoa.engine.util.from(s, z + 1))
+                if s.contains("simp only") { put(l, mut o, from, to, ["${galoa.engine.util.trim_end(galoa.engine.util.once(head, "simp only", "simp"))}$rest"]) }
+                for i in 0..items.len() {
+                    let left: Vec<str> = []
+                    for j in 0..items.len() { if j != i { left.push(items[j].clone()) } }
+                    if !left.is_empty() { put(l, mut o, from, to, ["$head[${std.text.join(left, ", ")}]$rest"]) } else if !t.starts_with("rw") { put(l, mut o, from, to, ["${galoa.engine.util.trim_end(galoa.engine.util.once(head, " only", ""))}$rest"]) }
+                }
+            }
+            if k + 1 < b.len() { if one_line(l, b[k + 1].0, b[k + 1].1) is .Some(v) {
+                let d = b[k + 1].1
+                let u = galoa.engine.util.trim(v)
+                if t.starts_with("rw") && u.starts_with("rw") { if list(s) is .Some(p) { if list(v) is .Some(q) { if galoa.engine.util.from(s, p.1 + 1) == galoa.engine.util.from(v, q.1 + 1) {
+                    put(l, mut o, from, d, ["${galoa.engine.util.cut_at(s, 0, p.0)}[${galoa.engine.util.cut_at(s, p.0 + 1, p.1)}, ${galoa.engine.util.cut_at(v, q.0 + 1, q.1)}]${galoa.engine.util.from(s, p.1 + 1)}"])
+                } } } }
+                if galoa.engine.util.strip(t, "intro ") is .Some(x) { if galoa.engine.util.strip(u, "intro ") is .Some(y) { put(l, mut o, from, d, ["${pad}intro $x $y"]) } }
+                if galoa.engine.util.strip(u, "exact ") is .Some(h) { if t.starts_with("rw [") && !t.contains(" at ") && bare(h, false) { put(l, mut o, from, d, ["${pad}rwa${galoa.engine.util.from(t, 2)}"]) } }
+            } }
+        }
+        if galoa.engine.util.split_once(s, "\n") is .Some(x) { if galoa.engine.util.trim_end(x.0).ends_with(" by") && to == from + 2 { put(l, mut o, from, to, ["${galoa.engine.util.trim_end(x.0)} ${galoa.engine.util.trim_start(l[from + 1])}"]) } }
+    } }
+    o
+}
+pub fn tail(l: Vec<str>, b: Vec<(u64, u64)>, k: u64, end: str) -> Option<Edit> {
+    if k >= b.len() { return .None }
+    let (from, to) = (b[k].0, b[b.len() - 1].1)
+    let a = size(l.slice(from, to))
+    if a > 3 { .Some(Edit { from, to, new: ["${galoa.engine.util.spaces(far(l[from]))}$end"], gain: a - 1 }) } else { .None }
+}
+pub fn apply(l: Vec<str>, e0: Vec<Edit>) -> Vec<str> {
+    let e = e0.clone()
+    e.sort_by({ a, b => b.from.cmp(a.from) })
+    let o = l.clone()
+    for x in e {
+        let n = o.slice(0, x.from)
+        n.append_cloned(x.new)
+        n.append_cloned(o.slice(x.to, o.len()))
+        o = n
+    }
+    o
+}
+pub fn apart(l: Vec<Edit>) -> Vec<Edit> {
+    let v = l.clone()
+    v.sort_by({ a, b => b.gain.cmp(a.gain) })
+    let o: Vec<Edit> = []
+    for e in v {
+        let ok = true
+        for x in o { if !(e.to <= x.from || x.to <= e.from) { ok = false } }
+        if ok { o.push(e.clone()) }
+    }
+    o
+}
+
+const T: str = "  have h : a = b := foo x\n  have k : b = c := by\n    simp only [p, q]\n    ring\n  rw [h]\n  rw [k]\n  constructor\n  · intro x\n    intro y\n    exact h\n  · simp [z]\n    exact k"
+fn sizes(s: str) -> Vec<u64> { blocks(lines(s)).map({ b => b.len() }) }
+fn all_of(l: Vec<str>) -> Vec<str> { edits(l).map({ e => text(apply(l, [e.clone()])) }) }
+fn some(v: Vec<str>, w: str) -> bool {
+    for t in v { if t.contains(w) { return true } }
+    false
+}
+test "squeeze cuts a proof into steps" {
+    assert text(lines(T)) == T
+    let a: Vec<u64> = [7, 2, 3, 2]
+    assert sizes(T) == a
+    let b: Vec<u64> = [1, 2]
+    assert sizes("  induction n with\n  | zero => simp\n  | succ n ih =>\n    rw [ih]\n    ring") == b
+}
+test "squeeze proposes shorter steps" {
+    let all = all_of(lines(T))
+    for s in ["have h := foo x", "rw [h, k]", "intro x y", "    simp\n    ring", "simp only [q]"] { assert some(all, s) }
+    for t in all { assert galoa.engine.lean.tokens(t) < galoa.engine.lean.tokens(T) }
+    assert all_of(lines("  have h := foo x\n  exact bar h")).contains("  exact bar (foo x)")
+    assert !some(all_of(lines("  have h := foo x\n  exact bar h h")), "(foo x)")
+}
+test "squeeze drops types and new names" {
+    let c = casts(" (n : ℕ) : (n : ℝ) / (2 * (n : ℝ)) ≤ (a + 1 : ℝ)")
+    assert std.text.join(c.map({ x => "${x.deep}${x.new}" }), ";") == "0n;0n;1n;0(a + 1)"
+    assert casts("f (!₂[a, b] : Plane)")[0].new == "!₂[a, b]"
+    let all = all_of(lines("  have h1 := hx\n  have h2 : (n : ℝ) ≤ 1 := foo h1\n    h1.le"))
+    assert all.contains("  have h2 : (n : ℝ) ≤ 1 := foo hx\n    hx.le") && some(all, "h2 : n ≤ 1") && some(all, "have h2 := foo h1\n    h1.le")
+}
+test "squeeze finds the same step in two proofs" {
+    let a = lines("  have hc : IsClosed square := by\n    rw [h]\n    exact foo bar baz\n  exact hc")
+    let b = lines("  intro x\n  · have k : IsClosed square := by\n      rw [h]\n      exact foo bar baz\n    simp")
+    let t = twins([a.clone(), b])
+    assert t.len() == 1 && t[0].name == "hc" && t[0].at.len() == 2 && t[0].says == " : IsClosed square := by\n  rw [h]\n  exact foo bar baz"
+    assert twins([a]).is_empty()
+}
+fn again(s: str, n: u64) -> str {
+    let o = ""
+    for _ in 0..n { o.push(s) }
+    o
+}
+test "squeeze wraps long lines" {
+    for n in 80..110 {
+        let l = "  ${again("a", n)} b c"
+        assert galoa.engine.util.squash(wrap(l)) == galoa.engine.util.squash(l)
+    }
+    let l = "  · exact foo ${galoa.engine.util.trim_end(again("abc ", 24))} (by simp ${galoa.engine.util.trim_end(again("xyz ", 6))})"
+    let w = galoa.engine.util.lines(wrap(l))
+    assert w.len() == 2 && galoa.engine.util.count(w[0]) <= 130 && w[1].starts_with("        ") && galoa.engine.util.squash(wrap(l)) == galoa.engine.util.squash(l)
+}
+test "squeeze looks only at the part that changes" {
+    let l = lines("  have a : p := by\n    simp\n    ring\n  have b : q := by\n    intro x\n    ring\n  constructor\n  · simp\n    rfl\n  · exact b")
+    let want: Vec<(u64, str)> = [(4, "  have a : p := by\n    sorry\n  have b : q := by\n    ring\n  all_goals sorry"), (8, "  have a : p := by\n    sorry\n  have b : q := by\n    sorry\n  constructor\n  · rfl\n  all_goals sorry"), (6, "  have a : p := by\n    sorry\n  have b : q := by\n    sorry\n  · sorry\n  · sorry")]
+    for w in want { assert text(focus(l, Edit { from: w.0, to: w.0 + 1, new: [], gain: 1 })) == w.1 }
+}
+test "squeeze closes a block early" {
+    let l = lines(T)
+    let b = blocks(l)
+    let .Some(e) = tail(l, b[1], 0, "grind") else { assert false }
+    assert text(apply(l, [e])).contains("by\n    grind\n  rw")
+    let a = apart(edits(l))
+    assert a.len() > 1
+    for i in 0..a.len() { for j in 0..i { assert a[i].to <= a[j].from || a[j].to <= a[i].from } }
+}

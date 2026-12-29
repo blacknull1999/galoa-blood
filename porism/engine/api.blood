@@ -50,7 +50,7 @@ priv fn status(p: porism.problem.Problem, r: porism.search.Outcome) -> str {
     if porism.sketch.draw(q, mut rng, 2000, 10) is .Some(_) { "false" } else { "no diagram" }
 }
 
-pub fn solve(name: str, text: str, o: porism.search.Options, drafts: u64) -> Answer needs { std.sys.Clock, std.tasks.Tasks } fails { porism.text.Bad } {
+pub fn solve(name: str, text: str, o: porism.search.Options, drafts: u64) -> Answer needs { porism.search.Halt, std.sys.Clock, std.tasks.Tasks } fails { porism.text.Bad } {
     let p = porism.problem.parse(text)?
     if p.goal is .None { fail porism.text.Bad { why: "the problem has no goal" } }
     let own = o.clone()

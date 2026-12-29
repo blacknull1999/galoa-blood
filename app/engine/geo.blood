@@ -1,0 +1,194 @@
+namespace galoa.engine.geo
+
+pub const SIDE: f64 = 400.0
+@derive(Copy)
+pub struct Step { pub points: u64, pub seconds: f64 }
+pub fn steps() -> Vec<Step> { [Step { points: 4, seconds: 5.0 }, Step { points: 5, seconds: 5.0 }, Step { points: 6, seconds: 5.0 }, Step { points: 7, seconds: 5.0 }, Step { points: 8, seconds: 5.0 }, Step { points: 9, seconds: 8.0 }, Step { points: 10, seconds: 10.0 }, Step { points: 11, seconds: 15.0 }, Step { points: 12, seconds: 40.0 }] }
+const NEAR: Step = Step { points: 4, seconds: 20.0 }
+
+layer Stopped(stop: u64): porism.search.Halt needs { galoa.engine.rig.Rig } { fn on() -> bool { galoa.engine.rig.Rig.on(stop) } }
+
+pub fn words() -> str {
+    let o = ""
+    for n in porism.defs.names() { if porism.defs.find(n) is .Some(d) { o.push("${d.made} = ${d.name} ${d.params}${if d.facts.is_empty() { "" } else { " : ${d.facts}" }}\n") } }
+    o
+}
+fn run(text: str, s: Step, ideas: Vec<str>, at: Vec<(f64, f64)>, draft: bool, stop: u64) -> porism.api.Answer needs { galoa.engine.rig.Rig, std.sys.Clock, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let picture: Vec<porism.problem.Vec2> = []
+    if !at.is_empty() {
+        let p = porism.language.parse(text) catch { e => fail galoa.engine.place.soft(e) }
+        for i in 0..p.points.len() { picture.push(if i < at.len() { porism.problem.Vec2 { x: at[i].0, y: at[i].1 } } else { porism.problem.Vec2 { x: std.f64.NAN, y: std.f64.NAN } }) }
+    }
+    let o = porism.search.Options { rules: 3, points: s.points, contest: 64, forget: false, attempts: if s.seconds > 0.0 { 1099511627776 } else { 0 }, seconds: s.seconds, seed: 1, ideas: ideas.clone(), picture }
+    provide { Stopped(stop) } { porism.api.solve("", text, o, if draft { 4 } else { 0 }) catch { e => fail galoa.engine.place.soft(e) } }
+}
+fn part(s: str, k: str) -> Option<str> {
+    let .Some(x) = galoa.engine.util.split_once(s, "<$k>") else { return .None }
+    let .Some(y) = galoa.engine.util.split_once(x.1, "</$k>") else { return .None }
+    .Some(y.0.clone())
+}
+fn trimmed(s: str) -> Vec<str> {
+    let o: Vec<str> = []
+    for l in galoa.engine.util.lines(s) { if !galoa.engine.util.trim(l).is_empty() { o.push(galoa.engine.util.trim(l)) } }
+    o
+}
+fn parsed(state: str) -> porism.language.Problem fails { galoa.host.Bad } { porism.language.parse(state) catch { e => fail galoa.host.bad("$state\n${e.why}") } }
+fn placed(p: porism.language.Problem, at: Vec<porism.problem.Vec2>) -> Vec<porism.show.Point> {
+    let o: Vec<porism.show.Point> = []
+    for i in 0..at.len() { o.push(porism.show.Point { name: p.points[i].clone(), at: at[i] }) }
+    o
+}
+struct Head { head: str, at: Vec<porism.problem.Vec2> }
+pub fn read(s: str, stop: u64) -> Vec<galoa.engine.project.Part> needs { galoa.engine.rig.Rig, std.sys.Clock, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let .Some(geo) = part(s, "geo") else {
+        if part(s, "no") is .Some(_) { return [] }
+        fail galoa.host.bad("your answer has neither a <geo> nor a <no> part")
+    }
+    let list = trimmed(geo)
+    let place = trimmed(part(s, "where") ?? "")
+    if list.is_empty() { fail galoa.host.bad("the <geo> part is empty") }
+    let rules: Vec<galoa.engine.place.Rule> = []
+    for l in place { rules.push(galoa.engine.place.read(l)?) }
+    let all: Vec<porism.language.Problem> = []
+    for l in list { all.push(parsed(l)?) }
+    for r in rules {
+        let ok = false
+        for p in all { if r.fits(p) { ok = true } }
+        if !ok { fail galoa.host.bad("<where> `${r.text}`: no statement has all these points") }
+    }
+    let seen: Vec<Head> = []
+    let out: Vec<galoa.engine.project.Part> = []
+    for i in 0..list.len() {
+        let state = list[i].clone()
+        let p = parsed(state)?
+        let .Some(goal) = p.goal else { fail galoa.host.bad("$state\nthere is no goal after `?`") }
+        let a = run(state, Step { points: 4, seconds: 0.0 }, [], [], false, stop) catch { e => fail galoa.host.bad("$state\n${e.why}") }
+        if a.status == "false" { fail galoa.host.bad("$state\nThe goal is false on a diagram of this figure. Look for a missing hypothesis, a wrong order of points in an angle, or a wrong value (for a directed angle also try 180 minus it). If the claim of the problem itself is false or needs a condition you cannot express, reply with <no>.") }
+        if a.status == "no diagram" { fail galoa.host.bad("$state\nNo diagram of this figure was found. Some construction contradicts the others, or a point has more than two conditions.") }
+        let own = rules.filter({ r => r.fits(p) })
+        let head = galoa.engine.util.trim(state.split("?")[0])
+        let at: Vec<porism.problem.Vec2> = []
+        if seen.find_index({ x => x.head == head }) is .Some(k) { at = seen[k].at.clone() } else {
+            at = galoa.engine.place.fit(state, own, stop) catch { e => fail galoa.host.bad("$state\n${e.why}\nEither a condition is wrong, or the construction does not say what the problem says.") }
+        }
+        let bad = galoa.engine.place.wrong(p, own, placed(p, at))
+        if !bad.is_empty() { fail galoa.host.bad("$state\nOn a diagram that satisfies the construction and <where>, this is false: ${std.text.join(bad, "; ")}") }
+        seen.push(Head { head, at: at.clone() })
+        let given: Vec<str> = []
+        for f in p.facts() {
+            let s = porism.prose.hypothesis(f)
+            if !given.contains(s) { given.push(s) }
+        }
+        for r in own { if !r.claim { given.push(r.say()) } }
+        let g = if goal.predicate == "cyclic" { "${std.text.join(goal.args.map({ x => porism.prose.point(x) }), ", ")} on a circle" } else { porism.prose.hypothesis(goal) }
+        out.push(galoa.engine.project.Part { given, goal: g, place: own.map({ r => r.text.clone() }), at: at.map({ a => (a.x, a.y) }), state })
+    }
+    out
+}
+fn mark(m: porism.draw.Mark) -> galoa.engine.project.Mark { galoa.engine.project.Mark { look: m.look.to_u8(), at: m.at.map({ x => x.to_f32() }) } }
+fn marks(l: Vec<porism.draw.Mark>) -> Vec<galoa.engine.project.Mark> { l.map({ m => mark(m) }) }
+fn made(points: Vec<str>, new: Vec<str>) -> bool {
+    for x in points { if new.contains(x) { return true } }
+    false
+}
+pub fn prove(mut p: galoa.engine.project.Part, step: Step, stop: u64) -> bool needs { galoa.engine.rig.Rig, std.sys.Clock, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let r = run(p.state, step, p.hints, p.at, true, stop)?
+    if r.proof.is_empty() { return false }
+    let j = porism.json.parse(r.proof) catch { e => fail galoa.engine.place.soft(e) }
+    let ok = porism.check.check(j, .Some(p.state.clone()), 1) catch { e => fail galoa.engine.place.soft(e) }
+    let proof = porism.show.read(j) catch { _ => fail galoa.host.bad("CRASH") }
+    let problem = porism.language.parse(proof.problem) catch { e => fail galoa.engine.place.soft(e) }
+    let rules: Vec<galoa.engine.place.Rule> = []
+    for l in p.place { rules.push(galoa.engine.place.read(l)?) }
+    let bad = galoa.engine.place.wrong(porism.language.parse(p.state) catch { e => fail galoa.engine.place.soft(e) }, rules, proof.points)
+    if !bad.is_empty() { fail galoa.host.bad("the proof is about another figure: ${std.text.join(bad, "; ")}") }
+    porism.draw.upright(mut proof, problem)
+    let new: Vec<str> = []
+    for c in r.auxiliary { new.append_cloned(galoa.engine.util.words(c.split("=")[0])) }
+    let o = porism.draw.outline(proof, new, SIDE) catch { e => fail galoa.engine.place.soft(e) }
+    p.dots = o.dots.map({ d => galoa.engine.project.Dot { name: d.name.clone(), x: d.at.x.to_f32(), y: d.at.y.to_f32(), tx: d.tag.x.to_f32(), ty: d.tag.y.to_f32(), new: d.invented } })
+    p.marks = marks(o.marks)
+    let extra: Vec<(str, str)> = []
+    for c in problem.clauses { if made(c.points, new) { extra.push((std.text.join(c.points.map({ x => porism.prose.point(x) }), ", "), std.text.join(c.facts().map({ f => porism.prose.hypothesis(f) }), "; "))) } }
+    let rows: Vec<galoa.engine.project.Row> = []
+    for r in porism.prose.lines(proof) {
+        let rule = r.rule.clone()
+        if rule == "given" { for e in extra { if galoa.engine.util.split(e.1, "; ").contains(r.claim) { rule = "made" } } }
+        let m: Vec<galoa.engine.project.Mark> = []
+        if r.step is .Some(i) { if i < o.steps.len() { m = marks(o.steps[i]) } }
+        rows.push(galoa.engine.project.Row { marks: m, no: r.number.clone(), claim: r.claim.clone(), rule, uses: r.uses.clone() })
+    }
+    p.extra = extra
+    p.rows = rows
+    p.checked = ok.hypotheses + ok.deductions
+    p.hints = []
+    true
+}
+fn whole(head: str, all: Vec<str>, goal: str) -> str {
+    let l: Vec<str> = [galoa.engine.util.trim(head)]
+    l.append_cloned(all)
+    "${std.text.join(l, "; ")} ? ${galoa.engine.util.trim(goal)}"
+}
+fn say(mut all: Vec<str>, kept: u64, head: str, claim: str, p: galoa.engine.project.Part, stop: u64) -> str needs { galoa.engine.rig.Rig, std.sys.Clock, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let t = if claim.is_empty() { galoa.engine.util.trim_end_of(whole(head, all, ""), " ?") } else { whole(head, all, claim) }
+    if (try porism.language.parse(t)) is .Err(e) {
+        all.truncate(kept)
+        return "not read, its points were dropped: ${e.why}"
+    }
+    if claim.is_empty() {
+        if (try galoa.engine.place.fit(t, [], stop)) is .Err(e) {
+            all.truncate(kept)
+            return "its points were dropped: ${e.why}"
+        }
+        return "points added"
+    }
+    let r = run(t, Step { points: 4, seconds: 4.0 }, [], p.at, false, stop)?
+    if r.status == "proved" {
+        let n = r.auxiliary.len()
+        all.append_cloned(r.auxiliary)
+        return if n == 0 { "true, and the prover proves it" } else { "true, and the prover proves it with $n more points of its own" }
+    }
+    if r.status == "false" { return "FALSE on the diagram" }
+    if r.status == "no diagram" {
+        all.truncate(kept)
+        return "its points cannot be constructed and were dropped"
+    }
+    "true on the diagram, but the prover does not reach it"
+}
+pub fn plan(s: str, p: galoa.engine.project.Part, stop: u64) -> galoa.engine.project.Part needs { galoa.engine.rig.Rig, std.sys.Clock, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let .Some(steps) = part(s, "steps") else { fail galoa.host.bad("your answer has no <steps> part") }
+    let .Some(hg) = galoa.engine.util.split_once(p.state, "?") else { fail galoa.host.bad("CRASH") }
+    let (head, goal) = hg
+    let all: Vec<str> = []
+    let told = ""
+    let list = trimmed(steps)
+    list.truncate(40)
+    for l in list {
+        if galoa.engine.rig.Rig.on(stop) { fail galoa.host.bad("STOPPED") }
+        let (new, claim) = if galoa.engine.util.split_once(l, "?") is .Some(x) { (x.0.clone(), galoa.engine.util.trim(x.1)) } else { (l.clone(), "") }
+        let kept = all.len()
+        for c in new.split(";") { if !galoa.engine.util.trim(c).is_empty() { all.push(galoa.engine.util.trim(c)) } }
+        let says = say(mut all, kept, head, claim, p, stop)?
+        told.push("$l\n    -> $says\n")
+    }
+    if all.is_empty() { fail galoa.host.bad("${told}No point was added, and without new points the prover has already failed.") }
+    let r = run(whole(head, all, goal), NEAR, [], p.at, false, stop)?
+    if r.status == "proved" {
+        all.append_cloned(r.auxiliary)
+        let q = p.clone()
+        q.hints = [std.text.join(all, "; ")]
+        if prove(mut q, NEAR, stop)? { return q }
+    }
+    fail galoa.host.bad("What the prover says about your points:\n${told}The goal itself: not reached from all these points together, even with a few more. Some points are still missing. Send the full list again with more points, or with others. To have a fact tested, write it after the points of a line, for example `d = midpoint d b c ? cyclic a b d e` (also coll, para, perp, cong a b c d; eqangle and eqratio with 8 points; simtri a b c d e f).")
+}
+pub fn script(l: Vec<galoa.engine.project.Part>) -> str {
+    let all: Vec<str> = []
+    for i in 0..l.len() {
+        let p = l[i].clone()
+        let o = "Part ${i + 1}\nfigure: ${p.state}\ngiven: ${std.text.join(p.given, "; ")}\n"
+        for e in p.extra { o.push("auxiliary point ${e.0}: ${e.1}\n") }
+        for r in p.rows { o.push("(${r.no}) ${r.claim}   [${if r.rule == "made" { "by construction of the auxiliary point" } else { porism.prose.rule(r.rule) }}${if r.uses.is_empty() { "" } else { ": " }}${r.uses}]\n") }
+        all.push(o)
+    }
+    std.text.join(all, "\n")
+}
