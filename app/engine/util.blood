@@ -257,3 +257,9 @@ pub fn raise(s: str) -> str {
     o.to_str()
 }
 pub fn among(w: str, l: str) -> bool { !w.is_empty() && !w.contains(" ") && " $l ".contains(" $w ") }
+
+pub fn strip_ends(s: str) -> str {
+    let o = s.clone()
+    while o.ends_with(".") || o.ends_with("。") { o = cut_at(o, 0, o.len() - (if o.ends_with(".") { 1u64 } else { 3u64 })) }
+    o
+}

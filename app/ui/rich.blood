@@ -1,0 +1,280 @@
+namespace galoa.ui.rich
+
+@derive(Copy)
+pub struct Bit {
+    pub face: u8
+    pub id: u16
+    pub x: f32
+    pub y: f32
+    pub size: f32
+    pub link: u64
+    pub dim: bool
+}
+pub struct Spot {
+    pub r: galoa.ui.geom.R
+    pub link: u64
+}
+pub struct Rich {
+    pub bits: Vec<Bit> = []
+    pub spots: Vec<Spot> = []
+    pub links: Vec<str> = []
+    pub rows: Vec<(f32, u64)> = []
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub eq: u64 = 0
+}
+@derive(Copy)
+struct Cell {
+    c: u32
+    id: u16
+    face: u8
+    size: f32
+    up: f32
+    wide: f32
+    link: u64
+    dim: bool = false
+}
+pub const BARE: u64 = 0xffffffffffffffff
+
+priv fn Rich.row(mut o: Rich, l: Vec<Cell>, from: u64, to: u64, x0: f32, base: f32, top: f32, step: f32, gap: f32) {
+    let x = x0
+    if o.rows.is_empty() || o.rows[o.rows.len() - 1].0 != top { o.rows.push((top, o.bits.len())) }
+    for i in from..to {
+        let c = l[i]
+        if c.link > 0 {
+            let n = o.spots.len()
+            if n > 0 && o.spots[n - 1].link == c.link && o.spots[n - 1].r.y == top && (o.spots[n - 1].r.r - x).abs() < 0.5 + gap { o.spots[n - 1].r.r = x + c.wide } else { o.spots.push(Spot { r: galoa.ui.geom.rc(x, top, c.wide, step), link: c.link }) }
+        }
+        if c.c != ' ' { o.bits.push(Bit { face: c.face, id: c.id, x, y: base - c.up, size: c.size, link: c.link, dim: c.dim }) }
+        x += c.wide + (if c.c == ' ' { gap } else { 0.0f32 })
+    }
+    o.w = std.num.max(o.w, x)
+}
+priv fn Rich.link(mut o: Rich, name: str) -> u64 {
+    for i in 0..o.links.len() { if o.links[i] == name { return i + 1 } }
+    o.links.push(name.clone())
+    o.links.len()
+}
+priv fn cell(mut f: galoa.ui.font.Fonts, c: u32, face: u64, size: f32, up: f32, link: u64) -> Cell needs { std.sys.Env, std.sys.Fs } {
+    let g = f.pick(c, face)
+    Cell { c, id: g.id, face: g.face, size, up, wide: g.wide * size, link }
+}
+priv fn han(c: u32) -> bool { (c >= 0x2e80 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff00 && c <= 0xff60) }
+priv fn wide(l: Vec<Cell>, from: u64, to: u64) -> f32 {
+    let w: f32 = 0.0
+    for i in from..to { w += l[i].wide }
+    w
+}
+priv fn has(c: Vec<u32>, from: u64, x: u32) -> bool {
+    for i in from..c.len() { if c[i] == x { return true } }
+    false
+}
+
+pub fn text(mut f: galoa.ui.font.Fonts, s: str, face: u64, size: f32, w: f32, from: u64) -> Rich needs { std.sys.Env, std.sys.Fs } {
+    let o = Rich {}
+    let step = (size * 1.55).round()
+    let y: f32 = 0.0
+    let eq = from
+    for p0 in galoa.engine.util.split(s, "\n") {
+        let p = galoa.engine.util.trim(p0)
+        if p.is_empty() {
+            y += step * 0.5
+            continue
+        }
+        let shown = p.starts_with(":: ")
+        let ch = galoa.engine.util.chars(if shown { galoa.engine.util.from(p, 3) } else { p })
+        let l: Vec<Cell> = []
+        let i: u64 = 0
+        let tilt = shown
+        let link: u64 = 0
+        let level: Vec<bool> = []
+        while i < ch.len() {
+            let c = ch[i]
+            let next = galoa.engine.util.at(ch, i + 1)
+            if c == '[' && next == '[' {
+                let end: Option<u64> = .None
+                for k in i + 2..std.num.max(ch.len() - 1, i + 2) {
+                    if ch[k] == ']' && ch[k + 1] == ']' {
+                        end = .Some(k)
+                        break
+                    }
+                }
+                if end is .Some(e) {
+                    let bar: Option<u64> = .None
+                    for k in i + 2..e {
+                        if ch[k] == '|' {
+                            bar = .Some(k)
+                            break
+                        }
+                    }
+                    link = o.link(galoa.engine.util.text(ch, i + 2, bar ?? e))
+                    i = match bar { .Some(b) => b + 1, .None => i + 2 }
+                    continue
+                }
+            }
+            if link > 0 && c == ']' && next == ']' {
+                link = 0
+                i += 2
+                continue
+            }
+            if c == '*' && ((tilt && !shown) || (!(i > 0 && galoa.engine.util.alphabetic(ch[i - 1])) && i + 1 < ch.len() && next != ' ' && has(ch, i + 1, '*'))) {
+                tilt = !tilt
+                i += 1
+                continue
+            }
+            if (c == '^' || c == '_') && next == '{' && has(ch, i, '}') {
+                level.push(c == '^')
+                i += 2
+                continue
+            }
+            if c == '}' && !level.is_empty() {
+                level.truncate(level.len() - 1)
+                i += 1
+                continue
+            }
+            i += 1
+            if c == '`' || galoa.engine.util.control(c) { continue }
+            let up: f32 = 0.0
+            for k in level { up += if k { 0.36f32 } else { -0.16f32 } }
+            let fc: u64 = if tilt && face == 2 && galoa.engine.util.alphabetic(c) && !han(c) { 3 } else { face }
+            l.push(cell(mut f, c, fc, if level.is_empty() { size } else { size * 0.7 }, up * size, link))
+        }
+        if shown {
+            if eq != BARE { eq += 1 }
+            y += step * 0.3
+            let long = wide(l, 0, l.len())
+            let no: Vec<Cell> = []
+            for c in galoa.engine.util.chars(if eq == BARE { "" } else { "($eq)" }) { no.push(Cell { dim: true, ..cell(mut f, c, face, size * 0.9, 0.0, 0) }) }
+            let nw = wide(no, 0, no.len())
+            if long + nw * 2.0 + 20.0 <= w {
+                o.row(l, 0, l.len(), (w - long) / 2.0, y + step * 0.7, y, step, 0.0)
+                o.row(no, 0, no.len(), w - nw, y + step * 0.7, y, step, 0.0)
+                y += step * 1.3
+                continue
+            }
+        }
+        let a: u64 = 0
+        while a < l.len() {
+            let x: f32 = 0.0
+            let good = a
+            let k = a
+            while k < l.len() {
+                let c = l[k]
+                if k > a && (l[k - 1].c == ' ' || ((han(c.c) || han(l[k - 1].c)) && !"，。！？、；：）》」』”%,.!?:;)".contains(galoa.engine.util.char(c.c)))) { good = k }
+                if c.c != ' ' && x + c.wide > w && k > a { break }
+                x += c.wide
+                k += 1
+            }
+            let last = k == l.len()
+            let cut = if last { k } else if good > a { good } else { k }
+            let end = cut
+            while end > a && l[end - 1].c == ' ' { end -= 1 }
+            let used = wide(l, a, end)
+            let n: u64 = 0
+            for j in a..end { if l[j].c == ' ' { n += 1 } }
+            let gap: f32 = 0.0
+            if !last && n >= 3 {
+                let g = (w - used) / n.to_f32()
+                if g < size * 0.6 { gap = g }
+            }
+            o.row(l, a, end, 0.0, y + step * 0.7, y, step, gap)
+            y += step
+            a = cut
+        }
+        y += step * 0.22
+    }
+    o.h = y
+    o.eq = eq
+    move o
+}
+
+pub struct Code {
+    pub rich: Rich
+    pub tops: Vec<f32>
+}
+priv fn word(c: u32) -> bool { galoa.engine.util.alnum(c) || c == '_' || c == '\'' || c == '.' || c == '!' || c == '?' || c == 0xab || c == 0xbb }
+
+pub fn code(mut f: galoa.ui.font.Fonts, s: str, size: f32, w: f32, known: Vec<str>) -> Code needs { std.sys.Env, std.sys.Fs } {
+    let o = Rich {}
+    let step = (size * 1.5).round()
+    let y: f32 = 0.0
+    let tops: Vec<f32> = []
+    let deep = false
+    let names: Map<str, bool> = Map.new()
+    for k in known { names.insert(k.clone(), true) }
+    for p in std.text.lines(s) {
+        tops.push(y)
+        let ch = galoa.engine.util.chars(p)
+        for c in mut ch { if c == '\t' { c = ' ' } }
+        let l: Vec<Cell> = []
+        let i: u64 = 0
+        while i < ch.len() {
+            let n = i + 1
+            let link: u64 = 0
+            let note = deep
+            if deep {
+                while n <= ch.len() {
+                    if n > i + 1 && ch[n - 2] == '-' && ch[n - 1] == '/' {
+                        deep = false
+                        break
+                    }
+                    if n == ch.len() { break }
+                    n += 1
+                }
+            } else if ch[i] == '-' && galoa.engine.util.at(ch, i + 1) == '-' {
+                n = ch.len()
+                note = true
+            } else if ch[i] == '/' && galoa.engine.util.at(ch, i + 1) == '-' {
+                deep = true
+                continue
+            } else if word(ch[i]) {
+                while n < ch.len() && word(ch[n]) { n += 1 }
+                while n > i + 1 && ch[n - 1] == '.' { n -= 1 }
+                let t = galoa.engine.util.text(ch, i, n)
+                if names.contains(t) { link = o.link(t) }
+            }
+            for j in i..n { if !galoa.engine.util.control(ch[j]) { l.push(Cell { dim: note, ..cell(mut f, ch[j], 4, size, 0.0, link) }) } }
+            i = n
+        }
+        let lead: f32 = 0.0
+        for c in l {
+            if c.c != ' ' { break }
+            lead += c.wide
+        }
+        lead = std.num.min(lead, w * 0.4) + size
+        let x0: f32 = 0.0
+        let a: u64 = 0
+        while true {
+            let x = x0
+            let k = a
+            let good = a
+            while k < l.len() && (x + l[k].wide <= w || k == a) {
+                x += l[k].wide
+                k += 1
+                if l[k - 1].c == ' ' && k - a > 6 { good = k }
+            }
+            let cut = if k == l.len() || good == a { k } else { good }
+            o.row(l, a, cut, x0, y + step * 0.72, y, step, 0.0)
+            y += step
+            a = cut
+            if a >= l.len() { break }
+            x0 = lead
+        }
+    }
+    tops.push(y)
+    o.h = y
+    Code { rich: move o, tops: move tops }
+}
+
+test "lays prose and code" {
+    provide { std.sys.Host } {
+        let f = galoa.ui.font.Fonts.new()
+        let r = text(mut f, "The sum of [[Even'|two even numbers]] *x*^{2} + y_{n} and [[h:ha|the hypothesis]] is an even number, in a sentence long enough to wrap.\n:: x^{2} ≤ 1", 2, 16.0, 200.0, 0)
+        assert r.links.len() == 2 && r.links[0] == "Even'" && r.links[1] == "h:ha"
+        assert r.w <= 201.0 && r.h > 90.0 && r.spots.len() >= 2
+        for s in ["[[", "[[a", "]]", "*", "^{", "a}b", "**", "[[|]]", ":: ", "\\", "👨‍👩‍👧"] { let _ = text(mut f, s, 2, 16.0, 50.0, 0) }
+        assert text(mut f, "中文没有空格也要换行才可以", 2, 16.0, 60.0, 0).h > 60.0
+        let c = code(mut f, "/-- x\nEven' -/\ntheorem goal : Even' 2 := by -- Even'\n  exact h", 12.0, 150.0, ["Even'", "goal"])
+        assert c.tops.len() == 5 && c.rich.links.len() == 2 && c.rich.spots.len() == 2 && c.rich.w <= 151.0
+    }
+}

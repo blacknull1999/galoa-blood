@@ -1,0 +1,150 @@
+namespace galoa.ui.kit
+
+pub struct Moves {
+    now: Map<str, f32> = Map.new()
+    pub dt: f32 = 0.0
+    pub busy: bool = false
+}
+pub fn Moves.go(mut m: Moves, key: str, to: f32) -> f32 {
+    let v = m.now.lookup(key) ?? to
+    v += (to - v) * (1.0 - (-m.dt * 18.0).exp())
+    if (to - v).abs() < 0.003 { v = to } else { m.busy = true }
+    m.now.insert(key.clone(), v)
+    v
+}
+pub struct Zone {
+    pub r: galoa.ui.geom.R
+    pub a: galoa.ui.act.Act
+}
+pub struct Ui {
+    pub c: galoa.ui.canvas.Canvas
+    pub m: Moves
+    pub th: galoa.ui.theme.Theme
+    pub zones: Vec<Zone>
+    pub mouse: (f32, f32)
+    pub live: bool
+    pub l: u64
+}
+pub struct Look {
+    pub c: u32
+    pub a: galoa.ui.act.Act
+    pub hot: bool
+}
+pub fn flag(b: bool) -> f32 { if b { 1.0 } else { 0.0 } }
+pub fn Ui.over(u: Ui, r: galoa.ui.geom.R) -> bool { u.live && r.has(u.mouse) }
+pub fn Ui.zone(mut u: Ui, r: galoa.ui.geom.R, a: galoa.ui.act.Act) { if u.live { u.zones.push(Zone { r: galoa.ui.geom.rc(r.x + u.c.at.0, r.y + u.c.at.1, r.w(), r.h()), a: a.clone() }) } }
+pub fn Ui.go(mut u: Ui, key: str, to: bool) -> f32 { u.m.go(key, flag(to)) }
+pub fn Ui.line(mut u: Ui, s: str, f: galoa.ui.geom.Font, r: galoa.ui.geom.R, side: f32, c: u32) -> f32 needs { std.sys.Env, std.sys.Fs } { u.c.line(s, f, r, side, c) }
+pub fn Ui.put(mut u: Ui, s: str, f: galoa.ui.geom.Font, r: galoa.ui.geom.R, side: f32, c: u32) needs { std.sys.Env, std.sys.Fs } { let _ = u.c.line(s, f, r, side, c) }
+pub fn Ui.icon(mut u: Ui, name: str, r: galoa.ui.geom.R, c: u32, a: galoa.ui.act.Act) {
+    if u.over(r) { u.c.fill(r, r.h() / 2.0, u.th.hover) }
+    u.c.icon(name, 18.0, r, c)
+    u.zone(r, a)
+}
+pub fn Ui.card(mut u: Ui, r: galoa.ui.geom.R) { u.c.fill(r, 14.0, u.th.card) }
+pub fn Ui.row(mut u: Ui, r: galoa.ui.geom.R, s: str, side: f32, c: u32, a: galoa.ui.act.Act) needs { std.sys.Env, std.sys.Fs } {
+    if u.over(r) { u.c.fill(r, 14.0, u.th.hover) }
+    u.put(s, galoa.ui.geom.text(15), galoa.ui.geom.rc(r.x + 16.0, r.y, r.w() - 32.0, r.h()), side, c)
+    u.zone(r, a)
+}
+pub fn Ui.pill(mut u: Ui, r: f32, y: f32, s: str, full: bool, a: galoa.ui.act.Act) -> f32 needs { std.sys.Env, std.sys.Fs } {
+    let l = u.c.lay(s, galoa.ui.geom.med(13), 300.0, 1)
+    let q = galoa.ui.geom.rc(r - l.w - 26.0, y, l.w + 26.0, 28.0)
+    u.c.fill(q, 14.0, if full { u.th.accent } else { u.th.off })
+    if u.over(q) { u.c.fill(q, 14.0, u.th.hover) }
+    u.c.draw(l, q.x + 13.0, q.y + (28.0 - l.h) / 2.0, if full { u.th.on_ink } else { u.th.ink })
+    u.zone(q, a)
+    q.x
+}
+pub fn Ui.rich(mut u: Ui, l: galoa.ui.rich.Rich, x: f32, y: f32, ink: u32, view_: galoa.ui.geom.R, all: Vec<Look>) needs { std.sys.Env, std.sys.Fs } {
+    for s in l.spots {
+        if s.link > all.len() { continue }
+        let q = galoa.ui.geom.rc(s.r.x + x, s.r.y + y, s.r.w(), s.r.h())
+        if q.b < view_.y || q.y > view_.b { continue }
+        let k = s.link - 1
+        let c = all[k].c
+        if all[k].hot { u.c.fill(galoa.ui.geom.R { x: q.x - 2.0, y: q.y + 2.0, r: q.r + 2.0, b: q.b - 2.0 }, 4.0, galoa.ui.canvas.fade(c, 0.2)) }
+        if all[k].a.k == .Nothing { continue }
+        u.c.fill(galoa.ui.geom.rc(q.x, q.y + q.h() * 0.82, q.w(), 1.0), 0.0, galoa.ui.canvas.fade(c, 0.35))
+        u.zone(galoa.ui.geom.R { y: std.num.max(q.y, view_.y), b: std.num.min(q.b, view_.b), ..q }, all[k].a)
+    }
+    for b in l.bits {
+        let py = y + b.y
+        if py < view_.y - 4.0 || py - b.size > view_.b { continue }
+        let c = if b.link > 0 && b.link <= all.len() { all[b.link - 1].c } else if b.dim { u.th.dim } else { ink }
+        u.c.bit(b.face, b.id, b.size, x + b.x, py, c)
+    }
+}
+pub fn same(l: galoa.ui.rich.Rich, c: u32) -> Vec<Look> {
+    let o: Vec<Look> = []
+    for _ in l.links { o.push(Look { c, a: galoa.ui.act.go(.Nothing), hot: false }) }
+    move o
+}
+pub fn Ui.rule(mut u: Ui, r: galoa.ui.geom.R) { u.c.fill(galoa.ui.geom.rc(r.x + 16.0, r.b - 0.5, r.w() - 16.0, 1.0), 0.0, u.th.line) }
+pub fn Ui.toggle(mut u: Ui, r: galoa.ui.geom.R, s: str, key: str, on: bool, a: galoa.ui.act.Act) needs { std.sys.Env, std.sys.Fs } {
+    let t = u.go(key, on)
+    let th = u.th
+    u.put(s, galoa.ui.geom.text(15), galoa.ui.geom.rc(r.x + 16.0, r.y, r.w() - 95.0, r.h()), 0.0, th.ink)
+    let q = galoa.ui.geom.rc(r.r - 67.0, r.y + (r.h() - 31.0) / 2.0, 51.0, 31.0)
+    u.c.fill(q, 15.5, galoa.ui.canvas.blend(th.off, th.on, t))
+    let k = galoa.ui.geom.rc(q.x + 2.0 + 20.0 * t, q.y + 2.0, 27.0, 27.0)
+    u.c.shadow(galoa.ui.geom.rc(k.x, k.y + 1.5, 27.0, 27.0), 13.5, 4.0, 0x30000000)
+    u.c.slide(k, 13.5, th.white)
+    u.zone(r, a)
+}
+pub fn Ui.choice(mut u: Ui, r: galoa.ui.geom.R, s: str, now: str, a: galoa.ui.act.Act) needs { std.sys.Env, std.sys.Fs } {
+    let th = u.th
+    if u.over(r) { u.c.fill(r, 14.0, th.hover) }
+    let w = u.line(now, galoa.ui.geom.text(15), galoa.ui.geom.rc(r.x + r.w() * 0.5, r.y, r.w() * 0.5 - 38.0, r.h()), 1.0, th.dim)
+    u.put(s, galoa.ui.geom.text(15), galoa.ui.geom.rc(r.x + 16.0, r.y, r.w() - 64.0 - w, r.h()), 0.0, th.ink)
+    u.c.icon("pick", 16.0, galoa.ui.geom.rc(r.r - 34.0, r.y, 20.0, r.h()), th.dim)
+    u.zone(r, a)
+}
+pub fn Ui.menu(mut u: Ui, all: galoa.ui.geom.R, from: galoa.ui.geom.R, t: f32, items: Vec<str>, sel: u64, mut up: f32, act: galoa.ui.act.Do) needs { std.sys.Env, std.sys.Fs } {
+    if t <= 0.0 { return }
+    let th = u.th
+    let n: f32 = 42.0
+    u.zone(all, galoa.ui.act.go(.Cancel))
+    let long = n * items.len().to_f32()
+    let below = all.b - from.b - 8.0
+    let above = from.y - all.y - 8.0
+    let down = below >= std.num.min(long, above)
+    let h = std.num.min(long, if down { below } else { above })
+    up = std.num.max(std.num.min(up, long - h), 0.0)
+    let w: f32 = 120.0
+    for s in items { w = std.num.max(w, u.c.lay(s, galoa.ui.geom.text(15), 999.0, 1).w) }
+    w = std.num.min(w, from.w() - 60.0) + 60.0
+    let r = galoa.ui.geom.rc(from.r - w, if down { from.b - 4.0 } else { from.y + 4.0 - h * t }, w, h * t)
+    u.c.shadow(galoa.ui.geom.rc(r.x, r.y + 4.0, r.w(), r.h()), 14.0, 22.0, galoa.ui.canvas.fade(0x38000000, t))
+    u.c.fill(r, 14.0, th.pop)
+    let old = u.c.clip(r)
+    for i in 0..items.len() {
+        let q = galoa.ui.geom.rc(r.x, r.y + n * i.to_f32() - up, w, n)
+        if q.b <= r.y || q.y >= r.b { continue }
+        let seen = galoa.ui.geom.rc(q.x, std.num.max(q.y, r.y), w, std.num.min(q.b, r.b) - std.num.max(q.y, r.y))
+        if u.over(seen) { u.c.fill(q.pad(4.0), 10.0, th.hover) }
+        u.put(items[i], galoa.ui.geom.text(15), galoa.ui.geom.rc(q.x + 16.0, q.y, w - 54.0, n), 0.0, galoa.ui.canvas.fade(th.ink, t))
+        if i == sel { u.c.icon("check", 16.0, galoa.ui.geom.rc(q.r - 34.0, q.y, 20.0, n), galoa.ui.canvas.fade(th.accent, t)) }
+        u.zone(seen, galoa.ui.act.at(act, i))
+    }
+    u.c.unclip(old)
+}
+pub fn Ui.sheet(mut u: Ui, all: galoa.ui.geom.R, t: f32, ask: str, yes: str, a: galoa.ui.act.Act) needs { std.sys.Env, std.sys.Fs } {
+    if t <= 0.0 { return }
+    let th = u.th
+    u.c.slide(all, 0.0, galoa.ui.canvas.fade(0xff000000, 0.4 * t))
+    u.zone(all, galoa.ui.act.go(.Cancel))
+    let w = std.num.min(all.w() - 32.0, 388.0)
+    let l = u.c.lay(ask, galoa.ui.geom.text(13), w - 40.0, 4)
+    let top = l.h + 30.0
+    let x = all.x + (all.w() - w) / 2.0
+    let y = all.b - (top + 52.0 + 8.0 + 52.0 + 16.0) * t
+    u.card(galoa.ui.geom.rc(x, y, w, top + 52.0))
+    u.zone(galoa.ui.geom.rc(x, y, w, top + 60.0), galoa.ui.act.go(.Nothing))
+    u.c.draw(l, x + (w - l.w) / 2.0, y + 15.0, th.dim)
+    u.c.fill(galoa.ui.geom.rc(x, y + top, w, 1.0), 0.0, th.line)
+    u.row(galoa.ui.geom.rc(x, y + top, w, 52.0), yes, 0.5, th.red, a)
+    let q = galoa.ui.geom.rc(x, y + top + 60.0, w, 52.0)
+    u.card(q)
+    u.row(q, galoa.ui.lang.cancel_(u.l), 0.5, th.accent, galoa.ui.act.go(.Cancel))
+}

@@ -1,0 +1,189 @@
+namespace galoa.ui.paper
+
+pub fn ready(p: galoa.engine.project.Project) -> bool { p.stage >= 6 && !p.running && !(p.text.title.is_empty() && p.text.cards.is_empty() && p.text.proof.is_empty()) }
+priv fn label(l: u64, k: str, i: u64, title: str) -> str {
+    let n = galoa.engine.util.trim_end_of(galoa.engine.util.trim(title), ".")
+    galoa.ui.lang.with(k, if n.is_empty() { "$i" } else { "$i (${galoa.engine.paper.plain(n)})" })
+}
+priv fn card(l: Vec<galoa.engine.project.Card>, name: str) -> Option<galoa.engine.project.Card> {
+    for k in l { if k.name == name { return .Some(k.clone()) } }
+    .None
+}
+priv fn ends(s: str) -> bool { s.ends_with(".") || s.ends_with("!") || s.ends_with("?") || s.ends_with("。") }
+
+pub fn blocks(p: galoa.engine.project.Project, l: u64) -> Vec<galoa.engine.paper.Block> {
+    let o: Vec<galoa.engine.paper.Block> = [galoa.engine.paper.title(galoa.engine.paper.plain(if p.text.title.is_empty() { p.title } else { p.text.title }))]
+    if !p.text.subtitle.is_empty() {
+        let s = galoa.engine.paper.plain(galoa.engine.util.trim(p.text.subtitle))
+        o.push(galoa.engine.paper.item(.Abstract, galoa.ui.lang.abstract_(l), if ends(s) { s } else { "$s${if l == 1 { "。" } else { "." }}" }))
+    }
+    if !p.pasted {
+        o.push(galoa.engine.paper.head(galoa.ui.lang.problem_(l)))
+        o.push(galoa.engine.paper.text(galoa.engine.paper.plain(if p.text.intro.is_empty() { p.input } else { p.text.intro })))
+    }
+    if !p.geo.is_empty() {
+        shapes(p, l, mut o)
+        return move o
+    }
+    let n: u64 = 0
+    for k in p.text.cards {
+        if k.name == p.goal { continue }
+        if n == 0 { o.push(galoa.engine.paper.head(galoa.ui.lang.defs_(l))) }
+        n += 1
+        o.push(galoa.engine.paper.item(.Definition, label(l, galoa.ui.lang.definition_(l), n, k.title), galoa.engine.paper.plain(k.text)))
+    }
+    if card(p.text.cards, p.goal) is .Some(k) {
+        o.push(galoa.engine.paper.head(if p.graph.solved() { galoa.ui.lang.result_(l) } else { galoa.ui.lang.open_(l) }))
+        o.push(galoa.engine.paper.item(.Theorem, galoa.ui.lang.theorem_(l), galoa.engine.paper.plain(k.text)))
+    }
+    let gap: u64 = 0
+    let lemmas: Vec<galoa.engine.project.Card> = []
+    let main: Vec<galoa.engine.project.Card> = []
+    for i in galoa.ui.paper.order(p.graph) {
+        let .Some(k) = card(p.text.proof, p.graph.nodes[i].name) else { continue }
+        let top = p.graph.is_goal(i)
+        if p.graph.nodes[i].state == .Open {
+            if top { continue }
+            if gap == 0 { o.push(galoa.engine.paper.head(galoa.ui.lang.waiting_(l))) }
+            gap += 1
+            o.push(galoa.engine.paper.item(.Definition, label(l, galoa.ui.lang.lemma_(l), gap, k.title), galoa.engine.paper.plain(k.text)))
+        } else if top { main.push(k.clone()) } else { lemmas.push(k.clone()) }
+    }
+    if !lemmas.is_empty() { o.push(galoa.engine.paper.head(galoa.ui.lang.lemmas_(l))) }
+    for i in 0..lemmas.len() {
+        let k = lemmas[i].clone()
+        let name = label(l, galoa.ui.lang.lemma_(l), gap + i + 1, k.title)
+        let s = seen(k.text, lemmas, gap, l)
+        let cut = porism.text.split_once(s, "\n---\n")
+        if cut is .None { cut = porism.text.split_once(s, "\n\n") }
+        if k.title.is_empty() { cut = .None }
+        match cut {
+            .Some(t) => {
+                o.push(galoa.engine.paper.item(.Theorem, name, galoa.engine.util.trim(t.0)))
+                o.push(galoa.engine.paper.item(.Proof, galoa.ui.lang.qed_(l), galoa.engine.util.trim(t.1)))
+            }
+            .None => o.push(galoa.engine.paper.item(.Proof, name, s))
+        }
+    }
+    if !main.is_empty() { o.push(galoa.engine.paper.head(galoa.ui.lang.proof_(l))) }
+    for k in main { o.push(galoa.engine.paper.item(if p.graph.solved() { .Proof } else { .Definition }, galoa.ui.lang.qed_(l), seen(k.text, lemmas, gap, l))) }
+    move o
+}
+pub fn order(g: galoa.engine.graph.Graph) -> Vec<u64> {
+    let live: Vec<u64> = []
+    for i in g.live() { if g.nodes[i].kind == "theorem" { live.push(i) } }
+    let keys: Vec<(u64, u64, u64, u64)> = []
+    for k in 0..live.len() { keys.push((g.nodes[live[k]].depth, g.nodes[live[k]].from, k, live[k])) }
+    keys.sort_by({ a, b => if a.0 != b.0 { a.0.cmp(b.0) } else if a.1 != b.1 { a.1.cmp(b.1) } else { a.2.cmp(b.2) } })
+    let o: Vec<u64> = []
+    for k in keys { o.push(k.3) }
+    move o
+}
+priv fn seen(s: str, lemmas: Vec<galoa.engine.project.Card>, gap: u64, l: u64) -> str {
+    let o = s.clone()
+    for x in galoa.engine.project.links(s) {
+        for i in 0..lemmas.len() {
+            if lemmas[i].name != x.0 { continue }
+            let no = galoa.engine.util.strip_ends(galoa.ui.lang.with(galoa.ui.lang.lemma_(l), "${gap + i + 1}"))
+            o = o.replace("[[${x.0}|${x.1}]]", "${x.1} ($no)")
+            break
+        }
+    }
+    galoa.engine.paper.plain(o)
+}
+priv fn shapes(p: galoa.engine.project.Project, l: u64, mut o: Vec<galoa.engine.paper.Block>) {
+    let list: Vec<galoa.engine.paper.Figure> = []
+    for i in 0..p.geo.len() {
+        if p.geo[i].dots.is_empty() { continue }
+        let had = false
+        for j in 0..i { if p.geo[j].given == p.geo[i].given { had = true } }
+        if !had { list.push(galoa.engine.paper.bare(p.geo[i])) }
+    }
+    threes(list, mut o)
+    for k in p.text.cards {
+        o.push(galoa.engine.paper.head(galoa.ui.lang.result_(l)))
+        o.push(galoa.engine.paper.item(.Theorem, galoa.ui.lang.theorem_(l), galoa.engine.paper.plain(k.text)))
+    }
+    for k in p.text.proof {
+        o.push(galoa.engine.paper.head(galoa.ui.lang.proof_(l)))
+        let v: Vec<galoa.engine.paper.Block> = []
+        for b in told(p, galoa.engine.paper.plain(k.text), l) { if v.is_empty() && b.sort == .Figures { o.push(b.clone()) } else { v.push(b.clone()) } }
+        o.push(galoa.engine.paper.proof(galoa.ui.lang.qed_(l), move v))
+    }
+    for i in 0..p.geo.len() {
+        let g: view galoa.engine.project.Part = p.geo[i]
+        o.push(galoa.engine.paper.head(if p.geo.len() > 1 { "${galoa.ui.lang.steps_(l)} ${i + 1}" } else { galoa.ui.lang.steps_(l) }))
+        let v: Vec<str> = []
+        for e in g.extra { v.push("${e.0}: ${galoa.ui.lang.claim(l, e.1)}.") }
+        for r in g.rows { v.push("(${r.no}) ${galoa.ui.lang.claim(l, r.claim)}, ${galoa.ui.lang.rule(l, r.rule)}${if r.uses.is_empty() { "" } else { ": ${galoa.ui.lang.claim(l, r.uses)}" }}.") }
+        if g.dots.is_empty() { for s in v { o.push(galoa.engine.paper.text(s)) } } else { o.push(galoa.engine.paper.side(galoa.engine.paper.drawn(g, galoa.ui.lang.claim(l, g.goal)), v)) }
+    }
+}
+priv fn threes(l: Vec<galoa.engine.paper.Figure>, mut o: Vec<galoa.engine.paper.Block>) {
+    let i: u64 = 0
+    while i < l.len() {
+        let v: Vec<galoa.engine.paper.Figure> = []
+        for j in i..std.num.min(i + 3, l.len()) { v.push(l[j].clone()) }
+        o.push(galoa.engine.paper.figures(move v))
+        i += 3
+    }
+}
+priv fn brief(s: str) -> bool { galoa.engine.util.count(s) <= 40 && !s.contains("\n") && !s.contains("=") && !s.contains(":") }
+priv fn told(p: galoa.engine.project.Project, s: str, lang: u64) -> Vec<galoa.engine.paper.Block> {
+    let l: Vec<str> = []
+    for x in galoa.engine.util.split(s, "\n\n") { if !galoa.engine.util.trim(x).is_empty() { l.push(x.clone()) } }
+    let at: Vec<u64> = []
+    let from: u64 = 0
+    for i in 0..p.geo.len() {
+        let k = "${galoa.engine.util.char(97 + std.num.min(i, 25).to_u32())})"
+        let j = from
+        while j < l.len() && !galoa.engine.util.lowercase(galoa.engine.util.first(l[j], 12)).contains(k) { j += 1 }
+        if j >= l.len() { break }
+        at.push(j)
+        from = j + 1
+    }
+    if at.len() < p.geo.len() {
+        at.clear()
+        for i in 0..l.len() { if brief(l[i]) { at.push(i) } }
+    }
+    let o: Vec<galoa.engine.paper.Block> = []
+    if p.geo.len() < 2 || at.len() != p.geo.len() {
+        let i: u64 = 0
+        while i < p.geo.len() {
+            let v: Vec<galoa.engine.paper.Figure> = []
+            let whole = true
+            for j in i..std.num.min(i + 3, p.geo.len()) {
+                if p.geo[j].dots.is_empty() { whole = false }
+                v.push(galoa.engine.paper.drawn(p.geo[j], galoa.ui.lang.claim(lang, p.geo[j].goal)))
+            }
+            if whole { o.push(galoa.engine.paper.figures(move v)) }
+            i += 3
+        }
+        o.push(galoa.engine.paper.text(std.text.join(l, "\n\n")))
+        return move o
+    }
+    let from: u64 = 0
+    for k in 0..at.len() {
+        let i = at[k] + (if brief(l[at[k]]) { 1u64 } else { 0u64 })
+        if i > from { o.push(galoa.engine.paper.text(std.text.join(l.slice(from, i), "\n\n"))) }
+        if !p.geo[k].dots.is_empty() { o.push(galoa.engine.paper.figures([galoa.engine.paper.drawn(p.geo[k], galoa.ui.lang.claim(lang, p.geo[k].goal))])) }
+        from = i
+    }
+    o.push(galoa.engine.paper.text(std.text.join(l.slice(from, l.len()), "\n\n")))
+    move o
+}
+pub fn title_of(l: Vec<galoa.engine.paper.Block>) -> str {
+    for b in l { if b.sort == .Title { return b.text.clone() } }
+    ""
+}
+pub fn name(p: galoa.engine.project.Project, ext: str) -> str {
+    let o = std.text.Builder.new()
+    let n: u64 = 0
+    for c in galoa.engine.util.chars(galoa.engine.paper.flat(p.title)) {
+        if n >= 60 { break }
+        n += 1
+        o.push_str(if galoa.engine.util.control(c) || "\\/:*?\"<>|{}^".contains(galoa.engine.util.char(c)) { " " } else { galoa.engine.util.char(c) })
+    }
+    let s = galoa.engine.util.trim_of(galoa.engine.util.squash(o.to_str()), ".")
+    "${if s.is_empty() { "galoa-app" } else { s }}.$ext"
+}

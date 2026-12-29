@@ -1,0 +1,29 @@
+namespace galoa.ui.act
+
+@derive(Copy, Eq)
+pub enum Do {
+    Web, Link
+    Nothing, Grip, Small, Big, Quit, Gear, Back, Dark, Online, Polish, Open, Lang, Update, Ask, Uninstall, Cancel, Send
+    Type, Agent, Tool, More, Less, Voice, Live, Who, Call, HangUp, Repair, Slim, Model, Attach, Unpin, Mic, Lean, New, Pick, Tab, Reply, Go, Halt, Step, Menu, Task, Delete, View, Export, Grab, Into, Turn, Drop, Wide, Shut, Text, Copy, Clear
+    Decl, Jump, Hyp, Pan, Shade, Dead, Show
+}
+@derive(Eq)
+pub struct Act {
+    pub k: Do = .Nothing
+    pub i: u64 = 0
+    pub s: str = ""
+}
+pub fn go(k: Do) -> Act { Act { k } }
+pub fn at(k: Do, i: u64) -> Act { Act { k, i } }
+pub fn on(k: Do, s: str) -> Act { Act { k, s: s.clone() } }
+pub fn yes(k: Do, b: bool) -> Act { Act { k, i: if b { 1 } else { 0 } } }
+pub fn Act.quiet(a: Act) -> bool { a.k == .Nothing || a.k == .Grip || a.k == .Pan || a.k == .Text || a.k == .Hyp }
+
+pub const PROBLEM: u64 = 0
+pub const KEY: u64 = 1
+pub const BASE: u64 = 2
+pub const STEER: u64 = 3
+pub const NEAR: u64 = 0
+pub const PATH: u64 = 1
+pub const BELOW: u64 = 2
+pub const ABOVE: u64 = 3
