@@ -43,6 +43,16 @@ jobs:
           ./galoa geometry check out/*.json
           ./galoa claude install 2>/dev/null
           ./galoa claude status
+          echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./galoa mcp | grep -q lean_search
+          ./galoa web --no-browser > web.txt &
+          sleep 2
+          url=$(grep -o 'http://[^ ]*' web.txt)
+          curl -fsS "$url" | grep -q "New problem"
+          curl -fsS -d '{}' "${url}api/status" | grep -q claude
+          id=$(curl -fsS -d '{"problem":"Prove that 1 + 1 = 2."}' "${url}api/solve" | grep -o '[0-9]*')
+          sleep 3
+          curl -fsS -d "{\"id\":\"$id\"}" "${url}api/show" | grep '"state":"'
+          kill %1
       - uses: actions/upload-artifact@v7
         with:
           name: galoa-${{ matrix.os }}
@@ -77,6 +87,18 @@ jobs:
           ./galoa.exe geometry check (Get-ChildItem out/*.json).FullName
           ./galoa.exe claude install 2>$null
           ./galoa.exe claude status
+          if (-not ('{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./galoa.exe mcp | Select-String lean_search)) { throw "mcp" }
+          $web = Start-Process ./galoa.exe -ArgumentList web, --no-browser -RedirectStandardOutput web.txt -PassThru
+          Start-Sleep 2
+          $url = (Select-String -Path web.txt -Pattern 'http://\S+').Matches[0].Value
+          if ((Invoke-WebRequest $url).Content -notmatch "New problem") { throw "page" }
+          Invoke-RestMethod "${url}api/status" -Method Post -Body '{}'
+          $id = (Invoke-RestMethod "${url}api/solve" -Method Post -Body '{"problem":"Prove that 1 + 1 = 2."}').id
+          Start-Sleep 3
+          $one = Invoke-RestMethod "${url}api/show" -Method Post -Body (@{ id = $id } | ConvertTo-Json)
+          "state: $($one.state)"
+          if ($one.state -match "^stopped$") { throw "solver" }
+          Stop-Process -Id $web.Id
       - uses: actions/upload-artifact@v7
         if: always()
         with:
