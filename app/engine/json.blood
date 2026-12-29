@@ -1,0 +1,360 @@
+namespace galoa.engine.json
+
+@derive(Copy, Eq)
+pub enum Is { Null, Bool, Num, Str, Arr, Obj }
+
+@derive(Eq)
+pub struct V {
+    pub is_: Is = .Null
+    pub n: f64 = 0.0
+    pub text: str = ""
+    pub items: Vec<V> = []
+    pub keys: Vec<str> = []
+}
+
+pub fn null() -> V { V {} }
+pub fn str_(s: str) -> V { V { is_: .Str, text: s.clone() } }
+pub fn bool_(b: bool) -> V { V { is_: .Bool, n: if b { 1.0 } else { 0.0 } } }
+pub fn num(n: f64) -> V { V { is_: .Num, n } }
+pub fn int(n: i64) -> V { V { is_: .Num, n: n.to_f64() } }
+pub fn count(n: u64) -> V { V { is_: .Num, n: n.to_f64() } }
+pub fn arr(move items: Vec<V>) -> V { V { is_: .Arr, items: move items } }
+pub fn obj() -> V { V { is_: .Obj } }
+pub fn strs(l: Vec<str>) -> V {
+    let o: Vec<V> = []
+    for s in l { o.push(str_(s)) }
+    arr(move o)
+}
+
+priv fn V.where_(v: V, k: str) -> u64 {
+    for i in 0..v.keys.len() { if v.keys[i] == k { return i } }
+    v.items.len()
+}
+pub fn V.get(v: V, k: str) -> V {
+    let i = v.where_(k)
+    if i < v.keys.len() { v.items[i].clone() } else { null() }
+}
+pub fn V.item(v: V, i: u64) -> V { if v.is_ == .Arr && i < v.items.len() { v.items[i].clone() } else { null() } }
+pub fn V.at(v: V, path: str) -> V {
+    let o = v.clone()
+    for k in path.split(".") {
+        let next = o.get(k)
+        o = move next
+    }
+    move o
+}
+pub fn V.has(v: V, k: str) -> bool { v.where_(k) < v.keys.len() }
+pub fn V.s(v: V, k: str) -> str {
+    let i = v.where_(k)
+    if i < v.keys.len() { v.items[i].text.clone() } else { "" }
+}
+pub fn V.str(v: V) -> str { v.text.clone() }
+pub fn V.b(v: V, k: str) -> bool {
+    let i = v.where_(k)
+    i < v.keys.len() && v.items[i].yes()
+}
+pub fn V.yes(v: V) -> bool { v.is_ == .Bool && v.n != 0.0 }
+pub fn V.num(v: V) -> Option<f64> { if v.is_ == .Num { .Some(v.n) } else { .None } }
+pub fn V.f(v: V, k: str) -> Option<f64> {
+    let i = v.where_(k)
+    if i < v.keys.len() { v.items[i].num() } else { .None }
+}
+pub fn V.i(v: V, k: str) -> i64 { (v.f(k) ?? 0.0).to_i64() }
+pub fn V.u(v: V, k: str) -> u64 { std.num.max(v.i(k), 0).to_u64() }
+pub fn V.as_text(v: V) -> str { if v.is_ == .Str { v.text.clone() } else { v.dump() } }
+pub fn V.len(v: V) -> u64 { if v.is_ == .Arr { v.items.len() } else { 0 } }
+pub fn V.texts(v: V) -> Vec<str> {
+    let o: Vec<str> = []
+    if v.is_ == .Arr { for x in v.items { o.push(x.text.clone()) } }
+    o
+}
+
+pub fn V.set(mut v: V, k: str, move x: V) {
+    if v.is_ != .Obj { v = obj() }
+    for i in 0..v.keys.len() {
+        if v.keys[i] == k {
+            v.items[i] = move x
+            return
+        }
+    }
+    v.keys.push(k.clone())
+    v.items.push(move x)
+}
+pub fn V.with(move v: V, k: str, move x: V) -> V {
+    v.keys.push(k.clone())
+    v.items.push(move x)
+    move v
+}
+pub fn V.str_(move v: V, k: str, s: str) -> V { (move v).with(k, str_(s)) }
+pub fn V.num_(move v: V, k: str, n: u64) -> V { (move v).with(k, count(n)) }
+pub fn V.bool_(move v: V, k: str, b: bool) -> V { (move v).with(k, bool_(b)) }
+
+pub fn V.dump(v: V) -> str {
+    let o = std.text.Builder.new()
+    v.write(mut o)
+    o.to_str()
+}
+
+pub fn number(n: f64) -> str {
+    if !n.is_finite() { return "null" }
+    if n == n.trunc() && n.abs() < 9e15 { return "${n.to_i64()}" }
+    plain(n)
+}
+
+priv fn plain(n: f64) -> str {
+    let s = "$n"
+    let at = porism.text.split_once(s, "e")
+    let .Some(t) = at else { return s }
+    let (m0, e0) = t
+    let neg = m0.starts_with("-")
+    let m = if neg { porism.text.cut(m0, 1, m0.len()) } else { m0 }
+    let read: Option<i64> = try std.num.parse_i64(if e0.starts_with("+") { porism.text.cut(e0, 1, e0.len()) } else { e0 })
+    let e = read ?? 0
+    let whole = m.clone()
+    let part = ""
+    if porism.text.split_once(m, ".") is .Some(p) {
+        whole = p.0.clone()
+        part = p.1.clone()
+    }
+    if part == "0" { part = "" }
+    let digits = "$whole$part"
+    let point = whole.len().to_i64() + e
+    let o = if neg { "-" } else { "" }
+    if point <= 0 {
+        o.push("0.")
+        for _ in 0..(-point).to_u64() { o.push("0") }
+        o.push(digits)
+    } else if point.to_u64() >= digits.len() {
+        o.push(digits)
+        for _ in 0..point.to_u64() - digits.len() { o.push("0") }
+    } else {
+        o.push(porism.text.cut(digits, 0, point.to_u64()))
+        o.push(".")
+        o.push(porism.text.cut(digits, point.to_u64(), digits.len()))
+    }
+    o
+}
+
+priv fn V.write(v: V, mut o: std.text.Builder) {
+    match v.is_ {
+        .Null => o.push_str("null")
+        .Bool => o.push_str(if v.n != 0.0 { "true" } else { "false" })
+        .Num => o.push_str(number(v.n))
+        .Str => quoted(v.text, mut o)
+        .Arr => {
+            o.push_str("[")
+            for i in 0..v.items.len() {
+                if i > 0 { o.push_str(",") }
+                v.items[i].write(mut o)
+            }
+            o.push_str("]")
+        }
+        .Obj => {
+            o.push_str("{")
+            for i in 0..v.items.len() {
+                if i > 0 { o.push_str(",") }
+                quoted(v.keys[i], mut o)
+                o.push_str(":")
+                v.items[i].write(mut o)
+            }
+            o.push_str("}")
+        }
+    }
+}
+
+const HEX: str = "0123456789abcdef"
+
+priv fn quoted(s: str, mut o: std.text.Builder) {
+    o.push_str("\"")
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= 0x20 && c != '"' && c != '\\' { continue }
+        o.push_str(porism.text.cut(s, from, i))
+        from = i + 1
+        o.push_str(match c {
+            '"' => "\\\""
+            '\\' => "\\\\"
+            '\n' => "\\n"
+            '\r' => "\\r"
+            '\t' => "\\t"
+            _ => "\\u00${porism.text.cut(HEX, (c >> 4).to_u64(), (c >> 4).to_u64() + 1)}${porism.text.cut(HEX, (c & 15).to_u64(), (c & 15).to_u64() + 1)}"
+        })
+    }
+    o.push_str(porism.text.cut(s, from, s.len()))
+    o.push_str("\"")
+}
+
+pub fn quote(s: str) -> str {
+    let o = std.text.Builder.new()
+    quoted(s, mut o)
+    o.to_str()
+}
+
+struct P {
+    s: str
+    i: u64
+    depth: u32
+}
+
+pub fn parse(s: str) -> Option<V> {
+    let p = P { s: s.clone(), i: if s.starts_with("\u{feff}") { 3 } else { 0 }, depth: 0 }
+    let v = p.value()
+    p.ws()
+    if p.i == p.s.len() { move v } else { .None }
+}
+
+priv fn P.now(p: P) -> u8 { if p.i < p.s.len() { p.s.byte(p.i) } else { 0 } }
+priv fn P.ws(mut p: P) { while p.i < p.s.len() && (p.now() == ' ' || p.now() == '\n' || p.now() == '\r' || p.now() == '\t') { p.i += 1 } }
+priv fn P.eat(mut p: P, c: u8) -> bool {
+    p.ws()
+    if p.i < p.s.len() && p.now() == c {
+        p.i += 1
+        return true
+    }
+    false
+}
+priv fn P.word(mut p: P, w: str) -> bool {
+    if p.i + w.len() > p.s.len() { return false }
+    for k in 0..w.len() { if p.s.byte(p.i + k) != w.byte(k) { return false } }
+    p.i += w.len()
+    true
+}
+
+priv fn P.value(mut p: P) -> Option<V> {
+    p.ws()
+    if p.i >= p.s.len() { return .None }
+    let c = p.now()
+    if c == 'n' { return if p.word("null") { .Some(null()) } else { .None } }
+    if c == 't' { return if p.word("true") { .Some(bool_(true)) } else { .None } }
+    if c == 'f' { return if p.word("false") { .Some(bool_(false)) } else { .None } }
+    if c == '"' {
+        let .Some(s) = p.string() else { return .None }
+        return .Some(V { is_: .Str, text: s })
+    }
+    if c == '[' || c == '{' {
+        p.depth += 1
+        if p.depth > 128 { return .None }
+        p.i += 1
+        let v = if c == '[' { p.array() } else { p.object() }
+        p.depth -= 1
+        return move v
+    }
+    let st = p.i
+    while p.i < p.s.len() && ((p.now() >= '0' && p.now() <= '9') || p.now() == '-' || p.now() == '+' || p.now() == '.' || p.now() == 'e' || p.now() == 'E') { p.i += 1 }
+    let n: Option<f64> = try std.num.parse_f64(porism.text.cut(p.s, st, p.i))
+    let .Some(x) = n else { return .None }
+    .Some(num(x))
+}
+
+priv fn P.array(mut p: P) -> Option<V> {
+    let a: Vec<V> = []
+    if p.eat(']') { return .Some(arr(move a)) }
+    while true {
+        let x = p.value()
+        let .Some(v) = move x else { return .None }
+        a.push(move v)
+        if !p.eat(',') { return if p.eat(']') { .Some(arr(move a)) } else { .None } }
+    }
+    .None
+}
+
+priv fn P.object(mut p: P) -> Option<V> {
+    let o = obj()
+    if p.eat('}') { return .Some(move o) }
+    while true {
+        p.ws()
+        let .Some(k) = p.string() else { return .None }
+        if !p.eat(':') { return .None }
+        let x = p.value()
+        let .Some(v) = move x else { return .None }
+        o.keys.push(k)
+        o.items.push(move v)
+        if !p.eat(',') { return if p.eat('}') { .Some(move o) } else { .None } }
+    }
+    .None
+}
+
+priv fn P.hex(mut p: P) -> Option<u32> {
+    if p.i + 4 > p.s.len() { return .None }
+    let u: u32 = 0
+    for k in 0..4 {
+        let c = p.s.byte(p.i + k)
+        let d: u8 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { return .None }
+        u = u * 16 + d.to_u32()
+    }
+    p.i += 4
+    .Some(u)
+}
+
+priv fn P.string(mut p: P) -> Option<str> {
+    if p.now() != '"' { return .None }
+    p.i += 1
+    let out = std.text.Builder.new()
+    while true {
+        let st = p.i
+        while p.i < p.s.len() && p.s.byte(p.i) != '"' && p.s.byte(p.i) != '\\' { p.i += 1 }
+        if p.i >= p.s.len() { return .None }
+        out.push_str(porism.text.cut(p.s, st, p.i))
+        p.i += 1
+        if p.s.byte(p.i - 1) == '"' { return .Some(out.to_str()) }
+        if p.i >= p.s.len() { return .None }
+        let e = p.s.byte(p.i)
+        p.i += 1
+        match e {
+            'n' => out.push_str("\n")
+            't' => out.push_str("\t")
+            'r' => out.push_str("\r")
+            'b' => out.push_str("\u{8}")
+            'f' => out.push_str("\u{c}")
+            'u' => {
+                let .Some(u0) = p.hex() else { return .None }
+                let u = u0
+                if u >= 0xD800 && u < 0xDC00 && p.i + 1 < p.s.len() && p.s.byte(p.i) == '\\' && p.s.byte(p.i + 1) == 'u' {
+                    let save = p.i
+                    p.i += 2
+                    let .Some(l) = p.hex() else { return .None }
+                    if l >= 0xDC00 && l < 0xE000 { u = 0x10000 + ((u - 0xD800) << 10) + (l - 0xDC00) } else { p.i = save }
+                }
+                if u >= 0xD800 && u < 0xE000 { u = 0xfffd }
+                out.push_str(std.text.from_scalar(std.text.Char(u)))
+            }
+            _ => {
+                if e >= 0x80 { return .None }
+                out.push_str(porism.text.cut(p.s, p.i - 1, p.i))
+            }
+        }
+    }
+    .None
+}
+
+test "roundtrip" {
+    let s = "{\"a\":[1,-2.5,true,null,\"x\\n\\\"\\\\\\u0001\"],\"b\":{\"c\":\"bôld 😀\"},\"d\":1798269198598,\"e\":0.00000025}"
+    let v = parse(s) ?? null()
+    assert v.dump() == s
+    assert v.get("b").s("c") == "bôld 😀" && v.at("b.c").str() == "bôld 😀" && v.i("d") == 1798269198598
+    let e = parse("\"\\ud83d\\ude00\\ud800x\"") ?? null()
+    assert e.str() == "😀\u{fffd}x"
+}
+
+test "rejects bad" {
+    for s in ["", "{", "[1,]", "{\"a\"}", "1 2", "\"abc", "nul", "[".repeat(5000)] { assert parse(s) is .None }
+}
+
+test "survives garbage" {
+    let good = "{\"a\":[1,-2.5e3,true,null,\"hi \\u00e0 \\n k\"],\"b\":{\"c\":\"\"}}"
+    let n: u32 = 9
+    for i in 0..3000 {
+        let b: Vec<u8> = []
+        for k in 0..good.len() { b.push(good.byte(k)) }
+        for _ in 0..1 + i % 4 {
+            n = n ^ (n & 0x7ffff) << 13
+            n = n ^ n >> 17
+            n = n ^ (n & 0x7ffffff) << 5
+            let at = n.to_u64() % b.len()
+            b[at] = ((n >> 16) & 127).to_u8()
+        }
+        let t: Option<str> = try std.bytes.to_str(b.slice(0, b.len() - i % 9))
+        if t is .Some(s) { if parse(s) is .Some(v) { assert parse(v.dump()) is .Some(_) } }
+    }
+}

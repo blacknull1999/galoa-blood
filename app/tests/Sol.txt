@@ -1,0 +1,1212 @@
+E	S	S(0)
+E	C	P	
+E	S	u0
+E	F	1	2
+E	C	Nat	
+E	C	Even'	
+E	B	0
+E	A	5	6
+E	B	3
+E	C	P.mk	
+E	B	1
+E	A	9	10
+E	A	11	6
+E	A	8	12
+E	F	7	13
+E	F	4	14
+E	B	2
+E	A	16	10
+E	F	15	17
+E	F	1	18
+E	F	3	19
+E	C	P.rec	u0
+E	A	21	16
+E	A	17	6
+E	L	7	23
+E	L	4	24
+E	A	22	25
+E	A	26	10
+E	L	15	27
+E	L	1	28
+E	L	3	29
+E	C	Eq	S(0)
+E	A	31	1
+E	A	32	10
+E	A	33	6
+E	C	P.noConfusionType	u0
+E	A	35	8
+E	A	36	16
+E	A	37	10
+E	F	34	38
+E	F	1	39
+E	F	1	40
+E	F	2	41
+E	C	Eq.ndrec	u0,S(0)
+E	A	43	1
+E	A	44	16
+E	B	4
+E	A	35	46
+E	A	47	8
+E	A	48	6
+E	L	1	49
+E	A	45	50
+E	C	P.casesOn	u0
+E	A	47	6
+E	A	53	6
+E	L	1	54
+E	A	52	55
+E	A	56	16
+E	A	31	4
+E	A	58	10
+E	A	59	10
+E	B	6
+E	F	60	61
+E	C	Eq.refl	S(0)
+E	A	63	4
+E	A	64	16
+E	A	6	65
+E	L	62	66
+E	L	7	67
+E	L	4	68
+E	A	57	69
+E	A	51	70
+E	A	71	10
+E	A	72	6
+E	L	34	73
+E	L	1	74
+E	L	1	75
+E	L	2	76
+E	A	16	12
+E	F	7	78
+E	F	4	79
+E	A	16	6
+E	F	1	81
+E	F	80	82
+E	F	3	83
+E	C	SizeOf.sizeOf	S(0)
+E	A	85	1
+E	C	P._sizeOf_inst	
+E	A	86	87
+E	A	88	12
+E	A	58	89
+E	C	HAdd.hAdd	0,0,0
+E	A	91	4
+E	A	92	4
+E	A	93	4
+E	C	instHAdd	0
+E	A	95	4
+E	C	instAddNat	
+E	A	96	97
+E	A	94	98
+E	C	OfNat.ofNat	0
+E	A	100	4
+E	N	1
+E	A	101	102
+E	C	instOfNatNat	
+E	A	104	102
+E	A	103	105
+E	A	99	106
+E	A	85	4
+E	C	instSizeOfNat	
+E	A	108	109
+E	A	110	10
+E	A	107	111
+E	A	99	112
+E	C	SizeOf.sizeOf	0
+E	A	5	10
+E	A	114	115
+E	C	instSizeOfDefault	0
+E	A	117	115
+E	A	116	118
+E	A	119	6
+E	A	113	120
+E	A	90	121
+E	F	7	122
+E	F	4	123
+E	A	64	121
+E	L	7	125
+E	L	4	126
+E	A	58	106
+E	A	128	106
+E	C	rfl	S(0)
+E	A	130	4
+E	A	131	106
+E	F	1	4
+E	C	P.rec	S(0)
+E	L	1	4
+E	A	134	135
+E	L	7	121
+E	L	4	137
+E	A	136	138
+E	A	139	6
+E	L	1	140
+E	C	P.x	
+E	A	142	6
+E	A	5	143
+E	F	1	144
+E	P	P	1	6
+E	L	1	146
+E	F	7	1
+E	F	4	148
+E	L	7	12
+E	L	4	150
+E	A	9	8
+E	A	152	16
+E	A	32	153
+E	A	154	12
+E	A	58	46
+E	A	156	16
+E	F	157	61
+E	F	158	61
+E	F	155	159
+E	F	7	160
+E	F	4	161
+E	F	7	162
+E	F	4	163
+E	F	2	164
+E	C	id	u0
+E	A	166	61
+E	C	P.noConfusion	u0
+E	A	168	61
+E	B	5
+E	A	9	170
+E	A	171	46
+E	A	169	172
+E	A	173	153
+E	A	174	10
+E	A	175	6
+E	A	167	176
+E	L	158	177
+E	L	155	178
+E	L	7	179
+E	L	4	180
+E	L	7	181
+E	L	4	182
+E	L	2	183
+E	A	99	8
+E	A	185	16
+E	A	5	186
+E	F	115	187
+E	F	115	188
+E	F	4	189
+E	F	4	190
+E	C	Exists.casesOn	S(0)
+E	A	192	4
+E	C	HMul.hMul	0,0,0
+E	A	194	4
+E	A	195	4
+E	A	196	4
+E	C	instHMul	0
+E	A	198	4
+E	C	instMulNat	
+E	A	199	200
+E	A	197	201
+E	N	2
+E	A	101	203
+E	A	104	203
+E	A	204	205
+E	A	202	206
+E	A	207	6
+E	A	156	208
+E	L	4	209
+E	A	193	210
+E	A	5	8
+E	A	99	46
+E	A	213	8
+E	A	5	214
+E	L	212	215
+E	A	211	216
+E	A	217	10
+E	C	Eq.ndrec	0,S(0)
+E	A	219	4
+E	A	207	10
+E	A	220	221
+E	A	99	6
+E	A	223	170
+E	A	5	224
+E	L	4	225
+E	A	222	226
+E	A	58	170
+E	A	228	208
+E	L	4	229
+E	A	193	230
+E	A	5	46
+E	A	207	16
+E	A	99	233
+E	A	234	170
+E	A	5	235
+E	L	232	236
+E	A	231	237
+E	A	238	16
+E	A	207	46
+E	A	99	240
+E	A	241	6
+E	A	5	242
+E	L	4	243
+E	A	222	244
+E	N	0
+E	A	101	246
+E	A	104	246
+E	A	247	248
+E	A	207	249
+E	A	5	250
+E	C	a2	
+E	A	252	249
+E	C	Exists.intro	S(0)
+E	A	254	4
+E	A	207	170
+E	A	99	256
+E	A	207	8
+E	A	257	258
+E	A	58	259
+E	A	260	208
+E	L	4	261
+E	A	255	262
+E	A	213	16
+E	A	263	264
+E	C	Decidable.byContradiction	
+E	A	241	233
+E	A	58	267
+E	A	207	264
+E	A	268	269
+E	A	266	270
+E	C	instDecidableEqNat	
+E	A	272	267
+E	A	273	269
+E	A	271	274
+E	C	Not	
+E	A	276	270
+E	C	goal._proof_1_1	
+E	A	278	170
+E	A	279	8
+E	A	280	6
+E	L	277	281
+E	A	275	282
+E	A	265	283
+E	T	251	253	284
+E	A	245	285
+E	A	286	61
+E	C	Eq.symm	S(0)
+E	A	288	4
+E	A	289	61
+E	A	290	221
+E	A	291	6
+E	A	287	292
+E	L	229	293
+E	L	4	294
+E	A	239	295
+E	A	227	296
+E	A	297	170
+E	A	289	170
+E	A	299	221
+E	A	300	6
+E	A	298	301
+E	L	209	302
+E	L	4	303
+E	A	218	304
+E	L	115	305
+E	L	115	306
+E	L	4	307
+E	L	4	308
+E	A	22	6
+E	A	310	10
+E	L	15	311
+E	L	1	312
+E	L	3	313
+E	S	0
+E	A	31	315
+E	A	316	155
+E	A	58	8
+E	A	318	10
+E	A	317	319
+E	F	7	320
+E	F	4	321
+E	F	7	322
+E	F	4	323
+E	C	Eq.propIntro	
+E	A	325	155
+E	A	326	319
+E	C	P.mk.inj	
+E	A	328	8
+E	A	329	16
+E	A	330	10
+E	A	331	6
+E	A	327	332
+E	A	220	46
+E	A	9	61
+E	A	335	170
+E	A	32	336
+E	A	337	12
+E	F	7	338
+E	L	4	339
+E	A	334	340
+E	A	63	1
+E	A	342	172
+E	L	232	343
+E	A	341	344
+E	A	345	16
+E	A	346	6
+E	A	347	10
+E	L	319	348
+E	A	333	349
+E	L	7	350
+E	L	4	351
+E	L	7	352
+E	L	4	353
+E	P	P	0	6
+E	L	1	355
+E	F	155	157
+E	F	7	357
+E	F	4	358
+E	F	7	359
+E	F	4	360
+E	C	P.mk.noConfusion	0
+E	A	362	157
+E	A	363	46
+E	A	364	8
+E	A	365	16
+E	A	366	10
+E	A	367	6
+E	L	157	6
+E	A	368	369
+E	L	155	370
+E	L	7	371
+E	L	4	372
+E	L	7	373
+E	L	4	374
+E	A	5	208
+E	F	4	376
+E	A	58	221
+E	A	378	208
+E	L	4	379
+E	A	255	380
+E	A	381	6
+E	A	131	208
+E	A	382	383
+E	L	4	384
+E	F	4	315
+E	C	Exists	S(0)
+E	A	387	4
+E	A	59	208
+E	L	4	389
+E	A	388	390
+E	L	4	391
+E	A	58	6
+E	A	223	249
+E	A	393	394
+E	F	4	395
+E	C	sorryAx	0
+E	C	Lean.Name	
+E	A	99	10
+E	A	399	249
+E	A	59	400
+E	F	398	401
+E	A	397	402
+E	C	Bool.false	
+E	A	403	404
+E	C	Lean.Name.num	
+E	C	Lean.Name.str	
+E	C	Lean.Name.anonymous	
+E	A	407	408
+E	R	"Sol"
+E	A	409	410
+E	A	406	411
+E	N	9
+E	A	101	413
+E	A	104	413
+E	A	414	415
+E	A	412	416
+E	A	406	417
+E	N	41
+E	A	101	419
+E	A	104	419
+E	A	420	421
+E	A	418	422
+E	A	406	423
+E	A	424	416
+E	A	406	425
+E	N	46
+E	A	101	427
+E	A	104	427
+E	A	428	429
+E	A	426	430
+E	A	406	431
+E	A	432	422
+E	A	406	433
+E	A	434	430
+E	A	407	435
+E	R	"_sorry"
+E	A	436	437
+E	A	407	438
+E	R	"_@"
+E	A	439	440
+E	A	407	441
+E	A	442	410
+E	A	406	443
+E	N	2900537294
+E	A	101	445
+E	A	104	445
+E	A	446	447
+E	A	444	448
+E	A	407	449
+E	R	"_hygCtx"
+E	A	450	451
+E	A	407	452
+E	R	"_hyg"
+E	A	453	454
+E	A	406	455
+E	N	16
+E	A	101	457
+E	A	104	457
+E	A	458	459
+E	A	456	460
+E	A	405	461
+E	L	4	462
+E	F	1	3
+E	F	2	464
+E	C	P.casesOn	S(u0)
+E	L	1	2
+E	A	466	467
+E	A	468	10
+E	A	468	16
+E	B	7
+E	F	319	471
+E	F	472	471
+E	L	7	473
+E	L	4	474
+E	A	470	475
+E	L	7	476
+E	L	4	477
+E	A	469	478
+E	L	1	479
+E	L	1	480
+E	L	2	481
+E	L	1	246
+E	C	SizeOf	S(0)
+E	A	484	1
+E	C	SizeOf.mk	S(0)
+E	A	486	1
+E	C	P._sizeOf_1	
+E	A	488	6
+E	L	1	489
+E	A	487	490
+E	C	a1	
+E	A	492	6
+E	L	4	493
+E	A	99	221
+E	A	495	208
+E	A	58	496
+E	A	399	6
+E	A	207	498
+E	A	497	499
+E	A	276	500
+E	C	False	
+E	F	501	502
+E	F	4	503
+E	F	4	504
+E	C	Or.elim	
+E	C	LT.lt	0
+E	A	507	4
+E	C	instLTNat	
+E	A	508	509
+E	A	234	221
+E	A	510	511
+E	A	99	16
+E	A	513	10
+E	A	207	514
+E	A	512	515
+E	A	506	516
+E	C	GT.gt	0
+E	A	518	4
+E	A	519	509
+E	A	520	511
+E	A	521	515
+E	A	517	522
+E	A	523	502
+E	C	Nat.lt_or_gt_of_ne	
+E	A	525	511
+E	A	526	515
+E	A	527	6
+E	A	524	528
+E	C	Lean.Omega.Constraint.not_sat'_of_isImpossible	
+E	C	Lean.Omega.Constraint.mk	
+E	C	Option.some	0
+E	C	Int	
+E	A	532	533
+E	A	100	533
+E	A	535	102
+E	C	instOfNat	
+E	A	537	102
+E	A	536	538
+E	A	534	539
+E	A	531	540
+E	A	535	246
+E	A	537	246
+E	A	542	543
+E	A	534	544
+E	A	541	545
+E	A	530	546
+E	C	of_decide_eq_true	
+E	C	Bool	
+E	A	31	549
+E	C	Lean.Omega.Constraint.isImpossible	
+E	A	551	546
+E	A	550	552
+E	C	Bool.true	
+E	A	553	554
+E	A	548	555
+E	C	instDecidableEqBool	
+E	A	557	552
+E	A	558	554
+E	A	556	559
+E	C	id	0
+E	C	Decidable.decide	
+E	A	562	555
+E	A	563	559
+E	A	550	564
+E	A	565	554
+E	A	561	566
+E	A	63	549
+E	A	568	554
+E	A	567	569
+E	A	560	570
+E	A	547	571
+E	C	List.cons	0
+E	A	573	533
+E	A	574	544
+E	C	List.nil	0
+E	A	576	533
+E	A	575	577
+E	A	575	578
+E	A	572	579
+E	C	Lean.Omega.Coeffs.ofList	
+E	C	Nat.cast	0
+E	A	582	533
+E	C	instNatCastInt	
+E	A	583	584
+E	A	585	8
+E	A	574	586
+E	A	585	16
+E	A	574	588
+E	A	589	577
+E	A	587	590
+E	A	581	591
+E	A	580	592
+E	C	Lean.Omega.tidy_sat	
+E	C	Option.none	0
+E	A	595	533
+E	A	541	596
+E	A	594	597
+E	A	598	579
+E	A	599	592
+E	C	Lean.Omega.Constraint.addInequality_sat	
+E	C	Neg.neg	0
+E	A	602	533
+E	C	Int.instNegInt	
+E	A	603	604
+E	A	605	539
+E	A	601	606
+E	A	607	579
+E	A	608	592
+E	C	le_of_le_of_eq	0
+E	A	610	533
+E	A	611	544
+E	C	HSub.hSub	0,0,0
+E	A	613	533
+E	A	614	533
+E	A	615	533
+E	C	instHSub	0
+E	A	617	533
+E	C	Int.instSub	
+E	A	618	619
+E	A	616	620
+E	A	207	186
+E	A	585	622
+E	A	621	623
+E	A	91	533
+E	A	625	533
+E	A	626	533
+E	A	95	533
+E	C	Int.instAdd	
+E	A	628	629
+E	A	627	630
+E	A	99	258
+E	A	632	233
+E	A	585	633
+E	A	631	634
+E	A	635	539
+E	A	624	636
+E	A	612	637
+E	C	Lean.Omega.LinearCombo.eval	
+E	C	Lean.Omega.LinearCombo	
+E	A	613	640
+E	A	641	640
+E	A	642	640
+E	A	617	640
+E	C	Lean.Omega.LinearCombo.instSub	
+E	A	644	645
+E	A	643	646
+E	C	Lean.Omega.LinearCombo.mk	
+E	A	648	544
+E	A	535	203
+E	A	537	203
+E	A	650	651
+E	A	574	652
+E	A	653	577
+E	A	653	654
+E	A	649	655
+E	A	647	656
+E	A	648	539
+E	A	658	655
+E	A	657	659
+E	A	639	660
+E	A	661	592
+E	A	638	662
+E	C	Int.instLEInt	
+E	A	663	664
+E	C	Int.sub_nonneg_of_le	
+E	A	666	623
+E	A	667	636
+E	C	Int.add_one_le_of_lt	
+E	A	669	634
+E	A	670	623
+E	C	Lean.Omega.Int.ofNat_lt_of_lt	
+E	A	672	633
+E	A	673	622
+E	A	674	6
+E	A	671	675
+E	A	668	676
+E	A	665	677
+E	C	Eq.trans	S(0)
+E	A	679	533
+E	A	680	637
+E	C	Lean.Omega.LinearCombo.mul	
+E	A	648	652
+E	A	683	577
+E	A	682	684
+E	A	574	539
+E	A	686	577
+E	A	686	687
+E	A	649	688
+E	A	685	689
+E	A	639	690
+E	A	691	592
+E	A	621	692
+E	A	91	640
+E	A	694	640
+E	A	695	640
+E	A	95	640
+E	C	Lean.Omega.LinearCombo.instAdd	
+E	A	697	698
+E	A	696	699
+E	A	700	656
+E	A	658	577
+E	A	701	702
+E	A	639	703
+E	A	704	592
+E	A	693	705
+E	A	681	706
+E	A	707	662
+E	C	Lean.Omega.Int.sub_congr	
+E	A	709	623
+E	A	710	692
+E	A	711	636
+E	A	712	705
+E	A	680	623
+E	A	194	533
+E	A	715	533
+E	A	716	533
+E	A	198	533
+E	C	Int.instMul	
+E	A	718	719
+E	A	717	720
+E	A	585	206
+E	A	721	722
+E	A	585	186
+E	A	723	724
+E	A	714	725
+E	A	726	692
+E	C	Int.natCast_mul	
+E	A	728	206
+E	A	729	186
+E	A	727	730
+E	A	680	725
+E	A	639	684
+E	A	733	592
+E	A	721	734
+E	A	649	687
+E	A	700	736
+E	A	575	687
+E	A	649	738
+E	A	737	739
+E	A	639	740
+E	A	741	592
+E	A	735	742
+E	A	732	743
+E	A	744	692
+E	C	Lean.Omega.Int.mul_congr	
+E	A	746	722
+E	A	747	734
+E	A	748	724
+E	A	749	742
+E	A	31	533
+E	A	751	722
+E	A	752	734
+E	A	561	753
+E	A	63	533
+E	A	755	722
+E	A	754	756
+E	A	750	757
+E	A	680	724
+E	A	631	586
+E	A	760	588
+E	A	759	761
+E	A	762	742
+E	C	Int.natCast_add	
+E	A	764	8
+E	A	765	16
+E	A	763	766
+E	A	680	761
+E	C	Lean.Omega.LinearCombo.coordinate	
+E	A	769	249
+E	A	639	770
+E	A	771	592
+E	A	631	772
+E	A	769	106
+E	A	639	774
+E	A	775	592
+E	A	773	776
+E	A	768	777
+E	A	778	742
+E	C	Lean.Omega.Int.add_congr	
+E	A	780	586
+E	A	781	772
+E	A	782	588
+E	A	783	776
+E	A	288	533
+E	A	785	772
+E	A	786	586
+E	C	Lean.Omega.LinearCombo.coordinate_eval_0	
+E	A	788	586
+E	A	789	590
+E	A	787	790
+E	A	784	791
+E	A	785	776
+E	A	793	588
+E	C	Lean.Omega.LinearCombo.coordinate_eval_1	
+E	A	795	586
+E	A	796	588
+E	A	797	577
+E	A	794	798
+E	A	792	799
+E	A	779	800
+E	A	785	742
+E	A	639	736
+E	A	803	592
+E	A	631	804
+E	A	639	739
+E	A	806	592
+E	A	805	807
+E	A	802	808
+E	C	Lean.Omega.LinearCombo.add_eval	
+E	A	810	736
+E	A	811	739
+E	A	812	592
+E	A	809	813
+E	A	801	814
+E	A	767	815
+E	A	758	816
+E	A	745	817
+E	A	785	692
+E	A	639	689
+E	A	820	592
+E	A	735	821
+E	A	819	822
+E	C	Lean.Omega.LinearCombo.mul_eval	
+E	A	824	684
+E	A	825	689
+E	A	826	592
+E	C	Or	
+E	C	Lean.Omega.Coeffs.isZero	
+E	A	829	577
+E	A	828	830
+E	A	829	688
+E	A	831	832
+E	A	548	833
+E	C	instDecidableOr	
+E	A	835	830
+E	A	836	832
+E	C	List.decidableBAll	0
+E	A	838	533
+E	A	751	6
+E	A	840	544
+E	L	533	841
+E	A	839	842
+E	C	Int.instDecidableEq	
+E	A	844	6
+E	A	845	544
+E	L	533	846
+E	A	843	847
+E	A	848	577
+E	A	837	849
+E	A	848	688
+E	A	850	851
+E	A	834	852
+E	A	562	833
+E	A	854	852
+E	A	550	855
+E	A	856	554
+E	A	561	857
+E	A	858	569
+E	A	853	859
+E	A	827	860
+E	A	823	861
+E	A	818	862
+E	A	731	863
+E	A	713	864
+E	A	680	636
+E	A	649	654
+E	A	700	867
+E	A	575	654
+E	A	649	869
+E	A	868	870
+E	A	639	871
+E	A	872	592
+E	A	631	873
+E	A	639	702
+E	A	875	592
+E	A	874	876
+E	A	866	877
+E	A	878	705
+E	A	780	634
+E	A	880	873
+E	A	881	539
+E	A	882	876
+E	A	680	634
+E	A	585	258
+E	A	631	885
+E	A	585	233
+E	A	886	887
+E	A	884	888
+E	A	889	873
+E	A	764	258
+E	A	891	233
+E	A	890	892
+E	A	680	888
+E	A	685	736
+E	A	639	895
+E	A	896	592
+E	A	631	897
+E	A	685	739
+E	A	639	899
+E	A	900	592
+E	A	898	901
+E	A	894	902
+E	A	903	873
+E	A	780	885
+E	A	905	897
+E	A	906	887
+E	A	907	901
+E	A	680	885
+E	A	723	586
+E	A	909	910
+E	A	911	897
+E	A	729	8
+E	A	912	913
+E	A	680	910
+E	A	735	772
+E	A	915	916
+E	A	917	897
+E	A	748	586
+E	A	919	772
+E	A	920	757
+E	A	921	791
+E	A	918	922
+E	A	785	897
+E	A	735	804
+E	A	924	925
+E	A	825	736
+E	A	927	592
+E	A	829	687
+E	A	831	929
+E	A	548	930
+E	A	836	929
+E	A	932	849
+E	A	848	687
+E	A	933	934
+E	A	931	935
+E	A	562	930
+E	A	937	935
+E	A	550	938
+E	A	939	554
+E	A	561	940
+E	A	941	569
+E	A	936	942
+E	A	928	943
+E	A	926	944
+E	A	923	945
+E	A	914	946
+E	A	908	947
+E	A	680	887
+E	A	723	588
+E	A	949	950
+E	A	951	901
+E	A	729	16
+E	A	952	953
+E	A	680	950
+E	A	735	776
+E	A	955	956
+E	A	957	901
+E	A	748	588
+E	A	959	776
+E	A	960	757
+E	A	961	799
+E	A	958	962
+E	A	785	901
+E	A	735	807
+E	A	964	965
+E	A	825	739
+E	A	967	592
+E	A	829	738
+E	A	831	969
+E	A	548	970
+E	A	836	969
+E	A	972	849
+E	A	848	738
+E	A	973	974
+E	A	971	975
+E	A	562	970
+E	A	977	975
+E	A	550	978
+E	A	979	554
+E	A	561	980
+E	A	981	569
+E	A	976	982
+E	A	968	983
+E	A	966	984
+E	A	963	985
+E	A	954	986
+E	A	948	987
+E	A	904	988
+E	A	785	873
+E	A	639	867
+E	A	991	592
+E	A	631	992
+E	A	639	870
+E	A	994	592
+E	A	993	995
+E	A	990	996
+E	A	810	867
+E	A	998	870
+E	A	999	592
+E	A	997	1000
+E	A	989	1001
+E	A	893	1002
+E	A	883	1003
+E	A	751	539
+E	A	1005	876
+E	A	561	1006
+E	A	755	539
+E	A	1007	1008
+E	A	1004	1009
+E	A	879	1010
+E	A	785	705
+E	A	639	656
+E	A	1013	592
+E	A	631	1014
+E	A	1015	876
+E	A	1012	1016
+E	A	810	656
+E	A	1018	702
+E	A	1019	592
+E	A	1017	1020
+E	A	1011	1021
+E	A	865	1022
+E	A	708	1023
+E	A	785	662
+E	A	621	1014
+E	A	639	659
+E	A	1027	592
+E	A	1026	1028
+E	A	1025	1029
+E	C	Lean.Omega.LinearCombo.sub_eval	
+E	A	1031	656
+E	A	1032	659
+E	A	1033	592
+E	A	1030	1034
+E	A	1024	1035
+E	A	678	1036
+E	A	609	1037
+E	A	600	1038
+E	A	593	1039
+E	L	516	1040
+E	A	529	1041
+E	A	621	634
+E	A	631	623
+E	A	1044	539
+E	A	1043	1045
+E	A	612	1046
+E	A	1047	662
+E	A	1048	664
+E	A	666	634
+E	A	1050	1045
+E	A	669	623
+E	A	1052	634
+E	A	672	622
+E	A	1054	633
+E	A	1055	6
+E	A	1053	1056
+E	A	1051	1057
+E	A	1049	1058
+E	A	680	1046
+E	A	621	873
+E	A	1061	705
+E	A	1060	1062
+E	A	1063	662
+E	A	709	634
+E	A	1065	873
+E	A	1066	1045
+E	A	1067	705
+E	A	1068	1003
+E	A	680	1045
+E	A	631	692
+E	A	1071	876
+E	A	1070	1072
+E	A	1073	705
+E	A	780	623
+E	A	1075	692
+E	A	1076	539
+E	A	1077	876
+E	A	1078	864
+E	A	1079	1009
+E	A	1074	1080
+E	A	1081	1021
+E	A	1069	1082
+E	A	1064	1083
+E	A	1084	1035
+E	A	1059	1085
+E	A	609	1086
+E	A	600	1087
+E	A	593	1088
+E	L	522	1089
+E	A	1042	1090
+E	L	501	1091
+E	L	4	1092
+E	L	4	1093
+D	{"aux":false,"axioms":[],"doc":"","from":6,"kind":"structure","levels":0,"name":"P","sig":"P : Type","to":8,"type":0,"types":[],"value":null,"values":["P.mk"]}
+D	{"aux":false,"axioms":[],"doc":"","from":6,"kind":"def","levels":1,"name":"P.casesOn","sig":"P.casesOn.{u} {motive : P → Sort u} (t : P)\n  (mk : (x : Nat) → (h : Even' x) → motive { x := x, h := h }) : motive t","to":8,"type":20,"types":["P","Nat","Even'","P.mk"],"value":30,"values":["P","Nat","Even'","P.mk","P.rec"]}
+D	{"aux":false,"axioms":[],"doc":"","from":6,"kind":"def","levels":1,"name":"P.noConfusion","sig":"P.noConfusion.{u} {P : Sort u} {t t' : _root_.P} (eq : t = t') :\n  _root_.P.noConfusionType P t t'","to":8,"type":42,"types":["P","Eq","P.noConfusionType"],"value":77,"values":["P","Eq","Eq.ndrec","P.noConfusionType","P.casesOn","Nat","Even'","Eq.refl"]}
+D	{"aux":false,"axioms":[],"doc":"","from":6,"kind":"rec","levels":1,"name":"P.rec","sig":"P.rec.{u} {motive : P → Sort u}\n  (mk : (x : Nat) → (h : Even' x) → motive { x := x, h := h }) (t : P) : motive t","to":8,"type":84,"types":["P","Nat","Even'","P.mk"],"value":null,"values":[]}
+D	{"aux":true,"axioms":[],"doc":"","from":0,"kind":"theorem","levels":0,"name":"P.mk.sizeOf_spec","sig":"P.mk.sizeOf_spec (x : Nat) (h : Even' x) :\n  sizeOf { x := x, h := h } = 1 + sizeOf x + sizeOf h","to":0,"type":124,"types":["Nat","Even'","Eq","SizeOf.sizeOf","P","P._sizeOf_inst","P.mk","HAdd.hAdd","instHAdd","instAddNat","OfNat.ofNat","instOfNatNat","instSizeOfNat","instSizeOfDefault"],"value":127,"values":["Nat","Even'","Eq.refl","HAdd.hAdd","instHAdd","instAddNat","OfNat.ofNat","instOfNatNat","SizeOf.sizeOf","instSizeOfNat","instSizeOfDefault"]}
+D	{"aux":false,"axioms":[],"doc":"","from":5,"kind":"theorem","levels":0,"name":"dead","sig":"dead : 1 = 1","to":5,"type":129,"types":["Eq","Nat","OfNat.ofNat","instOfNatNat"],"value":132,"values":["rfl","Nat","OfNat.ofNat","instOfNatNat"]}
+D	{"aux":true,"axioms":[],"doc":"","from":0,"kind":"def","levels":0,"name":"P._sizeOf_1","sig":"P._sizeOf_1 (t : P) : Nat","to":0,"type":133,"types":["P","Nat"],"value":141,"values":["P","P.rec","Nat","Even'","HAdd.hAdd","instHAdd","instAddNat","OfNat.ofNat","instOfNatNat","SizeOf.sizeOf","instSizeOfNat","instSizeOfDefault"]}
+D	{"aux":false,"axioms":[],"doc":"","from":8,"kind":"theorem","levels":0,"name":"P.h","sig":"P.h (self : P) : Even' self.x","to":8,"type":145,"types":["P","Even'","P.x"],"value":147,"values":["P"]}
+D	{"aux":true,"axioms":[],"doc":"","from":0,"kind":"def","levels":0,"name":"P.mk._flat_ctor","sig":"P.mk._flat_ctor (x : Nat) (h : Even' x) : P","to":0,"type":149,"types":["Nat","Even'","P"],"value":151,"values":["Nat","Even'","P.mk"]}
+D	{"aux":false,"axioms":[],"doc":"","from":6,"kind":"def","levels":1,"name":"P.mk.noConfusion","sig":"P.mk.noConfusion.{u} {P : Sort u} {x : Nat} {h : Even' x} {x' : Nat} {h' : Even' x'}\n  (eq : { x := x, h := h } = { x := x', h := h' }) (k : x = x' → P) : P","to":6,"type":165,"types":["Nat","Even'","Eq","P","P.mk"],"value":184,"values":["Nat","Even'","Eq","P","P.mk","id","P.noConfusion"]}
+D	{"aux":false,"axioms":["propext","Quot.sound"],"doc":"","from":10,"kind":"theorem","levels":0,"name":"goal","sig":"goal (a b : Nat) (ha : Even' a) (hb : Even' b) : Even' (a + b)","to":13,"type":191,"types":["Nat","Even'","HAdd.hAdd","instHAdd","instAddNat"],"value":309,"values":["Nat","Even'","Exists.casesOn","Eq","HMul.hMul","instHMul","instMulNat","OfNat.ofNat","instOfNatNat","HAdd.hAdd","instHAdd","instAddNat","Eq.ndrec","a2","Exists.intro","Decidable.byContradiction","instDecidableEqNat","Not","goal._proof_1_1","Eq.symm"]}
+D	{"aux":false,"axioms":[],"doc":"","from":6,"kind":"def","levels":1,"name":"P.recOn","sig":"P.recOn.{u} {motive : P → Sort u} (t : P)\n  (mk : (x : Nat) → (h : Even' x) → motive { x := x, h := h }) : motive t","to":8,"type":20,"types":["P","Nat","Even'","P.mk"],"value":314,"values":["P","Nat","Even'","P.mk","P.rec"]}
+D	{"aux":true,"axioms":["propext"],"doc":"","from":0,"kind":"theorem","levels":0,"name":"P.mk.injEq","sig":"P.mk.injEq (x : Nat) (h : Even' x) (x✝ : Nat) (h✝ : Even' x✝) :\n  ({ x := x, h := h } = { x := x✝, h := h✝ }) = (x = x✝)","to":0,"type":324,"types":["Nat","Even'","Eq","P","P.mk"],"value":354,"values":["Nat","Even'","Eq.propIntro","Eq","P","P.mk","P.mk.inj","Eq.ndrec","Eq.refl"]}
+D	{"aux":false,"axioms":[],"doc":"","from":7,"kind":"def","levels":0,"name":"P.x","sig":"P.x (self : P) : Nat","to":7,"type":133,"types":["P","Nat"],"value":356,"values":["P"]}
+D	{"aux":true,"axioms":[],"doc":"","from":0,"kind":"theorem","levels":0,"name":"P.mk.inj","sig":"P.mk.inj {x : Nat} {h : Even' x} {x✝ : Nat} {h✝ : Even' x✝} :\n  { x := x, h := h } = { x := x✝, h := h✝ } → x = x✝","to":0,"type":361,"types":["Nat","Even'","Eq","P","P.mk"],"value":375,"values":["Nat","Even'","Eq","P","P.mk","P.mk.noConfusion"]}
+D	{"aux":false,"axioms":[],"doc":"","from":3,"kind":"theorem","levels":0,"name":"a1","sig":"a1 (n : Nat) : Even' (2 * n)","to":3,"type":377,"types":["Nat","Even'","HMul.hMul","instHMul","instMulNat","OfNat.ofNat","instOfNatNat"],"value":385,"values":["Nat","Exists.intro","Eq","HMul.hMul","instHMul","instMulNat","OfNat.ofNat","instOfNatNat","rfl"]}
+D	{"aux":false,"axioms":[],"doc":"Even number. ","from":1,"kind":"def","levels":0,"name":"Even'","sig":"Even' (n : Nat) : Prop","to":2,"type":386,"types":["Nat"],"value":392,"values":["Nat","Exists","Eq","HMul.hMul","instHMul","instMulNat","OfNat.ofNat","instOfNatNat"]}
+D	{"aux":false,"axioms":["sorryAx"],"doc":"","from":9,"kind":"theorem","levels":0,"name":"hole","sig":"hole (n : Nat) : n = n + 0","to":9,"type":396,"types":["Nat","Eq","HAdd.hAdd","instHAdd","instAddNat","OfNat.ofNat","instOfNatNat"],"value":463,"values":["Nat","sorryAx","Lean.Name","Eq","HAdd.hAdd","instHAdd","instAddNat","OfNat.ofNat","instOfNatNat","Bool.false","Lean.Name.num","Lean.Name.str","Lean.Name.anonymous"]}
+D	{"aux":false,"axioms":[],"doc":"","from":6,"kind":"ctor","levels":0,"name":"P.mk","sig":"P.mk (x : Nat) (h : Even' x) : P","to":6,"type":149,"types":["Nat","Even'","P"],"value":null,"values":[]}
+D	{"aux":true,"axioms":[],"doc":"","from":0,"kind":"def","levels":1,"name":"P.noConfusionType","sig":"P.noConfusionType.{u} (P : Sort u) (t t' : _root_.P) : Sort u","to":0,"type":465,"types":["P"],"value":482,"values":["P","P.casesOn","Nat","Even'","Eq"]}
+D	{"aux":true,"axioms":[],"doc":"","from":0,"kind":"def","levels":0,"name":"P.ctorIdx","sig":"P.ctorIdx : P → Nat","to":0,"type":133,"types":["P","Nat"],"value":483,"values":["P"]}
+D	{"aux":true,"axioms":[],"doc":"","from":0,"kind":"instance","levels":0,"name":"P._sizeOf_inst","sig":"P._sizeOf_inst : SizeOf P","to":0,"type":485,"types":["SizeOf","P"],"value":491,"values":["SizeOf.mk","P","P._sizeOf_1"]}
+D	{"aux":false,"axioms":[],"doc":"","from":4,"kind":"theorem","levels":0,"name":"a2","sig":"a2 (m : Nat) : Even' (2 * m)","to":4,"type":377,"types":["Nat","Even'","HMul.hMul","instHMul","instMulNat","OfNat.ofNat","instOfNatNat"],"value":494,"values":["Nat","a1"]}
+D	{"aux":true,"axioms":["propext","Quot.sound"],"doc":"","from":0,"kind":"theorem","levels":0,"name":"goal._proof_1_1","sig":"goal._proof_1_1 (k l : Nat) : ¬2 * k + 2 * l = 2 * (k + l) → False","to":0,"type":505,"types":["Nat","Not","Eq","HAdd.hAdd","instHAdd","instAddNat","HMul.hMul","instHMul","instMulNat","OfNat.ofNat","instOfNatNat","False"],"value":1094,"values":["Nat","Not","Eq","HAdd.hAdd","instHAdd","instAddNat","HMul.hMul","instHMul","instMulNat","OfNat.ofNat","instOfNatNat","Or.elim","LT.lt","instLTNat","GT.gt","False","Nat.lt_or_gt_of_ne","Lean.Omega.Constraint.not_sat'_of_isImpossible","Lean.Omega.Constraint.mk","Option.some","Int","instOfNat","of_decide_eq_true","Bool","Lean.Omega.Constraint.isImpossible","Bool.true","instDecidableEqBool","id","Decidable.decide","Eq.refl","List.cons","List.nil","Lean.Omega.Coeffs.ofList","Nat.cast","instNatCastInt","Lean.Omega.tidy_sat","Option.none","Lean.Omega.Constraint.addInequality_sat","Neg.neg","Int.instNegInt","le_of_le_of_eq","HSub.hSub","instHSub","Int.instSub","Int.instAdd","Lean.Omega.LinearCombo.eval","Lean.Omega.LinearCombo","Lean.Omega.LinearCombo.instSub","Lean.Omega.LinearCombo.mk","Int.instLEInt","Int.sub_nonneg_of_le","Int.add_one_le_of_lt","Lean.Omega.Int.ofNat_lt_of_lt","Eq.trans","Lean.Omega.LinearCombo.mul","Lean.Omega.LinearCombo.instAdd","Lean.Omega.Int.sub_congr","Int.instMul","Int.natCast_mul","Lean.Omega.Int.mul_congr","Int.natCast_add","Lean.Omega.LinearCombo.coordinate","Lean.Omega.Int.add_congr","Eq.symm","Lean.Omega.LinearCombo.coordinate_eval_0","Lean.Omega.LinearCombo.coordinate_eval_1","Lean.Omega.LinearCombo.add_eval","Lean.Omega.LinearCombo.mul_eval","Or","Lean.Omega.Coeffs.isZero","instDecidableOr","List.decidableBAll","Int.instDecidableEq","Lean.Omega.LinearCombo.sub_eval"]}
+X	{"doc":"","kind":"theorem","mod":"Init.Omega.LinearCombo","name":"Lean.Omega.LinearCombo.mul_eval","sig":"Lean.Omega.LinearCombo.mul_eval (l₁ l₂ : Omega.LinearCombo) (v : Omega.Coeffs)\n  (w : l₁.coeffs.isZero ∨ l₂.coeffs.isZero) : (l₁.mul l₂).eval v = l₁.eval v * l₂.eval v"}
+X	{"doc":"","kind":"instance","mod":"Init.Prelude","name":"instAddNat","sig":"instAddNat : Add Nat"}
+X	{"doc":"","kind":"instance","mod":"Init.Data.Int.Basic","name":"Int.instSub","sig":"Int.instSub : Sub Int"}
+X	{"doc":"Auxiliary axiom used to implement the `sorry` term and tactic.\n\nThe `sorry` term/tactic expands to `sorryAx _ (synthetic := false)`.\nIt is intended for stubbing-out incomplete parts of a value or proof while still having a syntactically correct skeleton.\nLean will give a warning whenever a declaration uses `sorry`, so you aren't likely to miss it,\nbut you can check if a declaration depends on `sorry` either directly or indirectly by looking for `sorryAx` in the output\nof the `#print axioms my_thm` command.\n\nThe `synthetic` flag is false when a `sorry` is written explicitly by the user, but it is\nset to `true` when a tactic fails to prove a goal, or if there is a type error\nin the expression. A synthetic `sorry` acts like a regular one, except that it\nsuppresses follow-up errors in order to prevent an error from causing a cascade\nof other errors because the desired term was not constructed.\n","kind":"axiom","mod":"Init.Prelude","name":"sorryAx","sig":"sorryAx.{u} (α : Sort u) (synthetic : Bool) : α"}
+X	{"doc":"Equality is transitive: if `a = b` and `b = c` then `a = c`.\n\nBecause this is in the `Eq` namespace, if you have variables or expressions\n`h₁ : a = b` and `h₂ : b = c`, you can use `h₁.trans h₂ : a = c` as shorthand\nfor `Eq.trans h₁ h₂`.\n\nFor more information: [Equality](https://lean-lang.org/theorem_proving_in_lean4/quantifiers_and_equality.html#equality)\n","kind":"theorem","mod":"Init.Prelude","name":"Eq.trans","sig":"Eq.trans.{u} {α : Sort u} {a b c : α} (h₁ : a = b) (h₂ : b = c) : a = c"}
+X	{"doc":"Hierarchical names consist of a sequence of components, each of\nwhich is either a string or numeric, that are written separated by dots (`.`).\n\nHierarchical names are used to name declarations and for creating\nunique identifiers for free variables and metavariables.\n\nYou can create hierarchical names using a backtick:\n```\n`Lean.Meta.whnf\n```\nIt is short for `.str (.str (.str .anonymous \"Lean\") \"Meta\") \"whnf\"`.\n\nYou can use double backticks to request Lean to statically check whether the name\ncorresponds to a Lean declaration in scope.\n```\n``Lean.Meta.whnf\n```\nIf the name is not in scope, Lean will report an error.\n\nThere are two ways to convert a `String` to a `Name`:\n\n 1. `Name.mkSimple` creates a name with a single string component.\n\n 2. `String.toName` first splits the string into its dot-separated\n    components, and then creates a hierarchical name.\n","kind":"inductive","mod":"Init.Prelude","name":"Lean.Name","sig":"Lean.Name : Type"}
+X	{"doc":"","kind":"theorem","mod":"Init.Core","name":"le_of_le_of_eq","sig":"le_of_le_of_eq.{u_1} {α : Type u_1} {a b c : α} [LE α] (h₁ : a ≤ b) (h₂ : b = c) : a ≤ c"}
+X	{"doc":"The Boolean value `false`, not to be confused with the proposition `False`. ","kind":"ctor","mod":"Init.Prelude","name":"Bool.false","sig":"Bool.false : Bool"}
+X	{"doc":"A string name. The name `Lean.Meta.run` is represented as\n```lean\n.str (.str (.str .anonymous \"Lean\") \"Meta\") \"run\"\n```\n","kind":"ctor","mod":"Init.Prelude","name":"Lean.Name.str","sig":"Lean.Name.str (pre : Name) (str : String) : Name"}
+X	{"doc":"Existential introduction. If `a : α` and `h : p a`,\nthen `⟨a, h⟩` is a proof that `∃ x : α, p x`. ","kind":"ctor","mod":"Init.Core","name":"Exists.intro","sig":"Exists.intro.{u} {α : Sort u} {p : α → Prop} (w : α) (h : p w) : Exists p"}
+X	{"doc":"`a * b` computes the product of `a` and `b`.\nThe meaning of this notation is type-dependent. \n\nConventions for notations in identifiers:\n\n * The recommended spelling of `*` in identifiers is `mul`.","kind":"def","mod":"Init.Prelude","name":"HMul.hMul","sig":"HMul.hMul.{u, v, w} {α : Type u} {β : Type v} {γ : outParam (Type w)}\n  [self : HMul α β γ] : α → β → γ"}
+X	{"doc":"`a > b` is an abbreviation for `b < a`. \n\nConventions for notations in identifiers:\n\n * The recommended spelling of `>` in identifiers is `gt`.","kind":"def","mod":"Init.Prelude","name":"GT.gt","sig":"GT.gt.{u} {α : Type u} [LT α] (a b : α) : Prop"}
+X	{"doc":"`Or a b`, or `a ∨ b`, is the disjunction of propositions. There are two\nconstructors for `Or`, called `Or.inl : a → a ∨ b` and `Or.inr : b → a ∨ b`,\nand you can use `match` or `cases` to destruct an `Or` assumption into the\ntwo cases.\n\n\nConventions for notations in identifiers:\n\n * The recommended spelling of `∨` in identifiers is `or`.","kind":"inductive","mod":"Init.Prelude","name":"Or","sig":"Or (a b : Prop) : Prop"}
+X	{"doc":"","kind":"instance","mod":"Init.Data.Int.Basic","name":"Int.instLEInt","sig":"Int.instLEInt : LE Int"}
+X	{"doc":"`a - b` computes the difference of `a` and `b`.\nThe meaning of this notation is type-dependent.\n* For natural numbers, this operator saturates at 0: `a - b = 0` when `a ≤ b`. \n\nConventions for notations in identifiers:\n\n * The recommended spelling of `-` in identifiers is `sub` (when used as a binary operator).","kind":"def","mod":"Init.Prelude","name":"HSub.hSub","sig":"HSub.hSub.{u, v, w} {α : Type u} {β : Type v} {γ : outParam (Type w)}\n  [self : HSub α β γ] : α → β → γ"}
+X	{"doc":"","kind":"theorem","mod":"Init.Omega.Constraint","name":"Lean.Omega.tidy_sat","sig":"Lean.Omega.tidy_sat {s : Omega.Constraint} {x v : Omega.Coeffs}\n  (w : s.sat' x v = true) :\n  (Omega.tidyConstraint s x).sat' (Omega.tidyCoeffs s x) v = true"}
+X	{"doc":"Equality is symmetric: if `a = b` then `b = a`.\n\nBecause this is in the `Eq` namespace, if you have a variable `h : a = b`,\n`h.symm` can be used as shorthand for `Eq.symm h` as a proof of `b = a`.\n\nFor more information: [Equality](https://lean-lang.org/theorem_proving_in_lean4/quantifiers_and_equality.html#equality)\n","kind":"theorem","mod":"Init.Prelude","name":"Eq.symm","sig":"Eq.symm.{u} {α : Sort u} {a b : α} (h : a = b) : b = a"}
+X	{"doc":"","kind":"theorem","mod":"Init.Omega.LinearCombo","name":"Lean.Omega.LinearCombo.add_eval","sig":"Lean.Omega.LinearCombo.add_eval (l₁ l₂ : Omega.LinearCombo) (v : Omega.Coeffs) :\n  (l₁ + l₂).eval v = l₁.eval v + l₂.eval v"}
+X	{"doc":"","kind":"theorem","mod":"Init.Data.Int.Order","name":"Int.add_one_le_of_lt","sig":"Int.add_one_le_of_lt {a b : Int} (H : a < b) : a + 1 ≤ b"}
+X	{"doc":"Non-dependent recursor for the equality type. ","kind":"def","mod":"Init.Prelude","name":"Eq.ndrec","sig":"Eq.ndrec.{u1, u2} {α : Sort u2} {a : α} {motive : α → Sort u1} (m : motive a) {b : α}\n  (h : a = b) : motive b"}
+X	{"doc":"The list whose first element is `head`, where `tail` is the rest of the list.\nUsually written `head :: tail`.\n\n\nConventions for notations in identifiers:\n\n * The recommended spelling of `::` in identifiers is `cons`.\n\n * The recommended spelling of `[a]` in identifiers is `singleton`.","kind":"ctor","mod":"Init.Prelude","name":"List.cons","sig":"List.cons.{u} {α : Type u} (head : α) (tail : List α) : List α"}
+X	{"doc":"The Boolean value `true`, not to be confused with the proposition `True`. ","kind":"ctor","mod":"Init.Prelude","name":"Bool.true","sig":"Bool.true : Bool"}
+X	{"doc":"","kind":"instance","mod":"Init.Data.List.Basic","name":"List.decidableBAll","sig":"List.decidableBAll.{u} {α : Type u} (p : α → Prop) [DecidablePred p] (l : List α) :\n  Decidable (∀ (x : α), x ∈ l → p x)"}
+X	{"doc":"`rfl : a = a` is the unique constructor of the equality type. This is the\nsame as `Eq.refl` except that it takes `a` implicitly instead of explicitly.\n\nThis is a more powerful theorem than it may appear at first, because although\nthe statement of the theorem is `a = a`, Lean will allow anything that is\ndefinitionally equal to that type. So, for instance, `2 + 2 = 4` is proven in\nLean by `rfl`, because both sides are the same up to definitional equality.\n","kind":"def","mod":"Init.Prelude","name":"rfl","sig":"rfl.{u} {α : Sort u} {a : α} : a = a"}
+X	{"doc":"","kind":"instance","mod":"Init.Prelude","name":"instLTNat","sig":"instLTNat : LT Nat"}
+X	{"doc":"Existential quantification. If `p : α → Prop` is a predicate, then `∃ x : α, p x`\nasserts that there is some `x` of type `α` such that `p x` holds.\nTo create an existential proof, use the `exists` tactic,\nor the anonymous constructor notation `⟨x, h⟩`.\nTo unpack an existential, use `cases h` where `h` is a proof of `∃ x : α, p x`,\nor `let ⟨x, hx⟩ := h`.\n\nBecause Lean has proof irrelevance, any two proofs of an existential are\ndefinitionally equal. One consequence of this is that it is impossible to recover the\nwitness of an existential from the mere fact of its existence.\nFor example, the following does not compile:\n```\nexample (h : ∃ x : Nat, x = x) : Nat :=\n  let ⟨x, _⟩ := h  -- fail, because the goal is `Nat : Type`\n  x\n```\nThe error message `recursor 'Exists.casesOn' can only eliminate into Prop` means\nthat this only works when the current goal is another proposition:\n```\nexample (h : ∃ x : Nat, x = x) : True :=\n  let ⟨x, _⟩ := h  -- ok, because the goal is `True : Prop`\n  trivial\n```\n","kind":"inductive","mod":"Init.Core","name":"Exists","sig":"Exists.{u} {α : Sort u} (p : α → Prop) : Prop"}
+X	{"doc":"`-a` computes the negative or opposite of `a`.\nThe meaning of this notation is type-dependent. \n\nConventions for notations in identifiers:\n\n * The recommended spelling of `-` in identifiers is `neg` (when used as a unary operator).","kind":"def","mod":"Init.Prelude","name":"Neg.neg","sig":"Neg.neg.{u} {α : Type u} [self : Neg α] : α → α"}
+X	{"doc":"","kind":"theorem","mod":"Init.Omega.Constraint","name":"Lean.Omega.Constraint.addInequality_sat","sig":"Lean.Omega.Constraint.addInequality_sat {c : Int} {x y : Omega.Coeffs}\n  (w : c + x.dot y ≥ 0) :\n  { lowerBound := some (-c), upperBound := none }.sat' x y = true"}
+X	{"doc":"The `i`-th coordinate function. ","kind":"def","mod":"Init.Omega.LinearCombo","name":"Lean.Omega.LinearCombo.coordinate","sig":"Lean.Omega.LinearCombo.coordinate (i : Nat) : Omega.LinearCombo"}
+X	{"doc":"`SizeOf` is a typeclass automatically derived for every inductive type,\nwhich equips the type with a \"size\" function to `Nat`.\nThe default instance defines each constructor to be `1` plus the sum of the\nsizes of all the constructor fields.\n\nThis is used for proofs by well-founded induction, since every field of the\nconstructor has a smaller size than the constructor itself,\nand in many cases this will suffice to do the proof that a recursive function\nis only called on smaller values.\nIf the default proof strategy fails, it is recommended to supply a custom\nsize measure using the `termination_by` argument on the function definition.\n","kind":"class","mod":"Init.SizeOf","name":"SizeOf","sig":"SizeOf.{u} (α : Sort u) : Sort (max 1 u)"}
+X	{"doc":"","kind":"instance","mod":"Init.Data.Int.Basic","name":"Int.instNegInt","sig":"Int.instNegInt : Neg Int"}
+X	{"doc":"","kind":"def","mod":"Init.Core","name":"Exists.casesOn","sig":"Exists.casesOn.{u} {α : Sort u} {p : α → Prop} {motive : Exists p → Prop} (t : Exists p)\n  (intro : ∀ (w : α) (h : p w), motive ⋯) : motive t"}
+X	{"doc":"","kind":"instance","mod":"Init.Prelude","name":"instDecidableEqBool","sig":"instDecidableEqBool : DecidableEq Bool"}
+X	{"doc":"","kind":"theorem","mod":"Init.Core","name":"Decidable.byContradiction","sig":"Decidable.byContradiction {p : Prop} [dec : Decidable p] (h : ¬p → False) : p"}
+X	{"doc":"The natural numbers, starting at zero.\n\nThis type is special-cased by both the kernel and the compiler, and overridden with an efficient\nimplementation. Both use a fast arbitrary-precision arithmetic library (usually\n[GMP](https://gmplib.org/)); at runtime, `Nat` values that are sufficiently small are unboxed.\n","kind":"inductive","mod":"Init.Prelude","name":"Nat","sig":"Nat : Type"}
+X	{"doc":"","kind":"instance","mod":"Init.Data.Int.Basic","name":"instOfNat","sig":"instOfNat {n : Nat} : OfNat Int n"}
+X	{"doc":"`Eq.refl a : a = a` is reflexivity, the unique constructor of the\nequality type. See also `rfl`, which is usually used instead. ","kind":"ctor","mod":"Init.Prelude","name":"Eq.refl","sig":"Eq.refl.{u_1} {α : Sort u_1} (a : α) : a = a"}
+X	{"doc":"The identity function. `id` takes an implicit argument `α : Sort u`\n(a type in any universe), and an argument `a : α`, and returns `a`.\n\nAlthough this may look like a useless function, one application of the identity\nfunction is to explicitly put a type on an expression. If `e` has type `T`,\nand `T'` is definitionally equal to `T`, then `@id T' e` typechecks, and Lean\nknows that this expression has type `T'` rather than `T`. This can make a\ndifference for typeclass inference, since `T` and `T'` may have different\ntypeclass instances on them. `show T' from e` is sugar for an `@id T' e`\nexpression.\n","kind":"def","mod":"Init.Prelude","name":"id","sig":"id.{u} {α : Sort u} (a : α) : α"}
+X	{"doc":"","kind":"theorem","mod":"Init.Data.Int.Lemmas","name":"Int.natCast_mul","sig":"Int.natCast_mul (n m : Nat) : ↑(n * m) = ↑n * ↑m"}
+X	{"doc":"","kind":"instance","mod":"Init.Prelude","name":"instHMul","sig":"instHMul.{u_1} {α : Type u_1} [Mul α] : HMul α α α"}
+X	{"doc":"","kind":"theorem","mod":"Init.Omega.Int","name":"Lean.Omega.Int.sub_congr","sig":"Lean.Omega.Int.sub_congr {a b c d : Int} (h₁ : a = b) (h₂ : c = d) : a - c = b - d"}
+X	{"doc":"","kind":"instance","mod":"Init.Omega.LinearCombo","name":"Lean.Omega.LinearCombo.instAdd","sig":"Lean.Omega.LinearCombo.instAdd : Add Omega.LinearCombo"}
+X	{"doc":"Proof by cases on an `Or`. If `a ∨ b`, and both `a` and `b` imply\nproposition `c`, then `c` is true.\n","kind":"theorem","mod":"Init.Prelude","name":"Or.elim","sig":"Or.elim {a b c : Prop} (h : a ∨ b) (left : a → c) (right : b → c) : c"}
+X	{"doc":"The canonical homomorphism `Nat → R`. In most use cases, the target type will have a (semi)ring\nstructure, and this homomorphism should be a (semi)ring homomorphism.\n\n`NatCast` and `IntCast` exist to allow different libraries with their own types that can be notated\nas natural numbers to have consistent `simp` normal forms without needing to create coercion\nsimplification sets that are aware of all combinations. Libraries should make it easy to work with\n`NatCast` where possible. For instance, in Mathlib there will be such a homomorphism (and thus a\n`NatCast R` instance) whenever `R` is an additive monoid with a `1`.\n\nThe prototypical example is `Int.ofNat`.\n","kind":"def","mod":"Init.Data.Cast","name":"Nat.cast","sig":"Nat.cast.{u} {R : Type u} [NatCast R] : Nat → R"}
+X	{"doc":"The \"anonymous\" name. ","kind":"ctor","mod":"Init.Prelude","name":"Lean.Name.anonymous","sig":"Lean.Name.anonymous : Name"}
+X	{"doc":"The Boolean values, `true` and `false`.\n\nLogically speaking, this is equivalent to `Prop` (the type of propositions). The distinction is\npublic important for programming: both propositions and their proofs are erased in the code generator,\nwhile `Bool` corresponds to the Boolean type in most programming languages and carries precisely one\nbit of run-time information.\n","kind":"inductive","mod":"Init.Prelude","name":"Bool","sig":"Bool : Type"}
+X	{"doc":"","kind":"theorem","mod":"Init.Omega.LinearCombo","name":"Lean.Omega.LinearCombo.coordinate_eval_0","sig":"Lean.Omega.LinearCombo.coordinate_eval_0 {a0 : Int} {t : List Int} :\n  (Omega.LinearCombo.coordinate 0).eval (Omega.Coeffs.ofList (a0 :: t)) = a0"}
+X	{"doc":"Some value of type `α`. ","kind":"ctor","mod":"Init.Prelude","name":"Option.some","sig":"Option.some.{u} {α : Type u} (val : α) : Option α"}
+X	{"doc":"Converts a decidable proposition into a `Bool`.\n\nIf `p : Prop` is decidable, then `decide p : Bool` is the Boolean value\nthat is `true` if `p` is true and `false` if `p` is false.\n","kind":"def","mod":"Init.Prelude","name":"Decidable.decide","sig":"Decidable.decide (p : Prop) [self : Decidable p] : Bool"}
+X	{"doc":"","kind":"instance","mod":"Init.Data.Int.Basic","name":"Int.instMul","sig":"Int.instMul : Mul Int"}
+X	{"doc":"","kind":"ctor","mod":"Init.Omega.LinearCombo","name":"Lean.Omega.LinearCombo.mk","sig":"Lean.Omega.LinearCombo.mk (const : Int) (coeffs : Omega.Coeffs) : Omega.LinearCombo"}
+X	{"doc":"","kind":"theorem","mod":"Init.Data.Nat.Basic","name":"Nat.lt_or_gt_of_ne","sig":"Nat.lt_or_gt_of_ne {a b : Nat} (ne : a ≠ b) : a < b ∨ a > b"}
+X	{"doc":"","kind":"theorem","mod":"Init.Omega.Int","name":"Lean.Omega.Int.mul_congr","sig":"Lean.Omega.Int.mul_congr {a b c d : Int} (h₁ : a = b) (h₂ : c = d) : a * c = b * d"}
+X	{"doc":"","kind":"instance","mod":"Init.Omega.LinearCombo","name":"Lean.Omega.LinearCombo.instSub","sig":"Lean.Omega.LinearCombo.instSub : Sub Omega.LinearCombo"}
+X	{"doc":"","kind":"theorem","mod":"Init.Core","name":"Eq.propIntro","sig":"Eq.propIntro {a b : Prop} (h₁ : a → b) (h₂ : b → a) : a = b"}
+X	{"doc":"Identity, turning `List Int` into `Coeffs`. ","kind":"def","mod":"Init.Omega.Coeffs","name":"Lean.Omega.Coeffs.ofList","sig":"Lean.Omega.Coeffs.ofList (xs : List Int) : Omega.Coeffs"}
+X	{"doc":"","kind":"instance","mod":"Init.Prelude","name":"instOfNatNat","sig":"instOfNatNat (n : Nat) : OfNat Nat n"}
+X	{"doc":"","kind":"instance","mod":"Init.SizeOf","name":"instSizeOfNat","sig":"instSizeOfNat : SizeOf Nat"}
+X	{"doc":"Decides whether two integers are equal. Usually accessed via the `DecidableEq Int` instance.\n\nThis function is overridden by the compiler with an efficient implementation. This definition is the\nlogical model.\n\nExamples:\n* `show (7 : Int) = (3 : Int) + (4 : Int) by decide`\n* `if (6 : Int) = (3 : Int) * (2 : Int) then \"yes\" else \"no\" = \"yes\"`\n* `(¬ (6 : Int) = (3 : Int)) = true`\n","kind":"instance","mod":"Init.Data.Int.Basic","name":"Int.instDecidableEq","sig":"Int.instDecidableEq : DecidableEq Int"}
+X	{"doc":"","kind":"instance","mod":"Init.Data.Int.Basic","name":"Int.instAdd","sig":"Int.instAdd : Add Int"}
+X	{"doc":"","kind":"instance","mod":"Init.Prelude","name":"instMulNat","sig":"instMulNat : Mul Nat"}
+X	{"doc":"The equality relation. It has one introduction rule, `Eq.refl`.\nWe use `a = b` as notation for `Eq a b`.\nA fundamental property of equality is that it is an equivalence relation.\n```\nvariable (α : Type) (a b c d : α)\nvariable (hab : a = b) (hcb : c = b) (hcd : c = d)\n\nexample : a = d :=\n  Eq.trans (Eq.trans hab (Eq.symm hcb)) hcd\n```\nEquality is much more than an equivalence relation, however. It has the important property that every assertion\nrespects the equivalence, in the sense that we can substitute equal expressions without changing the truth value.\nThat is, given `h1 : a = b` and `h2 : p a`, we can construct a proof for `p b` using substitution: `Eq.subst h1 h2`.\nExample:\n```\nexample (α : Type) (a b : α) (p : α → Prop)\n        (h1 : a = b) (h2 : p a) : p b :=\n  Eq.subst h1 h2\n\nexample (α : Type) (a b : α) (p : α → Prop)\n    (h1 : a = b) (h2 : p a) : p b :=\n  h1 ▸ h2\n```\nThe triangle in the second presentation is a macro built on top of `Eq.subst` and `Eq.symm`, and you can enter it by typing `\\t`.\nFor more information: [Equality](https://lean-lang.org/theorem_proving_in_lean4/quantifiers_and_equality.html#equality)\n\n\nConventions for notations in identifiers:\n\n * The recommended spelling of `=` in identifiers is `eq`.","kind":"inductive","mod":"Init.Prelude","name":"Eq","sig":"Eq.{u_1} {α : Sort u_1} : α → α → Prop"}
+X	{"doc":"","kind":"theorem","mod":"Init.Omega.Constraint","name":"Lean.Omega.Constraint.not_sat'_of_isImpossible","sig":"Lean.Omega.Constraint.not_sat'_of_isImpossible {c : Omega.Constraint}\n  (h : c.isImpossible = true) {x y : Omega.Coeffs} : ¬c.sat' x y = true"}
+X	{"doc":"","kind":"instance","mod":"Init.Prelude","name":"instDecidableOr","sig":"instDecidableOr {p q : Prop} [dp : Decidable p] [dq : Decidable q] : Decidable (p ∨ q)"}
+X	{"doc":"","kind":"ctor","mod":"Init.SizeOf","name":"SizeOf.mk","sig":"SizeOf.mk.{u} {α : Sort u} (sizeOf : α → Nat) : SizeOf α"}
+X	{"doc":"","kind":"instance","mod":"Init.Data.Int.Basic","name":"instNatCastInt","sig":"instNatCastInt : NatCast Int"}
+X	{"doc":"","kind":"theorem","mod":"Init.Prelude","name":"of_decide_eq_true","sig":"of_decide_eq_true {p : Prop} [inst : Decidable p] : decide p = true → p"}
+X	{"doc":"The empty list, usually written `[]`. \n\nConventions for notations in identifiers:\n\n * The recommended spelling of `[]` in identifiers is `nil`.","kind":"ctor","mod":"Init.Prelude","name":"List.nil","sig":"List.nil.{u} {α : Type u} : List α"}
+X	{"doc":"`Not p`, or `¬p`, is the negation of `p`. It is defined to be `p → False`,\nso if your goal is `¬p` you can use `intro h` to turn the goal into\n`h : p ⊢ False`, and if you have `hn : ¬p` and `h : p` then `hn h : False`\nand `(hn h).elim` will prove anything.\nFor more information: [Propositional Logic](https://lean-lang.org/theorem_proving_in_lean4/propositions_and_proofs.html#propositional-logic)\n\n\nConventions for notations in identifiers:\n\n * The recommended spelling of `¬` in identifiers is `not`.","kind":"def","mod":"Init.Prelude","name":"Not","sig":"Not (a : Prop) : Prop"}
+X	{"doc":"","kind":"instance","mod":"Init.Prelude","name":"instHAdd","sig":"instHAdd.{u_1} {α : Type u_1} [Add α] : HAdd α α α"}
+X	{"doc":"Internal representation of a linear combination of atoms, and a constant term. ","kind":"structure","mod":"Init.Omega.LinearCombo","name":"Lean.Omega.LinearCombo","sig":"Lean.Omega.LinearCombo : Type"}
+X	{"doc":"","kind":"theorem","mod":"Init.Omega.Int","name":"Lean.Omega.Int.add_congr","sig":"Lean.Omega.Int.add_congr {a b c d : Int} (h₁ : a = b) (h₂ : c = d) : a + c = b + d"}
+X	{"doc":"Check if a constraint is unsatisfiable. ","kind":"def","mod":"Init.Omega.Constraint","name":"Lean.Omega.Constraint.isImpossible","sig":"Lean.Omega.Constraint.isImpossible : Omega.Constraint → Bool"}
+X	{"doc":"","kind":"theorem","mod":"Init.Data.Int.Order","name":"Int.sub_nonneg_of_le","sig":"Int.sub_nonneg_of_le {a b : Int} (h : b ≤ a) : 0 ≤ a - b"}
+X	{"doc":"The `OfNat.ofNat` function is automatically inserted by the parser when\nthe user writes a numeric literal like `1 : α`. Implementations of this\ntypeclass can therefore customize the behavior of `n : α` based on `n` and\n`α`. ","kind":"def","mod":"Init.Prelude","name":"OfNat.ofNat","sig":"OfNat.ofNat.{u} {α : Type u} (x✝ : Nat) [self : OfNat α x✝] : α"}
+X	{"doc":"The integers.\n\nThis type is special-cased by the compiler and overridden with an efficient implementation. The\nruntime has a special representation for `Int` that stores “small” signed numbers directly, while\nlarger numbers use a fast arbitrary-precision arithmetic library (usually\n[GMP](https://gmplib.org/)). A “small number” is an integer that can be encoded with one fewer bits\nthan the platform's pointer size (i.e. 63 bits on 64-bit architectures and 31 bits on 32-bit\narchitectures).\n","kind":"inductive","mod":"Init.Data.Int.Basic","name":"Int","sig":"Int : Type"}
+X	{"doc":"","kind":"theorem","mod":"Init.Omega.LinearCombo","name":"Lean.Omega.LinearCombo.coordinate_eval_1","sig":"Lean.Omega.LinearCombo.coordinate_eval_1 {a0 a1 : Int} {t : List Int} :\n  (Omega.LinearCombo.coordinate 1).eval (Omega.Coeffs.ofList (a0 :: a1 :: t)) = a1"}
+X	{"doc":"`a + b` computes the sum of `a` and `b`.\nThe meaning of this notation is type-dependent. \n\nConventions for notations in identifiers:\n\n * The recommended spelling of `+` in identifiers is `add`.","kind":"def","mod":"Init.Prelude","name":"HAdd.hAdd","sig":"HAdd.hAdd.{u, v, w} {α : Type u} {β : Type v} {γ : outParam (Type w)}\n  [self : HAdd α β γ] : α → β → γ"}
+X	{"doc":"The less-than relation: `x < y` \n\nConventions for notations in identifiers:\n\n * The recommended spelling of `<` in identifiers is `lt`.","kind":"def","mod":"Init.Prelude","name":"LT.lt","sig":"LT.lt.{u} {α : Type u} [self : LT α] : α → α → Prop"}
+X	{"doc":"Multiplication of two linear combinations.\nThis is useful only if at least one of the linear combinations is constant,\nand otherwise should be considered as a junk value.\n","kind":"def","mod":"Init.Omega.LinearCombo","name":"Lean.Omega.LinearCombo.mul","sig":"Lean.Omega.LinearCombo.mul (l₁ l₂ : Omega.LinearCombo) : Omega.LinearCombo"}
+X	{"doc":"The \"size\" of an element, a natural number which decreases on fields of\neach inductive type. ","kind":"def","mod":"Init.SizeOf","name":"SizeOf.sizeOf","sig":"SizeOf.sizeOf.{u} {α : Sort u} [self : SizeOf α] : α → Nat"}
+X	{"doc":"","kind":"theorem","mod":"Init.Omega.LinearCombo","name":"Lean.Omega.LinearCombo.sub_eval","sig":"Lean.Omega.LinearCombo.sub_eval (l₁ l₂ : Omega.LinearCombo) (v : Omega.Coeffs) :\n  (l₁ - l₂).eval v = l₁.eval v - l₂.eval v"}
+X	{"doc":"","kind":"theorem","mod":"Init.Omega.Int","name":"Lean.Omega.Int.ofNat_lt_of_lt","sig":"Lean.Omega.Int.ofNat_lt_of_lt {x y : Nat} (h : x < y) : ↑x < ↑y"}
+X	{"doc":"No value. ","kind":"ctor","mod":"Init.Prelude","name":"Option.none","sig":"Option.none.{u} {α : Type u} : Option α"}
+X	{"doc":"Are the coefficients all zero? ","kind":"def","mod":"Init.Omega.Coeffs","name":"Lean.Omega.Coeffs.isZero","sig":"Lean.Omega.Coeffs.isZero (xs : Omega.Coeffs) : Prop"}
+X	{"doc":"","kind":"theorem","mod":"Init.Data.Int.Lemmas","name":"Int.natCast_add","sig":"Int.natCast_add (n m : Nat) : ↑(n + m) = ↑n + ↑m"}
+X	{"doc":"","kind":"instance","mod":"Init.Prelude","name":"instDecidableEqNat","sig":"instDecidableEqNat : DecidableEq Nat"}
+X	{"doc":"Every type `α` has a low priority default `SizeOf` instance that just returns `0`\nfor every element of `α`.\n","kind":"instance","mod":"Init.SizeOf","name":"instSizeOfDefault","sig":"instSizeOfDefault.{u} (α : Sort u) : SizeOf α"}
+X	{"doc":"`False` is the empty proposition. Thus, it has no introduction rules.\nIt represents a contradiction. `False` elimination rule, `False.rec`,\nexpresses the fact that anything follows from a contradiction.\nThis rule is sometimes called ex falso (short for ex falso sequitur quodlibet),\nor the principle of explosion.\nFor more information: [Propositional Logic](https://lean-lang.org/theorem_proving_in_lean4/propositions_and_proofs.html#propositional-logic)\n","kind":"inductive","mod":"Init.Prelude","name":"False","sig":"False : Prop"}
+X	{"doc":"Evaluate a linear combination `⟨r, [c_1, …, c_k]⟩` at values `[v_1, …, v_k]` to obtain\n`r + (c_1 * x_1 + (c_2 * x_2 + ... (c_k * x_k + 0))))`.\n","kind":"def","mod":"Init.Omega.LinearCombo","name":"Lean.Omega.LinearCombo.eval","sig":"Lean.Omega.LinearCombo.eval (lc : Omega.LinearCombo) (values : Omega.Coeffs) : Int"}
+X	{"doc":"","kind":"ctor","mod":"Init.Omega.Constraint","name":"Lean.Omega.Constraint.mk","sig":"Lean.Omega.Constraint.mk (lowerBound : Omega.LowerBound)\n  (upperBound : Omega.UpperBound) : Omega.Constraint"}
+X	{"doc":"A numerical name. This kind of name is used, for example, to create hierarchical names for\nfree variables and metavariables. The identifier `_uniq.231` is represented as\n```lean\n.num (.str .anonymous \"_uniq\") 231\n```\n","kind":"ctor","mod":"Init.Prelude","name":"Lean.Name.num","sig":"Lean.Name.num (pre : Name) (i : Nat) : Name"}
+X	{"doc":"","kind":"instance","mod":"Init.Prelude","name":"instHSub","sig":"instHSub.{u_1} {α : Type u_1} [Sub α] : HSub α α α"}

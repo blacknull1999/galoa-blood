@@ -1,0 +1,661 @@
+namespace galoa.engine.graph
+
+@derive(Eq, Hash)
+pub struct Exp {
+    pub tag: u8
+    pub a: u32 = 0
+    pub b: u32 = 0
+    pub c: u32 = 0
+    pub s: str = ""
+    pub t: str = ""
+}
+
+pub struct Decl {
+    pub name: str
+    pub kind: str
+    pub sig: str
+    pub doc: str
+    pub aux: bool
+    pub from: u64
+    pub to: u64
+    pub levels: u64
+    pub ty: u32
+    pub val: Option<u32>
+    pub types: Vec<str>
+    pub values: Vec<str>
+    pub axioms: Vec<str>
+}
+
+@derive(Eq)
+pub struct Ext {
+    pub name: str
+    pub kind: str
+    pub module: str
+    pub sig: str
+    pub doc: str
+}
+
+pub struct Raw {
+    pub exps: Vec<Exp>
+    pub decls: Vec<Decl>
+    pub ext: Vec<Ext>
+}
+
+@derive(Copy, Eq)
+pub enum State { Proven, Waiting, Open }
+
+@derive(Eq)
+pub struct Node {
+    pub name: str = ""
+    pub kind: str = ""
+    pub sig: str = ""
+    pub doc: str = ""
+    pub code: str = ""
+    pub from: u64 = 0
+    pub to: u64 = 0
+    pub state: State = .Proven
+    pub says: Vec<u64> = []
+    pub uses: Vec<u64> = []
+    pub far: Vec<u64> = []
+    pub used: bool = false
+    pub depth: u64 = 0
+    pub cluster: u64 = 0
+    pub same: Option<u64> = .None
+    pub gate: Option<u64> = .None
+}
+
+@derive(Eq)
+pub struct Graph {
+    pub nodes: Vec<Node> = []
+    pub ext: Vec<Ext> = []
+    pub goal: Option<u64> = .None
+    pub axioms: Vec<str> = []
+    pub clusters: Vec<(u64, u64)> = []
+}
+
+pub fn sound(a: str) -> bool { a == "propext" || a == "Classical.choice" || a == "Quot.sound" }
+
+pub fn short(n: str) -> str {
+    let .Some(r) = galoa.engine.util.strip(n, "_private.") else { return n.clone() }
+    match porism.text.split_once(r, ".0.") {
+        .Some(p) => p.1.clone()
+        .None => n.clone()
+    }
+}
+
+priv fn number(f: Vec<str>, i: u64) -> Option<u32> {
+    if i >= f.len() { return .None }
+    let n: Option<u64> = try std.num.parse_u64(f[i])
+    let .Some(x) = n else { return .None }
+    if x > 0xffffffff { .None } else { .Some(x.to_u32()) }
+}
+
+priv fn known(f: Vec<str>, i: u64, most: u64) -> Option<u32> {
+    let .Some(n) = number(f, i) else { return .None }
+    if n.to_u64() < most { .Some(n) } else { .None }
+}
+
+priv fn expression(f: Vec<str>, most: u64) -> Option<Exp> {
+    let tag = f[0].clone()
+    let word = if f.len() > 1 { f[1].clone() } else { "" }
+    if tag == "B" {
+        let .Some(n) = number(f, 1) else { return .None }
+        return .Some(Exp { tag: 'B', a: n })
+    }
+    if tag == "S" || tag == "N" { return if f.len() > 1 { .Some(Exp { tag: tag.byte(0), s: word }) } else { .None } }
+    if tag == "C" { return if f.len() > 1 { .Some(Exp { tag: 'C', s: word, t: if f.len() > 2 { f[2].clone() } else { "" } }) } else { .None } }
+    if tag == "A" || tag == "L" || tag == "F" || tag == "T" {
+        let .Some(a) = known(f, 1, most) else { return .None }
+        let .Some(b) = known(f, 2, most) else { return .None }
+        if tag != "T" { return .Some(Exp { tag: tag.byte(0), a, b }) }
+        let .Some(c) = known(f, 3, most) else { return .None }
+        return .Some(Exp { tag: 'T', a, b, c })
+    }
+    if tag == "R" { return .Some(Exp { tag: 'R', s: std.text.join(f.slice(1, f.len()), "\t") }) }
+    if tag == "P" {
+        let .Some(n) = number(f, 2) else { return .None }
+        let .Some(b) = known(f, 3, most) else { return .None }
+        return .Some(Exp { tag: 'P', a: n, b, s: word })
+    }
+    .Some(Exp { tag: 'O' })
+}
+
+pub fn read(s: str) -> Option<Raw> {
+    let r = Raw { exps: [], decls: [], ext: [] }
+    for l in std.text.lines(s) {
+        let .Some(p) = porism.text.split_once(l, "\t") else { continue }
+        if p.0 == "E" {
+            let .Some(e) = expression(galoa.engine.util.split(p.1, "\t"), r.exps.len()) else { return .None }
+            r.exps.push(e)
+        } else if p.0 == "D" {
+            let .Some(v) = galoa.engine.json.parse(p.1) else { return .None }
+            let ty = v.f("type") ?? -1.0
+            if ty < 0.0 || ty >= r.exps.len().to_f64() { return .None }
+            let val = v.f("value") ?? -1.0
+            r.decls.push(Decl { name: v.s("name"), kind: v.s("kind"), sig: v.s("sig"), doc: galoa.engine.util.trim(v.s("doc")), aux: v.b("aux"), from: v.u("from"), to: v.u("to"), levels: v.u("levels"), ty: ty.to_u32(), val: if val < 0.0 || val >= r.exps.len().to_f64() { .None } else { .Some(val.to_u32()) }, types: v.get("types").texts(), values: v.get("values").texts(), axioms: v.get("axioms").texts() })
+        } else if p.0 == "X" {
+            let .Some(v) = galoa.engine.json.parse(p.1) else { return .None }
+            r.ext.push(Ext { name: v.s("name"), kind: v.s("kind"), module: v.s("mod"), sig: v.s("sig"), doc: galoa.engine.util.trim(v.s("doc")) })
+        }
+    }
+    if r.decls.is_empty() { .None } else { .Some(move r) }
+}
+
+pub fn Raw.find(r: Raw, name: str) -> Option<u64> {
+    for i in 0..r.decls.len() { if r.decls[i].name == name { return .Some(i) } }
+    .None
+}
+
+priv fn index(r: Raw) -> Map<str, u64> {
+    let m: Map<str, u64> = Map.new()
+    for i in 0..r.decls.len() { m.insert(r.decls[i].name.clone(), i) }
+    m
+}
+
+priv fn above(r: Raw, by: Map<str, u64>, i: u64) -> Vec<u64> {
+    let l: Vec<u64> = []
+    let n = r.decls[i].name.clone()
+    while galoa.engine.util.rsplit_once(n, ".") is .Some(p) {
+        if by.lookup(p.0) is .Some(j) { l.push(j) }
+        n = p.0.clone()
+    }
+    l
+}
+
+const NONE: u64 = 0xffffffffffff
+
+pub fn Raw.owners(r: Raw) -> Vec<u64> {
+    let by = index(r)
+    let mine: Vec<bool> = []
+    for i in 0..r.decls.len() {
+        let ok = !r.decls[i].aux
+        for j in above(r, by, i) {
+            let k = r.decls[j].kind.clone()
+            if (k == "structure" || k == "class" || k == "inductive") && r.decls[j].from <= r.decls[i].from && r.decls[i].to <= r.decls[j].to { ok = false }
+        }
+        mine.push(ok)
+    }
+    let o: Vec<u64> = []
+    for i in 0..r.decls.len() {
+        let k = if mine[i] { i } else { NONE }
+        if k == NONE {
+            for j in above(r, by, i) {
+                if mine[j] {
+                    k = j
+                    break
+                }
+            }
+        }
+        o.push(k)
+    }
+    o
+}
+
+struct Pool { ids: Map<Exp, u32> }
+
+priv fn Pool.load(mut p: Pool, r: Raw, to: Map<str, str>) -> Vec<u32> {
+    let m: Vec<u32> = Vec.with_capacity(r.exps.len())
+    for e in r.exps {
+        let n = e.clone()
+        if e.tag == 'A' || e.tag == 'L' || e.tag == 'F' || e.tag == 'T' {
+            n.a = m[e.a.to_u64()]
+            n.b = m[e.b.to_u64()]
+            if e.tag == 'T' { n.c = m[e.c.to_u64()] }
+        }
+        if e.tag == 'P' { n.b = m[e.b.to_u64()] }
+        if e.tag == 'C' && !to.is_empty() { if to.lookup(e.s) is .Some(s) { n.s = s } }
+        let next = p.ids.len().to_u32()
+        let k = p.ids.lookup(n) ?? next
+        if k == next { p.ids.insert(n, next) }
+        m.push(k)
+    }
+    m
+}
+
+pub fn alike(r: Raw, l: Vec<(str, str)>) -> Vec<bool> {
+    let p = Pool { ids: Map.new() }
+    let m = p.load(r, Map.new())
+    let o: Vec<bool> = []
+    for i in 0..l.len() {
+        let ok = false
+        if r.find(l[i].0) is .Some(x) { if r.find(l[i].1) is .Some(y) { ok = r.decls[x].levels == r.decls[y].levels && m[r.decls[x].ty.to_u64()] == m[r.decls[y].ty.to_u64()] } }
+        o.push(ok)
+    }
+    o
+}
+
+priv fn worth(v: Option<u32>, m: Vec<u32>) -> u64 { match v { .Some(i) => m[i.to_u64()].to_u64(), .None => NONE } }
+
+pub fn same_claim(a: Raw, b: Raw, goal: str) -> str {
+    let p = Pool { ids: Map.new() }
+    let ma = p.load(a, Map.new())
+    let mb = p.load(b, Map.new())
+    let ia = index(a)
+    let ib = index(b)
+    let todo: Vec<str> = [goal.clone()]
+    let seen: Set<str> = Set.new()
+    while todo.try_pop() is .Some(n) {
+        if !seen.insert(n.clone()) { continue }
+        let j = ib.lookup(n) ?? NONE
+        let i = ia.lookup(n) ?? NONE
+        if i == NONE {
+            if j != NONE { return "`$n` was redefined" }
+            continue
+        }
+        if j == NONE { return "`$n` is missing" }
+        if a.decls[i].levels != b.decls[j].levels || ma[a.decls[i].ty.to_u64()] != mb[b.decls[j].ty.to_u64()] { return "the statement of `$n` was changed; it must stay exactly: ${a.decls[i].sig}" }
+        for t in a.decls[i].types { todo.push(t.clone()) }
+        if a.decls[i].kind == "theorem" { continue }
+        if a.decls[i].kind != b.decls[j].kind || worth(a.decls[i].val, ma) != worth(b.decls[j].val, mb) { return "the definition of `$n` was changed" }
+        for t in a.decls[i].values { todo.push(t.clone()) }
+    }
+    ""
+}
+
+struct Seen {
+    near: Vec<u64>
+    far: Vec<u64>
+}
+
+struct Maps {
+    own: Vec<u64>
+    at: Map<u64, u64>
+    by: Map<str, u64>
+    far: Map<str, u64>
+}
+
+priv fn reach_of(r: Raw, m: Maps, me: u64, move start: Vec<str>) -> Seen {
+    let o: Vec<u64> = []
+    let x: Vec<u64> = []
+    let todo = move start
+    let seen: Set<str> = Set.new()
+    while todo.try_pop() is .Some(n) {
+        if !seen.insert(n.clone()) { continue }
+        if m.by.lookup(n) is .Some(i) {
+            let j = m.own[i]
+            if j != NONE { if j != me { o.push(m.at.lookup(j) ?? 0) } } else {
+                for t in r.decls[i].types { todo.push(t.clone()) }
+                for t in r.decls[i].values { todo.push(t.clone()) }
+            }
+        } else if m.far.lookup(n) is .Some(e) { x.push(e) }
+    }
+    o.sort()
+    o.dedup()
+    x.sort()
+    x.dedup()
+    Seen { near: move o, far: move x }
+}
+
+pub fn build(r: Raw, src: str, goal: str) -> Graph {
+    let own = r.owners()
+    let heads: Vec<u64> = []
+    for i in 0..own.len() { if own[i] == i { heads.push(i) } }
+    heads.sort_by({ a, b => if r.decls[a].from != r.decls[b].from { r.decls[a].from.cmp(r.decls[b].from) } else { r.decls[a].name.cmp(r.decls[b].name) } })
+    let at: Map<u64, u64> = Map.new()
+    for n in 0..heads.len() { at.insert(heads[n], n) }
+    let far: Map<str, u64> = Map.new()
+    for i in 0..r.ext.len() { far.insert(r.ext[i].name.clone(), i) }
+    let m = Maps { own, at: move at, by: index(r), far: move far }
+    let lines = galoa.engine.util.lines(src)
+    let g = Graph { ext: r.ext.clone() }
+    for i in heads {
+        let d: view Decl = r.decls[i]
+        let proof = d.kind == "theorem"
+        let all: Vec<str> = []
+        let said: Vec<str> = []
+        let open = false
+        for j in 0..m.own.len() {
+            if m.own[j] != i { continue }
+            let q: view Decl = r.decls[j]
+            all.append_cloned(q.types)
+            all.append_cloned(q.values)
+            if !proof && (q.name == d.name || !q.aux) {
+                said.append_cloned(q.types)
+                said.append_cloned(q.values)
+            }
+            if q.values.contains("sorryAx") || q.types.contains("sorryAx") { open = true }
+        }
+        if proof { said = d.types.clone() }
+        let a = reach_of(r, m, i, move said)
+        let b = reach_of(r, m, i, move all)
+        let state: State = if open { .Open } else if d.axioms.contains("sorryAx") { .Waiting } else { .Proven }
+        let from = std.num.max(d.from, 1) - 1
+        let to = std.num.min(d.to, lines.len())
+        let code = if from <= to { std.text.join(lines.slice(from, to), "\n") } else { "" }
+        g.nodes.push(Node { name: d.name.clone(), kind: d.kind.clone(), sig: d.sig.clone(), doc: d.doc.clone(), code, from: d.from, to: d.to, state, says: a.near.clone(), uses: b.near.clone(), far: a.far.clone() })
+    }
+    for i in 0..g.nodes.len() {
+        if g.nodes[i].name == goal {
+            g.goal = .Some(i)
+            break
+        }
+    }
+    if g.goal is .None { for i in 0..g.nodes.len() { if g.nodes[i].kind == "theorem" { g.goal = .Some(i) } } }
+    if g.goal is .Some(i) { g.axioms = r.decls[heads[i]].axioms.clone() }
+    g.twins(r, heads)
+    g.shape()
+    move g
+}
+
+priv fn Graph.twins(mut g: Graph, r: Raw, heads: Vec<u64>) {
+    for _ in 0..3 {
+        let to: Map<str, str> = Map.new()
+        for i in 0..heads.len() { if g.nodes[i].same is .Some(j) { to.insert(r.decls[heads[i]].name.clone(), r.decls[heads[g.root(j)]].name.clone()) } }
+        let p = Pool { ids: Map.new() }
+        let m = p.load(r, to)
+        let first: Map<str, u64> = Map.new()
+        let new: u64 = 0
+        for i in 0..heads.len() {
+            let d: view Decl = r.decls[heads[i]]
+            let isgoal = g.goal is .Some(x) && x == i
+            if g.nodes[i].same is .Some(_) || isgoal || !(d.kind == "theorem" || d.kind == "def") { continue }
+            let val = if d.kind == "theorem" { NONE } else { worth(d.val, m) }
+            let key = "${d.levels} ${m[d.ty.to_u64()]} $val"
+            if first.lookup(key) is .Some(j) {
+                if g.nodes[j].kind == g.nodes[i].kind && (g.nodes[j].state == .Proven || g.nodes[i].state != .Proven) {
+                    g.nodes[i].same = .Some(j)
+                    new += 1
+                }
+            } else { first.insert(key, i) }
+        }
+        if new == 0 { break }
+    }
+}
+
+pub fn Graph.root(g: Graph, i0: u64) -> u64 {
+    let i = i0
+    while g.nodes[i].same is .Some(j) { i = j }
+    i
+}
+
+pub fn Graph.next(g: Graph, i: u64) -> Vec<u64> {
+    let v: Vec<u64> = []
+    for j in g.nodes[i].uses {
+        let k = g.root(j)
+        if k != i { v.push(k) }
+    }
+    v.sort()
+    v.dedup()
+    v
+}
+
+pub fn Graph.users(g: Graph, i: u64) -> Vec<u64> {
+    let o: Vec<u64> = []
+    for j in 0..g.nodes.len() { if g.nodes[j].same is .None && g.next(j).contains(i) { o.push(j) } }
+    o
+}
+
+pub fn Graph.chain(g: Graph, i: u64) -> Vec<u64> {
+    let seen: Vec<bool> = Vec.filled(g.nodes.len(), false)
+    let todo: Vec<u64> = [i]
+    while todo.try_pop() is .Some(k) {
+        if seen[k] { continue }
+        seen[k] = true
+        for j in g.nodes[k].says { todo.push(g.root(j)) }
+    }
+    marked(seen)
+}
+
+priv fn marked(seen: Vec<bool>) -> Vec<u64> {
+    let o: Vec<u64> = []
+    for i in 0..seen.len() { if seen[i] { o.push(i) } }
+    o
+}
+
+pub fn Graph.reach_next(g: Graph, from: Vec<u64>) -> Vec<u64> {
+    let seen: Vec<bool> = Vec.filled(g.nodes.len(), false)
+    let todo = from.clone()
+    while todo.try_pop() is .Some(k) {
+        if seen[k] { continue }
+        seen[k] = true
+        for j in g.next(k) { todo.push(j) }
+    }
+    marked(seen)
+}
+
+pub fn Graph.reach_users(g: Graph, from: Vec<u64>) -> Vec<u64> {
+    let seen: Vec<bool> = Vec.filled(g.nodes.len(), false)
+    let todo = from.clone()
+    while todo.try_pop() is .Some(k) {
+        if seen[k] { continue }
+        seen[k] = true
+        for j in g.users(k) { todo.push(j) }
+    }
+    marked(seen)
+}
+
+priv fn Graph.shape(mut g: Graph) {
+    let n = g.nodes.len()
+    let .Some(goal) = g.goal else { return }
+    for i in g.reach_next([goal]) { g.nodes[i].used = true }
+    let next: Vec<Vec<u64>> = []
+    for i in 0..n { next.push(g.next(i)) }
+    let order: Vec<u64> = []
+    let mark: Vec<u8> = Vec.filled(n, 0)
+    for s in 0..n {
+        let st: Vec<(u64, u64)> = [(s, 0)]
+        while st.try_pop() is .Some(t) {
+            let (i, k) = t
+            if k == 0 {
+                if mark[i] != 0 { continue }
+                mark[i] = 1
+            }
+            if k < next[i].len() {
+                let j = next[i][k]
+                st.push((i, k + 1))
+                if mark[j] == 0 { st.push((j, 0)) }
+            } else {
+                mark[i] = 2
+                order.push(i)
+            }
+        }
+    }
+    let rank: Vec<u64> = Vec.filled(n, 0)
+    for k in 0..order.len() {
+        let i = order[k]
+        rank[i] = k
+        let d: u64 = 0
+        for j in next[i] { if rank[j] < k { d = std.num.max(d, g.nodes[j].depth + 1) } }
+        g.nodes[i].depth = d
+    }
+    let gate: Vec<u64> = Vec.filled(n, NONE)
+    gate[goal] = goal
+    for q in 0..order.len() {
+        let j = order[order.len() - 1 - q]
+        if j == goal || !g.nodes[j].used { continue }
+        let at = NONE
+        for i in 0..n {
+            if !g.nodes[i].used || gate[i] == NONE || !next[i].contains(j) { continue }
+            if at == NONE {
+                at = i
+                continue
+            }
+            let a = at
+            let b = i
+            while a != b { if rank[a] < rank[b] { a = if gate[a] == NONE { goal } else { gate[a] } } else { b = if gate[b] == NONE { goal } else { gate[b] } } }
+            at = a
+        }
+        gate[j] = at
+    }
+    let top: Vec<u64> = Vec.filled(n, goal)
+    for i in 0..n {
+        let a = i
+        while gate[a] != NONE && gate[a] != a && gate[a] != goal { a = gate[a] }
+        top[i] = if g.nodes[i].used { a } else { goal }
+    }
+    let size: Vec<u64> = Vec.filled(n, 0)
+    for i in 0..n { if g.nodes[i].used { size[top[i]] += 1 } }
+    let heads: Vec<(u64, u64)> = []
+    for i in 0..n { if i != goal && g.nodes[i].used && top[i] == i && size[i] > 1 { heads.push((i, size[i])) } }
+    heads.sort_by({ a, b => b.1.cmp(a.1) })
+    let main: u64 = 0
+    for i in 0..n {
+        let id: u64 = 0
+        for k in 0..heads.len() { if heads[k].0 == top[i] { id = k + 1 } }
+        g.nodes[i].cluster = id
+        if id == 0 && g.nodes[i].used { main += 1 }
+        g.nodes[i].gate = if gate[i] == NONE || gate[i] == i { .None } else { .Some(gate[i]) }
+    }
+    g.clusters = [(goal, main)]
+    for h in heads { g.clusters.push(h) }
+}
+
+pub fn Graph.live(g: Graph) -> Vec<u64> {
+    let o: Vec<u64> = []
+    for i in 0..g.nodes.len() { if g.nodes[i].used && g.nodes[i].same is .None { o.push(i) } }
+    o
+}
+
+pub fn Graph.find(g: Graph, name: str) -> Option<u64> {
+    for i in 0..g.nodes.len() { if g.nodes[i].name == name { return .Some(i) } }
+    for i in 0..g.nodes.len() { if short(g.nodes[i].name) == name { return .Some(i) } }
+    .None
+}
+
+pub fn Graph.open(g: Graph) -> Vec<u64> {
+    let o: Vec<u64> = []
+    for i in 0..g.nodes.len() { if g.nodes[i].state == .Open { o.push(i) } }
+    o
+}
+
+pub fn Graph.solved(g: Graph) -> bool {
+    let .Some(i) = g.goal else { return false }
+    if g.nodes[i].state != .Proven { return false }
+    for a in g.axioms { if !sound(a) { return false } }
+    true
+}
+
+pub fn Graph.is_goal(g: Graph, i: u64) -> bool { g.goal is .Some(x) && x == i }
+
+pub fn Graph.path(g: Graph, i: u64) -> Vec<u64> {
+    let .Some(goal) = g.goal else { return [] }
+    let from: Vec<u64> = Vec.filled(g.nodes.len(), NONE)
+    from[goal] = goal
+    let q: Vec<u64> = [goal]
+    let k: u64 = 0
+    while k < q.len() {
+        let a = q[k]
+        k += 1
+        if a == i {
+            let p: Vec<u64> = [i]
+            while p[p.len() - 1] != goal { p.push(from[p[p.len() - 1]]) }
+            p.reverse()
+            return p
+        }
+        for b in g.next(a) {
+            if from[b] == NONE {
+                from[b] = a
+                q.push(b)
+            }
+        }
+    }
+    []
+}
+
+priv fn ids(v: Vec<u64>) -> galoa.engine.json.V {
+    let o: Vec<galoa.engine.json.V> = []
+    for i in v { o.push(galoa.engine.json.count(i)) }
+    galoa.engine.json.arr(move o)
+}
+
+pub fn maybe(v: Option<u64>) -> galoa.engine.json.V { match v { .Some(i) => galoa.engine.json.count(i), .None => galoa.engine.json.null() } }
+
+pub fn Graph.dump(g: Graph) -> galoa.engine.json.V {
+    let ext: Vec<galoa.engine.json.V> = []
+    for e in g.ext { ext.push(galoa.engine.json.strs([e.name.clone(), e.kind.clone(), e.module.clone(), e.sig.clone(), e.doc.clone()])) }
+    let nodes: Vec<galoa.engine.json.V> = []
+    for n in g.nodes {
+        let state: u64 = match n.state { .Proven => 0, .Waiting => 1, .Open => 2 }
+        nodes.push(galoa.engine.json.obj().str_("name", n.name).str_("kind", n.kind).str_("sig", n.sig).str_("doc", n.doc).str_("code", n.code).num_("from", n.from).num_("to", n.to).num_("state", state).with("says", ids(n.says)).with("uses", ids(n.uses)).with("far", ids(n.far)).with("same", maybe(n.same)))
+    }
+    galoa.engine.json.obj().with("goal", maybe(g.goal)).with("axioms", galoa.engine.json.strs(g.axioms)).with("ext", galoa.engine.json.arr(move ext)).with("nodes", galoa.engine.json.arr(move nodes))
+}
+
+priv fn some_ids(v: galoa.engine.json.V, most: u64) -> Vec<u64> {
+    let o: Vec<u64> = []
+    if v.is_ != .Arr { return o }
+    for x in v.items {
+        if x.num() is .Some(n) {
+            let k = n.max(0.0).to_u64()
+            if k < most { o.push(k) }
+        }
+    }
+    o
+}
+
+pub fn load(v: galoa.engine.json.V) -> Graph {
+    let nodes = v.get("nodes")
+    let n = nodes.len()
+    let g = Graph { axioms: v.get("axioms").texts() }
+    let ext = v.get("ext")
+    for i in 0..ext.len() {
+        let t = ext.items[i].texts()
+        while t.len() < 5 { t.push("") }
+        g.ext.push(Ext { name: t[0].clone(), kind: t[1].clone(), module: t[2].clone(), sig: t[3].clone(), doc: t[4].clone() })
+    }
+    for i in 0..n {
+        let x: view galoa.engine.json.V = nodes.items[i]
+        let s = x.i("state")
+        let same: Option<u64> = .None
+        if x.f("same") is .Some(k) { if k.max(0.0).to_u64() < i { same = .Some(k.max(0.0).to_u64()) } }
+        g.nodes.push(Node { name: x.s("name"), kind: x.s("kind"), sig: x.s("sig"), doc: x.s("doc"), code: x.s("code"), from: x.u("from"), to: x.u("to"), state: if s == 0 { .Proven } else if s == 1 { .Waiting } else { .Open }, says: some_ids(x.get("says"), n), uses: some_ids(x.get("uses"), n), far: some_ids(x.get("far"), g.ext.len()), same })
+    }
+    if v.f("goal") is .Some(k) { if k.max(0.0).to_u64() < n { g.goal = .Some(k.max(0.0).to_u64()) } }
+    g.shape()
+    move g
+}
+
+priv fn sample_text() -> (str, str) needs { std.sys.Fs } {
+    let dir = if (std.sys.Fs.read_text("app/tests/Sol.lean") ?? "") == "" { "tests" } else { "app/tests" }
+    (std.sys.Fs.read_text("$dir/Sol.lean") ?? "", std.sys.Fs.read_text("$dir/Sol.txt") ?? "")
+}
+
+pub fn sample() -> Graph needs { std.sys.Fs } {
+    let (src, out) = sample_text()
+    let r = read(out)
+    match r { .Some(r) => build(r, src, "goal"), .None => Graph {} }
+}
+
+test "finds dead and twins" {
+    provide { std.sys.Host } {
+        let g = sample()
+        let names: Vec<str> = []
+        for n in g.nodes { names.push(n.name.clone()) }
+        assert names == ["Even'", "a1", "a2", "dead", "P", "hole", "goal"]
+        assert g.nodes[2].same == .Some(1)
+        assert !g.nodes[3].used && !g.nodes[4].used && g.nodes[1].used && g.nodes[0].used
+        assert g.nodes[5].state == .Open && g.nodes[6].state == .Proven
+        assert g.next(6) == [0, 1] && g.nodes[0].depth == 0 && g.nodes[1].depth == 1 && g.nodes[6].depth == 2
+        assert g.chain(6) == [0, 6] && g.solved() && g.nodes[0].code.contains("∃ k") && g.path(0).len() == 2
+        let near = false
+        for e in g.nodes[0].far { if g.ext[e].name == "Exists" { near = true } }
+        assert near
+        let v = galoa.engine.json.parse(g.dump().dump()) ?? galoa.engine.json.null()
+        assert load(v) == g
+    }
+}
+
+test "spots a changed claim" {
+    provide { std.sys.Host } {
+        let (_, out) = sample_text()
+        let ra = read(out)
+        let .Some(a) = move ra else { assert false }
+        assert same_claim(a, a, "goal") == ""
+        assert alike(a, [("a1", "a2"), ("a1", "goal"), ("a1", "none")]) == [true, false, false]
+        let b = a.clone()
+        b.decls.retain({ d => d.name != "Even'" })
+        assert same_claim(a, b, "goal") != ""
+        let c = a.clone()
+        c.decls[c.find("goal") ?? 0].ty = a.decls[a.find("hole") ?? 0].ty
+        assert same_claim(a, c, "goal") != ""
+        let d = a.clone()
+        d.decls[d.find("Even'") ?? 0].val = .Some(0)
+        assert same_claim(a, d, "goal") != ""
+    }
+}
+
+test "odd graphs are no crash" {
+    let v = galoa.engine.json.parse("{\"goal\":0,\"nodes\":[{\"name\":\"a\",\"uses\":[1],\"says\":[1]},{\"name\":\"b\",\"uses\":[0,9,-1],\"same\":7}]}") ?? galoa.engine.json.null()
+    let g = load(v)
+    assert g.nodes.len() == 2 && g.chain(0).len() == 2 && g.path(1).len() == 2
+}
