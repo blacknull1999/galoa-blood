@@ -1,0 +1,84 @@
+name: Build
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  BLOOD: 0.0.26
+  BLOOD_REF: 0dcfb4400455bcd96ef6f35d074b9a689cb73e7c
+jobs:
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Blood
+        run: |
+          curl -fsSL --retry 3 -o install.sh "https://raw.githubusercontent.com/anomalyco/blood/$BLOOD_REF/tools/install/install.sh"
+          sh install.sh --version "$BLOOD"
+          rm install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood check
+        working-directory: app
+      - run: blood test
+        working-directory: porism
+      - run: blood test
+        working-directory: app
+      - run: blood build --release -o ../galoa
+        working-directory: app
+      - name: Solve, check and fetch Claude Code
+        env:
+          GALOA_DATA: ${{ github.workspace }}/data
+        run: |
+          mkdir out
+          ./galoa geometry solve porism/imo_ag_30.txt out 60 translated_imo_2000_p1
+          ./galoa geometry check out/*.json
+          ./galoa claude install 2>/dev/null
+          ./galoa claude status
+      - uses: actions/upload-artifact@v7
+        with:
+          name: galoa-${{ matrix.os }}
+          path: galoa
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Blood
+        run: |
+          Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/$env:BLOOD_REF/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP\install.ps1"
+          & "$env:RUNNER_TEMP\install.ps1" -Version $env:BLOOD -InstallRoot "$env:RUNNER_TEMP\blood" -NoPathUpdate
+          "$env:RUNNER_TEMP\blood\bin" >> $env:GITHUB_PATH
+      - run: blood check
+        working-directory: app
+      - run: blood build --release -o ..\galoa.exe
+        working-directory: app
+      - run: blood test
+        working-directory: app
+      - run: blood test
+        working-directory: porism
+      - name: Solve, check and fetch Claude Code
+        env:
+          GALOA_DATA: ${{ github.workspace }}\data
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          mkdir out | Out-Null
+          ./galoa.exe geometry solve porism/imo_ag_30.txt out 60 translated_imo_2000_p1
+          ./galoa.exe geometry check (Get-ChildItem out/*.json).FullName
+          ./galoa.exe claude install 2>$null
+          ./galoa.exe claude status
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: galoa-windows
+          path: galoa.exe
