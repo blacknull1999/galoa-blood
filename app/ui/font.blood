@@ -1,0 +1,744 @@
+namespace galoa.ui.font
+
+pub const GUEST: u8 = 64
+const MOST: u64 = 3000
+const NONE: u64 = 0xffffffff
+
+@derive(Copy)
+struct Face {
+    data: u64
+    at: u64
+    math: u64
+    cmap: u64
+    wide: bool
+    loca: u64
+    long: bool
+    glyf: u64
+    hmtx: u64
+    metrics: u64
+    count: u64
+    em: f32
+    up: f32
+    down: f32
+}
+
+
+fn u8_(d: Vec<u8>, i: u64) -> Option<u64> { if i < d.len() { .Some(d[i].to_u64()) } else { .None } }
+fn u16_(d: Vec<u8>, i: u64) -> Option<u64> { if i + 1 < d.len() { .Some(d[i].to_u64() << 8 | d[i + 1].to_u64()) } else { .None } }
+fn i16_(d: Vec<u8>, i: u64) -> Option<f32> {
+    match u16_(d, i) {
+        .Some(v) => .Some((v.to_i64() - (if v >= 32768 { 65536 } else { 0 })).to_f32())
+        .None => .None
+    }
+}
+fn u32_(d: Vec<u8>, i: u64) -> Option<u64> { if i + 3 < d.len() { .Some(d[i].to_u64() << 24 | d[i + 1].to_u64() << 16 | d[i + 2].to_u64() << 8 | d[i + 3].to_u64()) } else { .None } }
+
+priv fn tagged(d: Vec<u8>, i: u64, tag: str) -> bool {
+    if i + 4 > d.len() { return false }
+    for k in 0..4 { if d[i + k] != tag.byte(k) { return false } }
+    true
+}
+
+priv fn table(d: Vec<u8>, at: u64, tag: str) -> Option<u64> {
+    let .Some(n) = u16_(d, at + 4) else { return .None }
+    for i in 0..n { if tagged(d, at + 12 + i * 16, tag) { return u32_(d, at + 12 + i * 16 + 8) } }
+    .None
+}
+
+priv fn start(d: Vec<u8>, math: bool) -> Option<u64> {
+    if d.len() < 4 { return .None }
+    if !tagged(d, 0, "ttcf") { return .Some(0) }
+    if math {
+        let .Some(n) = u32_(d, 8) else { return .None }
+        for i in 0..std.num.min(n, 64) {
+            let .Some(a) = u32_(d, 12 + i * 4) else { continue }
+            for k in 0..(u16_(d, a + 4) ?? 0) { if tagged(d, a + 12 + k * 16, "MATH") { return .Some(a) } }
+        }
+    }
+    u32_(d, 12)
+}
+
+priv fn letters(d: Vec<u8>, map: u64, kind: u64) -> Option<u64> {
+    for i in 0..(u16_(d, map + 2) ?? 0) {
+        let .Some(o) = u32_(d, map + 8 + i * 8) else { continue }
+        if u16_(d, map + o) == .Some(kind) { return .Some(map + o) }
+    }
+    .None
+}
+
+priv fn open(d: Vec<u8>, data: u64, math: bool) -> Option<Face> {
+    let .Some(at) = start(d, math) else { return .None }
+    let .Some(head) = table(d, at, "head") else { return .None }
+    let .Some(hhea) = table(d, at, "hhea") else { return .None }
+    let .Some(maxp) = table(d, at, "maxp") else { return .None }
+    let cmap: u64 = 0
+    let wide = false
+    if table(d, at, "cmap") is .Some(map) {
+        if letters(d, map, 12) is .Some(c) {
+            cmap = c
+            wide = true
+        } else if letters(d, map, 4) is .Some(c) { cmap = c } else { return .None }
+    }
+    let .Some(loca) = table(d, at, "loca") else { return .None }
+    let .Some(long) = u16_(d, head + 50) else { return .None }
+    let .Some(glyf) = table(d, at, "glyf") else { return .None }
+    let .Some(hmtx) = table(d, at, "hmtx") else { return .None }
+    let .Some(metrics) = u16_(d, hhea + 34) else { return .None }
+    let .Some(count) = u16_(d, maxp + 4) else { return .None }
+    let .Some(em) = u16_(d, head + 18) else { return .None }
+    let .Some(up) = i16_(d, hhea + 4) else { return .None }
+    let .Some(down) = i16_(d, hhea + 6) else { return .None }
+    .Some(Face { data, at, math: table(d, at, "MATH") ?? NONE, cmap, wide, loca, long: long != 0, glyf, hmtx, metrics: std.num.max(metrics, 1), count, em: em.to_f32().max(1.0), up, down: -down })
+}
+
+priv fn Face.find(f: Face, d: Vec<u8>, c: u32) -> Option<u16> {
+    if f.cmap == 0 { return .None }
+    let t = f.cmap
+    let k = c.to_u64()
+    let id: u64 = 0
+    if f.wide {
+        let a: u64 = 0
+        let b = u32_(d, t + 12) ?? 0
+        while true {
+            if a >= b { return .None }
+            let m = (a + b) / 2
+            let g = t + 16 + m * 12
+            let .Some(lo) = u32_(d, g) else { return .None }
+            let .Some(hi) = u32_(d, g + 4) else { return .None }
+            if k < lo { b = m } else if k > hi { a = m + 1 } else {
+                let .Some(base) = u32_(d, g + 8) else { return .None }
+                id = base + k - lo
+                break
+            }
+        }
+    } else {
+        let .Some(n) = u16_(d, t + 6) else { return .None }
+        let i = NONE
+        for x in 0..n / 2 {
+            if (u16_(d, t + 14 + x * 2) ?? 0) >= k {
+                i = x * 2
+                break
+            }
+        }
+        if i == NONE { return .None }
+        let .Some(first) = u16_(d, t + 16 + n + i) else { return .None }
+        let .Some(delta) = u16_(d, t + 16 + n * 2 + i) else { return .None }
+        let .Some(range) = u16_(d, t + 16 + n * 3 + i) else { return .None }
+        if k < first || k > 0xffff { return .None }
+        if range == 0 { id = (k + delta) & 0xffff } else {
+            let .Some(g) = u16_(d, t + 16 + n * 3 + i + range + (k - first) * 2) else { return .None }
+            id = if g == 0 { 0 } else { (g + delta) & 0xffff }
+        }
+    }
+    if id > 0 && id < f.count { .Some(id.to_u16()) } else { .None }
+}
+
+priv fn Face.advance(f: Face, d: Vec<u8>, id: u16) -> f32 { (u16_(d, f.hmtx + std.num.min(id.to_u64(), f.metrics - 1) * 4) ?? 0).to_f32() / f.em }
+
+priv fn Face.off(f: Face, d: Vec<u8>, i: u64) -> Option<u64> {
+    if f.long { return u32_(d, f.loca + i * 4) }
+    match u16_(d, f.loca + i * 2) {
+        .Some(v) => .Some(v * 2)
+        .None => .None
+    }
+}
+
+@derive(Copy)
+struct Turn {
+    a: f32
+    b: f32
+    c: f32
+    d: f32
+    e: f32
+    f: f32
+}
+
+priv fn Turn.put(m: Turn, x: f32, y: f32) -> (f32, f32) { (m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f) }
+
+@derive(Copy)
+struct Dot {
+    p: (f32, f32)
+    on: bool
+}
+
+priv fn scale(d: Vec<u8>, mut p: u64) -> f32 {
+    p += 2
+    (i16_(d, p - 2) ?? 0.0) / 16384.0
+}
+
+priv fn axis(d: Vec<u8>, flags: Vec<u8>, total: u64, short: u8, same: u8, mut p: u64) -> Option<Vec<f32>> {
+    let v: f32 = 0.0
+    let o: Vec<f32> = []
+    for i in 0..total {
+        let f = flags[i]
+        if f & short != 0 {
+            let .Some(x) = u8_(d, p) else { return .None }
+            p += 1
+            v += if f & same != 0 { x.to_f32() } else { -x.to_f32() }
+        } else if f & same == 0 {
+            let .Some(x) = i16_(d, p) else { return .None }
+            v += x
+            p += 2
+        }
+        o.push(v)
+    }
+    .Some(o)
+}
+
+priv fn mid(a: (f32, f32), b: (f32, f32)) -> (f32, f32) { ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5) }
+
+priv fn Face.outline(f: Face, d: Vec<u8>, id: u64, m: Turn, depth: u32, mut out: Vec<galoa.ui.geom.Edge>) {
+    let .Some(a) = f.off(d, id) else { return }
+    let .Some(b) = f.off(d, id + 1) else { return }
+    if id >= f.count || a >= b || depth > 6 { return }
+    let g = f.glyf + a
+    let .Some(count) = i16_(d, g) else { return }
+    if count < 0.0 {
+        let p = g + 10
+        while true {
+            let .Some(flags) = u16_(d, p) else { return }
+            let .Some(sub) = u16_(d, p + 2) else { return }
+            p += 4
+            let x: f32 = 0.0
+            let y: f32 = 0.0
+            if flags & 1 != 0 {
+                p += 4
+                x = i16_(d, p - 4) ?? 0.0
+                y = i16_(d, p - 2) ?? 0.0
+            } else {
+                p += 2
+                let u = u8_(d, p - 2) ?? 0
+                let v = u8_(d, p - 1) ?? 0
+                x = u.to_f32() - (if u > 127 { 256.0 } else { 0.0 })
+                y = v.to_f32() - (if v > 127 { 256.0 } else { 0.0 })
+            }
+            let k0: f32 = 1.0
+            let k1: f32 = 0.0
+            let k2: f32 = 0.0
+            let k3: f32 = 1.0
+            if flags & 8 != 0 {
+                k0 = scale(d, mut p)
+                k3 = k0
+            } else if flags & 0x40 != 0 {
+                k0 = scale(d, mut p)
+                k3 = scale(d, mut p)
+            } else if flags & 0x80 != 0 {
+                k0 = scale(d, mut p)
+                k1 = scale(d, mut p)
+                k2 = scale(d, mut p)
+                k3 = scale(d, mut p)
+            }
+            if p > d.len() { return }
+            if flags & 2 == 0 {
+                x = 0.0
+                y = 0.0
+            }
+            let t = m.put(x, y)
+            f.outline(d, sub, Turn { a: m.a * k0 + m.c * k1, b: m.b * k0 + m.d * k1, c: m.a * k2 + m.c * k3, d: m.b * k2 + m.d * k3, e: t.0, f: t.1 }, depth + 1, mut out)
+            if flags & 0x20 == 0 { return }
+        }
+    }
+    let n = count.to_u64()
+    if n == 0 { return }
+    let ends: Vec<u64> = []
+    for i in 0..n {
+        let .Some(e) = u16_(d, g + 10 + i * 2) else { return }
+        ends.push(e)
+    }
+    let total = ends[n - 1] + 1
+    let .Some(hints) = u16_(d, g + 10 + n * 2) else { return }
+    let p = g + 12 + n * 2 + hints
+    let flags: Vec<u8> = []
+    while flags.len() < total {
+        if p >= d.len() { return }
+        let k = d[p]
+        p += 1
+        flags.push(k)
+        if k & 8 != 0 {
+            let .Some(r) = u8_(d, p) else { return }
+            for _ in 0..r { flags.push(k) }
+            p += 1
+        }
+    }
+    let .Some(xs) = axis(d, flags, total, 2, 16, mut p) else { return }
+    let .Some(ys) = axis(d, flags, total, 4, 32, mut p) else { return }
+    let from: u64 = 0
+    for end in ends {
+        if end < from || end >= total { return }
+        let c: Vec<Dot> = []
+        for i in from..=end { c.push(Dot { p: m.put(xs[i], ys[i]), on: flags[i] & 1 != 0 }) }
+        from = end + 1
+        if c.len() < 2 { continue }
+        let k: u64 = 0
+        let first = mid(c[c.len() - 1].p, c[0].p)
+        for i in 0..c.len() {
+            if c[i].on {
+                k = i + 1
+                first = c[i].p
+                break
+            }
+        }
+        let at = first
+        let bend: Option<(f32, f32)> = .None
+        for i in 0..c.len() {
+            let q = c[(k + i) % c.len()]
+            match bend {
+                .None => { if q.on {
+                    out.push(galoa.ui.geom.Edge { a: at, b: q.p })
+                    at = q.p
+                } else { bend = .Some(q.p) } }
+                .Some(b) => { if q.on {
+                    curve(at, b, q.p, mut out)
+                    at = q.p
+                    bend = .None
+                } else {
+                    let half = mid(b, q.p)
+                    curve(at, b, half, mut out)
+                    at = half
+                    bend = .Some(q.p)
+                } }
+            }
+        }
+        if bend is .Some(b) { curve(at, b, first, mut out) } else if at.0 != first.0 || at.1 != first.1 { out.push(galoa.ui.geom.Edge { a: at, b: first }) }
+    }
+}
+
+priv fn curve(a: (f32, f32), b: (f32, f32), c: (f32, f32), mut out: Vec<galoa.ui.geom.Edge>) {
+    let bow = (a.0 - 2.0 * b.0 + c.0).abs() + (a.1 - 2.0 * b.1 + c.1).abs()
+    let n = (bow * 2.0).sqrt().ceil().clamp(1.0, 16.0).to_i32()
+    let last = a
+    for i in 1..=n {
+        let t = i.to_f32() / n.to_f32()
+        let u = (1.0 - t) * (1.0 - t)
+        let v = 2.0 * t * (1.0 - t)
+        let w = t * t
+        let p = (u * a.0 + v * b.0 + w * c.0, u * a.1 + v * b.1 + w * c.1)
+        out.push(galoa.ui.geom.Edge { a: last, b: p })
+        last = p
+    }
+}
+
+priv fn raster(edges: Vec<galoa.ui.geom.Edge>, w: u64, h: u64) -> Vec<u8> {
+    let row = w + 2
+    let a: Vec<f32> = Vec.filled(row * h, 0.0)
+    for e in edges {
+        if e.a.1 == e.b.1 { continue }
+        let down = e.a.1 < e.b.1
+        let dir: f32 = if down { 1.0 } else { -1.0 }
+        let p = if down { e.a } else { e.b }
+        let q = if down { e.b } else { e.a }
+        let slope = (q.0 - p.0) / (q.1 - p.1)
+        let x = p.0 + (p.1.max(0.0) - p.1) * slope
+        for y in p.1.max(0.0).to_u64()..std.num.min(h, q.1.max(0.0).ceil().to_u64()) {
+            let dy = (y.to_f32() + 1.0).min(q.1) - y.to_f32().max(p.1)
+            let d = dir * dy
+            let to = x + slope * dy
+            let l = x.min(to).clamp(0.0, w.to_f32())
+            let r = x.max(to).clamp(0.0, w.to_f32())
+            let i = l.to_u64()
+            let j = r.ceil().to_u64()
+            let at = y * row
+            if j <= i + 1 {
+                let k = (l + r) * 0.5 - i.to_f32()
+                a[at + i] += d * (1.0 - k)
+                a[at + i + 1] += d * k
+            } else {
+                let s = 1.0 / (r - l)
+                let before: f32 = 0.0
+                for c in i..j {
+                    let b = c.to_f32().max(l)
+                    let z = (c + 1).to_f32().min(r)
+                    let seen = s * ((b - l) + (z - b) * ((c + 1).to_f32() - (b + z) * 0.5))
+                    a[at + c] += d * (seen - before)
+                    before = seen
+                }
+                a[at + j] += d * (1.0 - before)
+            }
+            x = to
+        }
+    }
+    let o: Vec<u8> = Vec.with_capacity(w * h)
+    for y in 0..h {
+        let v: f32 = 0.0
+        for x in 0..w {
+            v += a[y * row + x]
+            o.push((v.abs().min(1.0) * 255.0 + 0.5).to_u8())
+        }
+    }
+    o
+}
+
+pub struct Bit {
+    pub m: Vec<u8>
+    pub w: i32
+    pub x: i32
+    pub y: i32
+}
+
+@derive(Copy)
+pub struct Glyph {
+    pub face: u8
+    pub id: u16
+    pub x: f32
+    pub wide: f32
+}
+
+pub struct Line {
+    pub glyphs: Vec<Glyph>
+    pub w: f32
+}
+
+pub struct Lay {
+    pub lines: Vec<Line>
+    pub w: f32
+    pub h: f32
+    pub up: f32
+    pub step: f32
+    pub size: u16
+}
+
+pub struct Fonts {
+    faces: Map<u64, u64>
+    list: Vec<Face>
+    data: Vec<Vec<u8>>
+    paths: Map<str, u64>
+    all: Vec<str>
+    walked: bool
+    known: Map<u64, u64>
+    pub bits: Vec<Bit>
+    marks: Map<str, u64>
+    pub icons: Vec<Vec<u8>>
+    picks: Map<u64, Glyph>
+}
+
+pub fn Fonts.new() -> Fonts { Fonts { faces: Map.new(), list: [], data: [], paths: Map.new(), all: [], walked: false, known: Map.new(), bits: [], marks: Map.new(), icons: [], picks: Map.new() } }
+
+priv fn Fonts.load(mut f: Fonts, i: u64) -> u64 needs { std.sys.Env, std.sys.Fs } {
+    if f.faces.lookup(i) is .Some(k) { return k }
+    if i / 4 > 8 { return NONE }
+    if !f.walked {
+        f.all = galoa.os.fonts.all()
+        f.walked = true
+    }
+    for p in galoa.os.fonts.files(f.all, i / 4, i % 4) {
+        let k = f.paths.lookup(p) ?? NONE
+        if k == NONE {
+            let read: Option<Vec<u8>> = try std.sys.Fs.read(p)
+            let .Some(d) = move read else { continue }
+            k = f.data.len()
+            f.data.push(move d)
+            f.paths.insert(p.clone(), k)
+        }
+        if open(f.data[k], k, i / 4 == 8) is .Some(face) {
+            f.list.push(face)
+            f.faces.insert(i, f.list.len() - 1)
+            return f.list.len() - 1
+        }
+    }
+    f.faces.insert(i, NONE)
+    NONE
+}
+
+pub fn Fonts.guest(mut f: Fonts, i: u8, move d: Vec<u8>) -> bool {
+    let .Some(face) = open(d, f.data.len(), false) else { return false }
+    f.data.push(move d)
+    f.list.push(face)
+    f.faces.insert(i.to_u64(), f.list.len() - 1)
+    f.known = Map.new()
+    f.bits.clear()
+    true
+}
+
+pub fn Fonts.advance(mut f: Fonts, face: u8, id: u16) -> f32 needs { std.sys.Env, std.sys.Fs } {
+    let k = f.load(face.to_u64())
+    if k == NONE { 0.5 } else { f.list[k].advance(f.data[f.list[k].data], id) }
+}
+
+pub fn Fonts.ink(mut f: Fonts, face: u8, id: u16) -> galoa.ui.geom.R needs { std.sys.Env, std.sys.Fs } {
+    let none = galoa.ui.geom.R {}
+    let k = f.load(face.to_u64())
+    if k == NONE { return none }
+    let c = f.list[k]
+    let d: view Vec<u8> = f.data[c.data]
+    let .Some(a) = c.off(d, id.to_u64()) else { return none }
+    let .Some(b) = c.off(d, id.to_u64() + 1) else { return none }
+    if a >= b || id.to_u64() >= c.count { return none }
+    let g = c.glyf + a
+    galoa.ui.geom.R { x: (i16_(d, g + 2) ?? 0.0) / c.em, y: (i16_(d, g + 4) ?? 0.0) / c.em, r: (i16_(d, g + 6) ?? 0.0) / c.em, b: (i16_(d, g + 8) ?? 0.0) / c.em }
+}
+
+pub fn Fonts.maths(mut f: Fonts, face: u64) -> Option<Vec<f32>> needs { std.sys.Env, std.sys.Fs } {
+    let k = f.load(face)
+    if k == NONE { return .None }
+    let c = f.list[k]
+    if c.math == NONE { return .None }
+    let d: view Vec<u8> = f.data[c.data]
+    let .Some(z) = u16_(d, c.math + 4) else { return .None }
+    let at = c.math + z + 8
+    let o: Vec<f32> = []
+    for i in 0..49 {
+        let .Some(v) = i16_(d, at + i * 4) else { return .None }
+        o.push(v / c.em)
+    }
+    .Some(o)
+}
+
+pub fn Fonts.bigger(mut f: Fonts, face: u8, id0: u16) -> Vec<u16> needs { std.sys.Env, std.sys.Fs } {
+    let k = f.load(face.to_u64())
+    if k == NONE { return [] }
+    let c = f.list[k]
+    if c.math == NONE { return [] }
+    let d: view Vec<u8> = f.data[c.data]
+    let id = id0.to_u64()
+    let .Some(z) = u16_(d, c.math + 8) else { return [] }
+    let v = c.math + z
+    let .Some(y) = u16_(d, v + 2) else { return [] }
+    let cover = v + y
+    let .Some(kind) = u16_(d, cover) else { return [] }
+    let .Some(n) = u16_(d, cover + 2) else { return [] }
+    let i = NONE
+    for x in 0..n {
+        if kind == 1 {
+            if u16_(d, cover + 4 + x * 2) == .Some(id) {
+                i = x
+                break
+            }
+        } else {
+            let r = cover + 4 + x * 6
+            let a = u16_(d, r) ?? NONE
+            let b = u16_(d, r + 2) ?? 0
+            if a <= id && id <= b {
+                i = (u16_(d, r + 4) ?? 0) + id - a
+                break
+            }
+        }
+    }
+    if i == NONE { return [] }
+    let .Some(w) = u16_(d, v + 10 + i * 2) else { return [] }
+    let g = v + w
+    let .Some(m) = u16_(d, g + 2) else { return [] }
+    let o: Vec<u16> = []
+    for x in 0..m {
+        let .Some(q) = u16_(d, g + 4 + x * 4) else { return [] }
+        if q != id { o.push(q.to_u16()) }
+    }
+    o
+}
+
+pub fn Fonts.face_data(mut f: Fonts, face: u8) -> Option<(u64, u64)> needs { std.sys.Env, std.sys.Fs } {
+    let k = f.load(face.to_u64())
+    if k == NONE { .None } else { .Some((f.list[k].data, f.list[k].at)) }
+}
+
+pub fn Fonts.bytes(f: Fonts, data: u64) -> Vec<u8> { f.data[data].clone() }
+
+pub fn Fonts.wide(mut f: Fonts, c0: u32, size: f32) -> f32 needs { std.sys.Env, std.sys.Fs } {
+    let c: u32 = if c0 == 9 { 32 } else { c0 }
+    if skip(c) { 0.0 } else { f.pick(c, 0).wide * size }
+}
+
+pub fn Fonts.pick(mut f: Fonts, c: u32, bold: u64) -> Glyph needs { std.sys.Env, std.sys.Fs } {
+    let key = bold << 32 | c.to_u64()
+    if f.picks.lookup(key) is .Some(g) { return g }
+    let out = Glyph { face: (bold * 4).to_u8(), id: 0, x: 0.0, wide: 0.5 }
+    let found = false
+    for i in bold * 4..bold * 4 + 4 {
+        let k = f.load(i)
+        if k == NONE { continue }
+        let a = f.list[k]
+        if a.find(f.data[a.data], c) is .Some(id) {
+            out = Glyph { face: i.to_u8(), id, x: 0.0, wide: a.advance(f.data[a.data], id) }
+            found = true
+            break
+        }
+    }
+    if !found { out.wide = f.advance((bold * 4).to_u8(), 0) }
+    f.picks.insert(key, out)
+    out
+}
+
+@derive(Copy)
+struct Set {
+    c: u32
+    g: Glyph
+}
+
+priv fn close(g: Vec<Set>, n: u64) -> Line {
+    let w: f32 = 0.0
+    let l: Vec<Glyph> = []
+    for i in 0..n {
+        if g[i].c != 32 { w = g[i].g.x + g[i].g.wide }
+        l.push(g[i].g)
+    }
+    Line { glyphs: l, w }
+}
+
+priv fn stays(c: u32) -> bool { "，。！？、；：）》」』”%,.!?:;)".contains(std.text.from_scalar(std.text.Char(c))) }
+
+pub fn Fonts.lay(mut f: Fonts, s: str, t: galoa.ui.geom.Font, w: f32, most: u64) -> Lay needs { std.sys.Env, std.sys.Fs } {
+    let size = t.size.to_f32()
+    let bold = t.face.to_u64()
+    let k0 = f.load(bold * 4)
+    let up: f32 = if k0 == NONE { 1.0 } else { f.list[k0].up / f.list[k0].em }
+    let down: f32 = if k0 == NONE { 0.3 } else { f.list[k0].down / f.list[k0].em }
+    let lines: Vec<Line> = []
+    let cut = false
+    for p in s.split("\n") {
+        if cut { break }
+        let g: Vec<Set> = []
+        let x: f32 = 0.0
+        let good: u64 = 0
+        for c0 in p.chars() {
+            let c: u32 = if c0 == 9 { 32 } else { c0 }
+            if skip(c) { continue }
+            let n = f.pick(c, bold)
+            n.wide *= size
+            if !g.is_empty() {
+                let q = g[g.len() - 1].c
+                if q == 32 || q == 45 || ((han(q) || han(c)) && !stays(c)) { good = g.len() }
+            }
+            if c != 32 && x + n.wide > w + 0.01 && !g.is_empty() {
+                let k = if good > 0 { good } else { g.len() }
+                if lines.len() == most {
+                    cut = true
+                    break
+                }
+                lines.push(close(g, k))
+                g = g.slice(k, g.len())
+                let back = if g.is_empty() { x } else { g[0].g.x }
+                for i in 0..g.len() { g[i].g.x -= back }
+                x -= back
+                good = 0
+            }
+            n.x = x
+            x += n.wide
+            g.push(Set { c, g: n })
+        }
+        if cut { break }
+        if lines.len() == most {
+            cut = true
+            break
+        }
+        lines.push(close(g, g.len()))
+    }
+    if cut && !lines.is_empty() {
+        let e = f.pick(8230, bold)
+        e.wide *= size
+        let l = lines.len() - 1
+        while !lines[l].glyphs.is_empty() {
+            let g = lines[l].glyphs[lines[l].glyphs.len() - 1]
+            if g.x + g.wide + e.wide <= w { break }
+            let n = lines[l].glyphs.len()
+            lines[l].glyphs.truncate(n - 1)
+        }
+        let n = lines[l].glyphs.len()
+        e.x = if n == 0 { 0.0 } else { lines[l].glyphs[n - 1].x + lines[l].glyphs[n - 1].wide }
+        lines[l].w = e.x + e.wide
+        lines[l].glyphs.push(e)
+    }
+    let step = (up + down) * size
+    let wide: f32 = 0.0
+    for l in lines { wide = wide.max(l.w) }
+    let h = step * lines.len().to_f32()
+    Lay { lines: move lines, w: wide, h, up: up * size, step, size: t.size }
+}
+
+pub fn Fonts.glyph(mut f: Fonts, face: u8, id: u16, px: f32, sub: u8) -> u64 needs { std.sys.Env, std.sys.Fs } {
+    let key = face.to_u64() << 40 | id.to_u64() << 24 | (px * 8.0).to_u16().to_u64() << 8 | sub.to_u64()
+    if f.known.lookup(key) is .Some(i) { return i }
+    if f.bits.len() >= MOST {
+        f.bits.clear()
+        f.known = Map.new()
+    }
+    let e: Vec<galoa.ui.geom.Edge> = []
+    let k = f.load(face.to_u64())
+    if k != NONE {
+        let a = f.list[k]
+        let z = px / a.em
+        a.outline(f.data[a.data], id.to_u64(), Turn { a: z, b: 0.0, c: 0.0, d: -z, e: sub.to_f32() * 0.25, f: 0.0 }, 0, mut e)
+    }
+    let bit = Bit { m: [], w: 0, x: 0, y: 0 }
+    if !e.is_empty() {
+        let l = std.f32.MAX
+        let t = std.f32.MAX
+        let r = std.f32.MIN
+        let b = std.f32.MIN
+        for q in e {
+            l = l.min(q.a.0).min(q.b.0)
+            t = t.min(q.a.1).min(q.b.1)
+            r = r.max(q.a.0).max(q.b.0)
+            b = b.max(q.a.1).max(q.b.1)
+        }
+        let x = l.floor()
+        let y = t.floor()
+        let w = std.num.clamp((r - x).ceil().to_u64(), 1, 2000)
+        let h = std.num.clamp((b - y).ceil().to_u64(), 1, 2000)
+        for i in 0..e.len() { e[i] = galoa.ui.geom.Edge { a: (e[i].a.0 - x, e[i].a.1 - y), b: (e[i].b.0 - x, e[i].b.1 - y) } }
+        bit = Bit { m: raster(e, w, h), w: w.to_i32(), x: x.to_i32(), y: y.to_i32() }
+    }
+    f.bits.push(move bit)
+    f.known.insert(key, f.bits.len() - 1)
+    f.bits.len() - 1
+}
+
+pub fn Fonts.icon(mut f: Fonts, name: str, n: i32) -> u64 {
+    let key = "$name|$n"
+    if f.marks.lookup(key) is .Some(i) { return i }
+    let k = n.to_f32() / 24.0
+    let m: Vec<u8> = Vec.filled((n * n).to_u64(), 0)
+    let half = k.max(0.6)
+    for e in galoa.ui.geom.lines(galoa.ui.geom.svg(galoa.ui.geom.icon_path(name))) {
+        let a = (e.a.0 * k, e.a.1 * k)
+        let b = (e.b.0 * k, e.b.1 * k)
+        let dx = b.0 - a.0
+        let dy = b.1 - a.1
+        let len = (dx * dx + dy * dy).max(0.000001)
+        let pad = half + 1.0
+        for y in std.num.clamp((a.1.min(b.1) - pad).to_i32(), 0, n)..std.num.clamp((a.1.max(b.1) + pad + 1.0).to_i32(), 0, n) {
+            for x in std.num.clamp((a.0.min(b.0) - pad).to_i32(), 0, n)..std.num.clamp((a.0.max(b.0) + pad + 1.0).to_i32(), 0, n) {
+                let px = x.to_f32() + 0.5 - a.0
+                let py = y.to_f32() + 0.5 - a.1
+                let t = ((px * dx + py * dy) / len).clamp(0.0, 1.0)
+                let gx = px - t * dx
+                let gy = py - t * dy
+                let v = ((half + 0.5 - (gx * gx + gy * gy).sqrt()).clamp(0.0, 1.0) * 255.0).to_u8()
+                let i = (y * n + x).to_u64()
+                if v > m[i] { m[i] = v }
+            }
+        }
+    }
+    f.icons.push(move m)
+    f.marks.insert(key, f.icons.len() - 1)
+    f.icons.len() - 1
+}
+
+pub fn skip(c: u32) -> bool { c < 32 || (c >= 127 && c < 160) || (c >= 0x200b && c <= 0x200f) || c == 0xfe0f }
+pub fn han(c: u32) -> bool { (c >= 0x2e80 && c <= 0x9fff) || (c >= 0xac00 && c <= 0xd7af) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff00 && c <= 0xff60) || (c >= 0x20000 && c <= 0x3ffff) }
+
+priv fn ring(p: Vec<(f32, f32)>) -> f32 {
+    let e: Vec<galoa.ui.geom.Edge> = []
+    for i in 0..p.len() { e.push(galoa.ui.geom.Edge { a: p[i], b: p[(i + 1) % p.len()] }) }
+    let n: f32 = 0.0
+    for v in raster(e, 12, 12) { n += v.to_f32() }
+    n / 255.0
+}
+
+test "covers exact area" {
+    assert (ring([(5.0, 1.0), (9.0, 5.0), (5.0, 9.0), (1.0, 5.0)]) - 32.0).abs() < 0.3
+    assert (ring([(0.3, 2.2), (11.1, 3.1), (0.3, 4.7)]) - 13.5).abs() < 0.3
+}
+
+test "broken font is no crash" { assert open([0, 1, 0, 0, 0, 5, 'h', 'e', 'a', 'd'], 0, false) is .None && open([], 0, true) is .None }
+
+test "wraps" {
+    provide { std.sys.Host } {
+        let f = Fonts.new()
+        let t = galoa.ui.geom.text(14)
+        let l = f.lay("một hai ba bốn năm sáu\nbảy", t, 80.0, 9)
+        assert l.lines.len() >= 3 && l.w <= 80.0
+        assert f.lay("中文没有空格也要换行才可以", t, 60.0, 9).lines.len() > 2
+        let one = f.lay("một dòng rất là dài", t, 60.0, 1)
+        assert one.lines.len() == 1 && one.w <= 60.0
+        assert f.lay("dàiiiiiiiiiiiiiiiiiiii", t, 40.0, 9).lines.len() > 1 && f.lay("", t, 9.0, 9).lines.len() == 1
+    }
+}

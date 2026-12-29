@@ -1,0 +1,307 @@
+namespace galoa.ui.canvas
+
+pub fn fade(c: u32, k: f32) -> u32 { (c & 0xffffff) | (((c >> 24).to_f32() * k.clamp(0.0, 1.0)).round().to_u32() << 24) }
+
+pub fn blend(a: u32, b: u32, t: f32) -> u32 {
+    let o: u32 = 0
+    for i in 0..4 {
+        let k: u32 = i.to_u32() * 8
+        let x = ((a >> k) & 255).to_f32()
+        let y = ((b >> k) & 255).to_f32()
+        o |= (x + (y - x) * t).round().to_u32() << k
+    }
+    o
+}
+
+priv fn lane(c: u32, d: u32, a: u32) -> u32 {
+    let v = c * a + d * (255 - a) + 0x800080
+    v + ((v >> 8) & 0xff00ff)
+}
+
+priv fn over(d: u32, c: u32, a: u32) -> u32 { ((lane(c & 0xff00ff, d & 0xff00ff, a) >> 8) & 0xff00ff) | (lane(((c >> 8) & 0xff) | 0xff0000, (d >> 8) & 0xff00ff, a) & 0xff00ff00) }
+
+priv fn dist(x: f32, y: f32, r: galoa.ui.geom.R, rad: f32) -> f32 {
+    let qx = (x - (r.x + r.r) * 0.5).abs() - r.w() * 0.5 + rad
+    let qy = (y - (r.y + r.b) * 0.5).abs() - r.h() * 0.5 + rad
+    if qx > 0.0 && qy > 0.0 { (qx * qx + qy * qy).sqrt() - rad } else { qx.max(qy) - rad }
+}
+
+@derive(Copy)
+pub struct Clip {
+    pub x: i32
+    pub y: i32
+    pub r: i32
+    pub b: i32
+}
+
+pub struct Canvas {
+    pub px: Vec<u32>
+    pub w: i32
+    pub h: i32
+    pub s: f32
+    pub cut: Clip
+    pub at: (f32, f32)
+    pub fonts: galoa.ui.font.Fonts
+}
+
+pub fn Canvas.new(w: i32, h: i32, s: f32, move fonts: galoa.ui.font.Fonts) -> Canvas { Canvas { px: Vec.filled((w * h).to_u64(), 0), w, h, s, cut: Clip { x: 0, y: 0, r: w, b: h }, at: (0.0, 0.0), fonts } }
+
+pub fn Canvas.reset(mut c: Canvas, w: i32, h: i32, s: f32) {
+    if c.px.len() == (w * h).to_u64() { for d in mut c.px { d = 0 } } else { c.px = Vec.filled((w * h).to_u64(), 0) }
+    c.w = w
+    c.h = h
+    c.s = s
+    c.cut = Clip { x: 0, y: 0, r: w, b: h }
+    c.at = (0.0, 0.0)
+}
+
+priv fn Canvas.real(c: Canvas, r: galoa.ui.geom.R) -> galoa.ui.geom.R { galoa.ui.geom.R { x: (r.x + c.at.0) * c.s, y: (r.y + c.at.1) * c.s, r: (r.r + c.at.0) * c.s, b: (r.b + c.at.1) * c.s } }
+
+priv fn Canvas.snap(c: Canvas, r0: galoa.ui.geom.R) -> galoa.ui.geom.R {
+    let r = c.real(r0)
+    galoa.ui.geom.R { x: r.x.round(), y: r.y.round(), r: r.r.round(), b: r.b.round() }
+}
+
+pub fn Canvas.clip(mut c: Canvas, r0: galoa.ui.geom.R) -> Clip {
+    let o = c.cut
+    let r = c.snap(r0)
+    c.cut = Clip { x: std.num.max(o.x, r.x.to_i32()), y: std.num.max(o.y, r.y.to_i32()), r: std.num.min(o.r, r.r.to_i32()), b: std.num.min(o.b, r.b.to_i32()) }
+    o
+}
+
+pub fn Canvas.unclip(mut c: Canvas, o: Clip) { c.cut = o }
+
+priv fn Canvas.span(c: Canvas, r: galoa.ui.geom.R, pad: f32) -> Clip { Clip { x: std.num.max((r.x - pad).floor().to_i32(), c.cut.x), y: std.num.max((r.y - pad).floor().to_i32(), c.cut.y), r: std.num.min((r.r + pad).ceil().to_i32(), c.cut.r), b: std.num.min((r.b + pad).ceil().to_i32(), c.cut.b) } }
+
+pub fn Canvas.fill(mut c: Canvas, r0: galoa.ui.geom.R, rad: f32, color: u32) {
+    let r = c.snap(r0)
+    let k = rad * c.s
+    c.solid(r, k, color)
+}
+
+pub fn Canvas.slide(mut c: Canvas, r0: galoa.ui.geom.R, rad: f32, color: u32) {
+    let r = c.real(r0)
+    let k = rad * c.s
+    c.solid(r, k, color)
+}
+
+priv fn Canvas.solid(mut c: Canvas, r: galoa.ui.geom.R, rad0: f32, color: u32) {
+    let rad = rad0.min(r.w() * 0.5).min(r.h() * 0.5).max(0.0)
+    let a = color >> 24
+    let q = c.span(r, 0.0)
+    if a == 0 || q.x >= q.r { return }
+    for y in q.y..q.b {
+        let fy = y.to_f32() + 0.5
+        let flat = fy - 0.5 >= r.y && fy + 0.5 <= r.b
+        let deep = flat && fy - 0.5 >= r.y + rad && fy + 0.5 <= r.b - rad
+        let side: f32 = if deep { 0.0 } else { rad }
+        let l = q.r
+        let m = q.r
+        if flat {
+            l = std.num.clamp((r.x + side).ceil().to_i32(), q.x, q.r)
+            m = std.num.clamp((r.r - side).floor().to_i32(), q.x, q.r)
+        }
+        let row = y * c.w
+        let from = std.num.max(m, l)
+        for x in q.x..q.r {
+            if x >= l && x < from { continue }
+            let k = (0.5 - dist(x.to_f32() + 0.5, fy, r, rad)).clamp(0.0, 1.0)
+            if k > 0.0 {
+                let i = (row + x).to_u64()
+                c.px[i] = over(c.px[i], color, (a.to_f32() * k + 0.5).to_u32())
+            }
+        }
+        for x in l..from {
+            let i = (row + x).to_u64()
+            c.px[i] = if a == 255 { color } else { over(c.px[i], color, a) }
+        }
+    }
+}
+
+pub fn Canvas.frame(mut c: Canvas, r0: galoa.ui.geom.R, rad0: f32, t0: f32, color: u32) {
+    let r = c.snap(r0)
+    let rad = rad0 * c.s
+    let t = (t0 * c.s).max(1.0)
+    let q = c.span(r, 0.0)
+    for y in q.y..q.b {
+        for x in q.x..q.r {
+            let d = dist(x.to_f32() + 0.5, y.to_f32() + 0.5, r, rad)
+            if d < -t - 0.5 { continue }
+            let k = (0.5 - d).clamp(0.0, 1.0).min((d + t + 0.5).clamp(0.0, 1.0))
+            if k > 0.0 { c.dot(x, y, color, k) }
+        }
+    }
+}
+
+pub fn Canvas.shadow(mut c: Canvas, r0: galoa.ui.geom.R, rad0: f32, blur: f32, color: u32) {
+    let r = c.real(r0)
+    let rad = rad0 * c.s
+    let n = blur * c.s
+    let q = c.span(r, n)
+    for y in q.y..q.b {
+        for x in q.x..q.r {
+            let k = 1.0 - (dist(x.to_f32() + 0.5, y.to_f32() + 0.5, r, rad) / n).clamp(0.0, 1.0)
+            if k > 0.0 { c.dot(x, y, color, k * k * k) }
+        }
+    }
+}
+
+pub fn Canvas.finish(mut c: Canvas, r0: galoa.ui.geom.R, rad0: f32, blur: f32, color: u32) {
+    let win = c.snap(r0)
+    let rad = rad0 * c.s
+    let n = blur * c.s
+    let a = (color >> 24).to_f32()
+    let low = galoa.ui.geom.R { y: win.y + n * 0.25, b: win.b + n * 0.25, ..win }
+    for y in 0..c.h {
+        let fy = y.to_f32() + 0.5
+        let deep = fy > win.y + rad && fy < win.b - rad
+        for x in 0..c.w {
+            let fx = x.to_f32() + 0.5
+            if fx > win.x + 1.0 && fx < win.r - 1.0 && (deep || (fy > win.y + 1.0 && fy < win.b - 1.0 && fx > win.x + rad && fx < win.r - rad)) { continue }
+            let i = (y * c.w + x).to_u64()
+            let k = (0.5 - dist(fx, fy, win, rad)).clamp(0.0, 1.0)
+            if k == 1.0 { continue }
+            let was = c.px[i]
+            let up: u32 = if k == 0.0 { 0 } else { (over(0, was, (k * 255.0).to_u32()) & 0xffffff) | (((was >> 24).to_f32() * k).to_u32() * 0x1000000) }
+            let q = 1.0 - (dist(fx, fy, low, rad) / n).clamp(0.0, 1.0)
+            let under = (a * q * q * q * (1.0 - (up >> 24).to_f32() / 255.0)).to_u32()
+            c.px[i] = up + (under << 24)
+        }
+    }
+}
+
+priv fn Canvas.dot(mut c: Canvas, x: i32, y: i32, color: u32, k: f32) {
+    let i = (y * c.w + x).to_u64()
+    c.px[i] = over(c.px[i], color, ((color >> 24).to_f32() * k + 0.5).to_u32())
+}
+
+priv fn mask(mut px: Vec<u32>, row: i32, cut: Clip, m: Vec<u8>, w: i32, x: i32, y: i32, color: u32) {
+    let x0 = std.num.max(x, cut.x)
+    let x1 = std.num.min(x + w, cut.r)
+    let a = color >> 24
+    if x0 >= x1 || w == 0 { return }
+    let tall = (m.len() / w.to_u64()).to_i32()
+    for v in std.num.max(y, cut.y)..std.num.max(std.num.max(y, cut.y), std.num.min(y + tall, cut.b)) {
+        let from = (v - y) * w - x
+        let to = v * row
+        for u in x0..x1 {
+            let k = m[(from + u).to_u64()].to_u32()
+            if k > 0 {
+                let i = (to + u).to_u64()
+                px[i] = over(px[i], color, (k * a + 127) / 255)
+            }
+        }
+    }
+}
+
+pub fn Canvas.icon(mut c: Canvas, name: str, size: f32, r0: galoa.ui.geom.R, color: u32) {
+    let r = c.real(r0)
+    let n = (size * c.s).round()
+    let x = ((r.x + r.r - n) * 0.5).round().to_i32()
+    let y = ((r.y + r.b - n) * 0.5).round().to_i32()
+    let k = c.fonts.icon(name, n.to_i32())
+    mask(mut c.px, c.w, c.cut, c.fonts.icons[k], n.to_i32(), x, y, color)
+}
+
+priv fn Canvas.stamp(mut c: Canvas, face: u8, id: u16, size: f32, q: i32, y: i32, color: u32) needs { std.sys.Env, std.sys.Fs } {
+    let k = c.fonts.glyph(face, id, size, (q & 3).to_u8())
+    let b: view galoa.ui.font.Bit = c.fonts.bits[k]
+    mask(mut c.px, c.w, c.cut, b.m, b.w, (q >> 2) + b.x, y + b.y, color)
+}
+
+pub fn Canvas.bit(mut c: Canvas, face: u8, id: u16, size: f32, x: f32, y: f32, color: u32) needs { std.sys.Env, std.sys.Fs } {
+    let q = ((x + c.at.0) * c.s * 4.0).round().to_i32()
+    let v = ((y + c.at.1) * c.s).round().to_i32()
+    let k = size * c.s
+    c.stamp(face, id, k, q, v, color)
+}
+
+pub fn Canvas.area(mut c: Canvas, p0: Vec<(f32, f32)>, color: u32) {
+    let p: Vec<(f32, f32)> = []
+    for q in p0 { p.push(((q.0 + c.at.0) * c.s, (q.1 + c.at.1) * c.s)) }
+    let lo = p[0].1.min(p[1].1).min(p[2].1)
+    let hi = p[0].1.max(p[1].1).max(p[2].1)
+    for y in std.num.max(lo.floor().to_i32(), c.cut.y)..std.num.min(hi.ceil().to_i32(), c.cut.b) {
+        let fy = y.to_f32() + 0.5
+        let l = std.f32.MAX
+        let r = std.f32.MIN
+        for i in 0..3 {
+            let a = p[i]
+            let b = p[(i + 1) % 3]
+            if (a.1 <= fy) != (b.1 <= fy) {
+                let x = a.0 + (b.0 - a.0) * (fy - a.1) / (b.1 - a.1)
+                l = l.min(x)
+                r = r.max(x)
+            }
+        }
+        for x in std.num.max(l.round().to_i32(), c.cut.x)..std.num.min(r.round().to_i32(), c.cut.r) { c.dot(x, y, color, 1.0) }
+    }
+}
+
+pub fn Canvas.stroke(mut c: Canvas, a0: (f32, f32), b0: (f32, f32), t0: f32, color: u32) {
+    let a = ((a0.0 + c.at.0) * c.s, (a0.1 + c.at.1) * c.s)
+    let b = ((b0.0 + c.at.0) * c.s, (b0.1 + c.at.1) * c.s)
+    let half = (t0 * c.s * 0.5).max(0.5)
+    let dx = b.0 - a.0
+    let dy = b.1 - a.1
+    let len = (dx * dx + dy * dy).max(0.000001)
+    let pad = half + 1.0
+    let q = c.span(galoa.ui.geom.R { x: a.0.min(b.0), y: a.1.min(b.1), r: a.0.max(b.0), b: a.1.max(b.1) }, pad)
+    let whole = dy.abs() < 0.001
+    let reach: f32 = if whole { 0.0 } else { pad * len.sqrt() / dy.abs() + 1.0 }
+    for y in q.y..q.b {
+        let py = y.to_f32() + 0.5
+        let l = q.x
+        let r = q.r
+        if !whole {
+            let m = a.0 + dx * ((py - a.1) / dy).clamp(-0.1, 1.1)
+            l = std.num.max((m - reach).max(q.x.to_f32()).to_i32(), q.x)
+            r = std.num.min((m + reach).min(q.r.to_f32()).to_i32(), q.r)
+        }
+        for x in l..r {
+            let ex = x.to_f32() + 0.5 - a.0
+            let ey = py - a.1
+            let t = ((ex * dx + ey * dy) / len).clamp(0.0, 1.0)
+            let gx = ex - t * dx
+            let gy = ey - t * dy
+            let k = (half + 0.5 - (gx * gx + gy * gy).sqrt()).clamp(0.0, 1.0)
+            if k > 0.0 { c.dot(x, y, color, k) }
+        }
+    }
+}
+
+pub fn Canvas.lay(mut c: Canvas, s: str, f: galoa.ui.geom.Font, w: f32, most: u64) -> galoa.ui.font.Lay needs { std.sys.Env, std.sys.Fs } { c.fonts.lay(s, f, w, most) }
+
+pub fn Canvas.draw(mut c: Canvas, l: galoa.ui.font.Lay, x: f32, y: f32, color: u32) needs { std.sys.Env, std.sys.Fs } {
+    let s = c.s
+    let ox = (x + c.at.0) * s
+    let oy = (y + c.at.1) * s
+    for i in 0..l.lines.len() {
+        let base = (oy + (l.up + i.to_f32() * l.step) * s).round()
+        if base + l.step * s < c.cut.y.to_f32() || base - l.step * s > c.cut.b.to_f32() { continue }
+        for g in l.lines[i].glyphs { c.stamp(g.face, g.id, l.size.to_f32() * s, ((ox + g.x * s) * 4.0).round().to_i32(), base.to_i32(), color) }
+    }
+}
+
+pub fn Canvas.line(mut c: Canvas, s: str, f: galoa.ui.geom.Font, r: galoa.ui.geom.R, side: f32, color: u32) -> f32 needs { std.sys.Env, std.sys.Fs } {
+    let l = c.lay(s, f, r.w(), 1)
+    c.draw(l, r.x + (r.w() - l.w) * side, r.y + (r.h() - l.h) * 0.5, color)
+    l.w
+}
+
+test "strokes" {
+    let c = Canvas.new(20, 20, 1.0, galoa.ui.font.Fonts.new())
+    c.stroke((2.0, 2.0), (18.0, 18.0), 2.0, 0xffff0000)
+    c.stroke((-50.0, 10.0), (90.0, 10.0), 1.0, 0xff0000ff)
+    assert c.px[105] == 0xffff0000 && c.px[115] == 0 && (c.px[201] & 255) > 100
+}
+
+test "paints right" {
+    let c = Canvas.new(20, 20, 1.0, galoa.ui.font.Fonts.new())
+    c.fill(galoa.ui.geom.rc(2.0, 2.0, 16.0, 16.0), 6.0, 0xff102030)
+    c.fill(galoa.ui.geom.rc(-9.0, 9.0, 99.0, 2.0), 0.0, 0x80ffffff)
+    assert c.px[200] == 0x80808080 && c.px[42] == 0 && c.px[110] == 0xff102030
+    let v = (c.px[210] >> 16) & 255
+    assert v >= 0x86 && v < 0x8a && c.px[210] >> 24 == 255
+    assert blend(0xff000000, 0xffffffff, 1.0) == 0xffffffff && fade(0xff123456, 0.0) == 0x123456
+}

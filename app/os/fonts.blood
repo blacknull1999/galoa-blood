@@ -1,0 +1,76 @@
+namespace galoa.os.fonts
+
+const LINUX: str = r"NotoSans-Regular.ttf;OpenSans-Regular.ttf;DejaVuSans.ttf;LiberationSans-Regular.ttf;FreeSans.ttf|wqy-microhei.ttc;wqy-zenhei.ttc;DroidSansFallbackFull.ttf;DroidSansFallback.ttf|NotoSansSymbols2-Regular.ttf;Symbola.ttf;DejaVuSans.ttf|NotoEmoji-Regular.ttf;FreeSans.ttf
+NotoSans-SemiBold.ttf;OpenSans-SemiBold.ttf;NotoSans-Bold.ttf;DejaVuSans-Bold.ttf;LiberationSans-Bold.ttf;FreeSansBold.ttf|wqy-microhei.ttc;wqy-zenhei.ttc;DroidSansFallbackFull.ttf;DroidSansFallback.ttf|NotoSansSymbols2-Regular.ttf;Symbola.ttf;DejaVuSans-Bold.ttf|NotoEmoji-Bold.ttf;FreeSansBold.ttf
+NotoSerif-Regular.ttf;DejaVuSerif.ttf;LiberationSerif-Regular.ttf;FreeSerif.ttf|DejaVuSans.ttf;FreeSerif.ttf|wqy-microhei.ttc;wqy-zenhei.ttc;DroidSansFallbackFull.ttf|NotoSansSymbols2-Regular.ttf;Symbola.ttf
+NotoSerif-Italic.ttf;DejaVuSerif-Italic.ttf;LiberationSerif-Italic.ttf;FreeSerifItalic.ttf|DejaVuSans.ttf;FreeSerif.ttf|wqy-microhei.ttc;wqy-zenhei.ttc;DroidSansFallbackFull.ttf|NotoSansSymbols2-Regular.ttf;Symbola.ttf
+DejaVuSansMono.ttf;NotoSansMono-Regular.ttf;LiberationMono-Regular.ttf;FreeMono.ttf|DejaVuSans.ttf;FreeSerif.ttf|wqy-microhei.ttc;wqy-zenhei.ttc;DroidSansFallbackFull.ttf|NotoSansSymbols2-Regular.ttf;Symbola.ttf
+LiberationSerif-Regular.ttf;NotoSerif-Regular.ttf;DejaVuSerif.ttf;FreeSerif.ttf|DejaVuSans.ttf;FreeSerif.ttf|wqy-microhei.ttc;wqy-zenhei.ttc;DroidSansFallbackFull.ttf|NotoSansSymbols2-Regular.ttf;Symbola.ttf
+LiberationSerif-Bold.ttf;NotoSerif-Bold.ttf;DejaVuSerif-Bold.ttf;FreeSerifBold.ttf|DejaVuSans-Bold.ttf;FreeSerifBold.ttf|wqy-microhei.ttc;wqy-zenhei.ttc;DroidSansFallbackFull.ttf|NotoSansSymbols2-Regular.ttf;Symbola.ttf
+LiberationSerif-Italic.ttf;NotoSerif-Italic.ttf;DejaVuSerif-Italic.ttf;FreeSerifItalic.ttf|DejaVuSans.ttf;FreeSerif.ttf|wqy-microhei.ttc;wqy-zenhei.ttc;DroidSansFallbackFull.ttf|NotoSansSymbols2-Regular.ttf;Symbola.ttf
+DejaVuMathTeXGyre.ttf;FreeSerif.ttf;DejaVuSerif.ttf|DejaVuSans.ttf;FreeSerif.ttf|NotoSansSymbols2-Regular.ttf;Symbola.ttf|wqy-microhei.ttc;wqy-zenhei.ttc;DroidSansFallbackFull.ttf"
+const MACOS: str = r"Supplemental/Arial.ttf;SFNS.ttf|STHeiti Light.ttc;Supplemental/Arial Unicode.ttf|Apple Symbols.ttf;Supplemental/Arial Unicode.ttf|Supplemental/Arial Unicode.ttf
+Supplemental/Arial Bold.ttf;SFNS.ttf|STHeiti Medium.ttc;Supplemental/Arial Unicode.ttf|Apple Symbols.ttf;Supplemental/Arial Unicode.ttf|Supplemental/Arial Unicode.ttf
+Supplemental/Georgia.ttf|Supplemental/Arial Unicode.ttf|STHeiti Light.ttc|Apple Symbols.ttf
+Supplemental/Georgia Italic.ttf|Supplemental/Arial Unicode.ttf|STHeiti Light.ttc|Apple Symbols.ttf
+Menlo.ttc;Supplemental/Courier New.ttf|Supplemental/Arial Unicode.ttf|STHeiti Light.ttc|Apple Symbols.ttf
+Supplemental/Times New Roman.ttf|Supplemental/Arial Unicode.ttf|STHeiti Light.ttc|Apple Symbols.ttf
+Supplemental/Times New Roman Bold.ttf|Supplemental/Arial Unicode.ttf|STHeiti Medium.ttc|Apple Symbols.ttf
+Supplemental/Times New Roman Italic.ttf|Supplemental/Arial Unicode.ttf|STHeiti Light.ttc|Apple Symbols.ttf
+Supplemental/Times New Roman.ttf|Apple Symbols.ttf|Supplemental/Arial Unicode.ttf|STHeiti Light.ttc"
+const WINDOWS: str = r"segoeui.ttf|msyh.ttc|seguisym.ttf|seguiemj.ttf
+seguisb.ttf|msyhbd.ttc|seguisym.ttf|seguiemj.ttf
+pala.ttf|cambria.ttc|msyh.ttc|seguisym.ttf
+palai.ttf|cambriai.ttf|msyh.ttc|seguisym.ttf
+consola.ttf|cambria.ttc|msyh.ttc|seguisym.ttf
+times.ttf|cambria.ttc|msyh.ttc|seguisym.ttf
+timesbd.ttf|cambriab.ttf|msyhbd.ttc|seguisym.ttf
+timesi.ttf|cambriai.ttf|msyh.ttc|seguisym.ttf
+cambria.ttc|times.ttf|seguisym.ttf|msyh.ttc"
+
+pub fn all() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let o: Vec<str> = []
+    if !(std.os.target() is .Linux) { return o }
+    for d in [galoa.host.join(galoa.host.home(), ".local/share/fonts"), "/usr/local/share/fonts", "/usr/share/fonts"] { walk(d, 0, mut o) }
+    o
+}
+
+priv fn walk(d: str, depth: u32, mut o: Vec<str>) needs { std.sys.Fs } {
+    let found: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(d)
+    let .Some(l) = move found else { return }
+    for e in l {
+        let p = galoa.host.join(d, e.name)
+        if e.kind == .Dir { if depth < 6 { walk(p, depth + 1, mut o) } } else { o.push(p) }
+    }
+}
+
+pub fn files(all: Vec<str>, face: u64, i: u64) -> Vec<str> needs { std.sys.Env } {
+    let table = match std.os.target() {
+        .Windows => WINDOWS
+        .MacOs => MACOS
+        .Linux => LINUX
+        .Wasm => return if i == 0 { ["${[0u64, 1, 2, 3, 4, 2, 1, 3, 2][face]}"] } else if i == 1 { ["0"] } else { [] }
+    }
+    let o: Vec<str> = []
+    for n in table.split("\n")[face].split("|")[i].split(";") {
+        match std.os.target() {
+            .Windows => {
+                let root = galoa.host.variable("SystemRoot")
+                o.push(galoa.host.join(galoa.host.join(if root.is_empty() { "C:\\Windows" } else { root }, "Fonts"), n))
+            }
+            .MacOs => o.push("/System/Library/Fonts/$n")
+            _ => {
+                let end = "/$n"
+                for p in all {
+                    if p.ends_with(end) {
+                        o.push(p.clone())
+                        break
+                    }
+                }
+            }
+        }
+    }
+    o
+}
+
+test "every face has names" { for t in [LINUX, MACOS, WINDOWS] { assert t.split("\n").len() == 9 } }

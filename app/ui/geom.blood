@@ -1,0 +1,243 @@
+namespace galoa.ui.geom
+
+@derive(Copy, Eq)
+pub struct R {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub r: f32 = 0.0
+    pub b: f32 = 0.0
+}
+
+pub fn rc(x: f32, y: f32, w: f32, h: f32) -> R { R { x, y, r: x + w, b: y + h } }
+pub fn R.has(r: R, p: (f32, f32)) -> bool { p.0 >= r.x && p.0 < r.r && p.1 >= r.y && p.1 < r.b }
+pub fn R.w(r: R) -> f32 { r.r - r.x }
+pub fn R.h(r: R) -> f32 { r.b - r.y }
+pub fn R.pad(r: R, n: f32) -> R { R { x: r.x + n, y: r.y + n, r: r.r - n, b: r.b - n } }
+
+@derive(Copy, Eq)
+pub struct Font {
+    pub size: u16
+    pub face: u8
+}
+
+pub fn text(size: u16) -> Font { Font { size, face: 0 } }
+pub fn med(size: u16) -> Font { Font { size, face: 1 } }
+pub fn serif(size: u16) -> Font { Font { size, face: 2 } }
+pub fn mono(size: u16) -> Font { Font { size, face: 4 } }
+
+const ICONS: str = r###"plus|M5 12h14M12 5v14
+panel|M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 4v16
+clip|M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l8.6-8.6a4 4 0 1 1 5.7 5.7l-8.6 8.6a2 2 0 0 1-2.8-2.8l8.5-8.5
+mic|M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3
+up|M5 12l7-7 7 7M12 19V5
+x|M18 6 6 18M6 6l12 12
+check|M20 6 9 17l-5-5
+down|M6 9l6 6 6-6
+pick|M8 15l4 4 4-4M8 9l4-4 4 4
+mic|M12 19v3M19 10v2a7 7 0 0 1-14 0v-2M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z
+left|M15 18l-6-6 6-6
+right|M9 18l6-6-6-6
+audio|M2 10v3M6 6v11M10 3v18M14 8v7M18 5v13M22 10v3
+minus|M5 12h14
+big|M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z
+wide|M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7
+narrow|M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7
+stop|M7 6h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z
+play|M7 4l13 8-13 8z
+undo|M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11
+out|M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6
+dots|M11.4 5h1.2v1h-1.2zM11.4 12h1.2v1h-1.2zM11.4 19h1.2v1h-1.2z
+trash|M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6
+save|M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3
+type|M4 7V4h16v3M9 20h6M12 4v16
+copy|M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2
+front|M12 2 2 7l10 5 10-5-10-5zM2 12l10 5 10-5M2 17l10 5 10-5
+image|M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM7 9a2 2 0 1 0 4 0a2 2 0 1 0-4 0M21 15l-3.1-3.1a2 2 0 0 0-2.8 0L6 21
+history|M3 12a9 9 0 1 0 9 -9a9.75 9.75 0 0 0 -6.74 2.74L3 8M3 3v5h5M12 7v5l4 2
+file|M15 2H6a2 2 0 0 0 -2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2V7zM14 2v4a2 2 0 0 0 2 2h4
+gear|M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0"###
+
+pub fn icon_path(name: str) -> str {
+    let head = "$name|"
+    for l in std.text.lines(ICONS) { if l.starts_with(head) { return porism.text.cut(l, head.len(), l.len()) } }
+    ""
+}
+
+@derive(Copy, Eq)
+pub enum Cmd {
+    Move(f32, f32)
+    Line(f32, f32)
+    Curve(f32, f32, f32, f32, f32, f32)
+    Arc(f32, f32, f32, f32, f32, f32, f32)
+    Close
+}
+
+priv fn gap(c: u8) -> bool { c == ' ' || c == ',' || c == '\n' }
+
+pub fn svg(d: str) -> Vec<Cmd> {
+    let o: Vec<Cmd> = []
+    let i: u64 = 0
+    let c: u8 = ' '
+    let p: (f32, f32) = (0.0, 0.0)
+    let home: (f32, f32) = (0.0, 0.0)
+    while true {
+        while i < d.len() && gap(d.byte(i)) { i += 1 }
+        if i >= d.len() { return o }
+        let b = d.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') {
+            c = b
+            i += 1
+            if c == 'z' || c == 'Z' {
+                o.push(.Close)
+                p = home
+                continue
+            }
+        }
+        let need: u64 = match c | 32 {
+            'm' | 'l' => 2
+            'h' | 'v' => 1
+            'c' => 6
+            'a' => 7
+            _ => return o
+        }
+        let n: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        for k in 0..need {
+            while i < d.len() && gap(d.byte(i)) { i += 1 }
+            let s = i
+            let dot = false
+            while i < d.len() && ((d.byte(i) >= '0' && d.byte(i) <= '9') || (d.byte(i) == '-' && i == s) || (d.byte(i) == '.' && !dot)) {
+                if d.byte(i) == '.' { dot = true }
+                i += 1
+            }
+            let t = porism.text.cut(d, s, i)
+            if t.starts_with(".") { t = "0$t" } else if t.starts_with("-.") { t = "-0${porism.text.cut(t, 1, t.len())}" }
+            let v: Option<f64> = try std.num.parse_f64(t)
+            let .Some(x) = v else { return o }
+            n[k] = x.to_f32()
+        }
+        let q: (f32, f32) = if c >= 'a' { p } else { (0.0, 0.0) }
+        match c | 32 {
+            'm' => {
+                p = (n[0] + q.0, n[1] + q.1)
+                home = p
+                o.push(.Move(p.0, p.1))
+                c = if c == 'm' { 'l' } else { 'L' }
+            }
+            'l' => {
+                p = (n[0] + q.0, n[1] + q.1)
+                o.push(.Line(p.0, p.1))
+            }
+            'h' => {
+                p = (n[0] + q.0, p.1)
+                o.push(.Line(p.0, p.1))
+            }
+            'v' => {
+                p = (p.0, n[0] + q.1)
+                o.push(.Line(p.0, p.1))
+            }
+            'c' => {
+                p = (n[4] + q.0, n[5] + q.1)
+                o.push(.Curve(n[0] + q.0, n[1] + q.1, n[2] + q.0, n[3] + q.1, p.0, p.1))
+            }
+            _ => {
+                p = (n[5] + q.0, n[6] + q.1)
+                o.push(.Arc(n[0], n[1], n[2], n[3], n[4], p.0, p.1))
+            }
+        }
+    }
+    o
+}
+
+@derive(Copy)
+pub struct Edge {
+    pub a: (f32, f32)
+    pub b: (f32, f32)
+}
+
+pub fn lines(d: Vec<Cmd>) -> Vec<Edge> {
+    let o: Vec<Edge> = []
+    let p: (f32, f32) = (0.0, 0.0)
+    let home: (f32, f32) = (0.0, 0.0)
+    for c in d {
+        match c {
+            .Move(x, y) => {
+                p = (x, y)
+                home = p
+            }
+            .Line(x, y) => {
+                o.push(Edge { a: p, b: (x, y) })
+                p = (x, y)
+            }
+            .Close => {
+                o.push(Edge { a: p, b: home })
+                p = home
+            }
+            .Curve(v0, v1, v2, v3, v4, v5) => {
+                let a = p
+                for i in 1..=12 {
+                    let t = i.to_f32() / 12.0
+                    let u = 1.0 - t
+                    let k0 = u * u * u
+                    let k1 = 3.0 * u * u * t
+                    let k2 = 3.0 * u * t * t
+                    let k3 = t * t * t
+                    let q = (k0 * a.0 + k1 * v0 + k2 * v2 + k3 * v4, k0 * a.1 + k1 * v1 + k2 * v3 + k3 * v5)
+                    o.push(Edge { a: p, b: q })
+                    p = q
+                }
+            }
+            .Arc(rx0, ry0, turn, large, sweep, x, y) => {
+                let angle: f32 = turn * 0.017453292519943295
+                let (sin, cos) = angle.sin_cos()
+                let mx = (p.0 - x) * 0.5
+                let my = (p.1 - y) * 0.5
+                let a = cos * mx + sin * my
+                let b = cos * my - sin * mx
+                let grow = ((a / rx0) * (a / rx0) + (b / ry0) * (b / ry0)).sqrt().max(1.0)
+                let rx = rx0.abs() * grow
+                let ry = ry0.abs() * grow
+                let low = (rx * b) * (rx * b) + (ry * a) * (ry * a)
+                if low == 0.0 || !low.is_finite() {
+                    o.push(Edge { a: p, b: (x, y) })
+                    p = (x, y)
+                    continue
+                }
+                let k = (((rx * ry) * (rx * ry) - low) / low).max(0.0).sqrt()
+                if (large != 0.0) == (sweep != 0.0) { k = -k }
+                let u = k * rx * b / ry
+                let v = -k * ry * a / rx
+                let cx = cos * u - sin * v + (p.0 + x) * 0.5
+                let cy = sin * u + cos * v + (p.1 + y) * 0.5
+                let from = ((b - v) / ry).atan2((a - u) / rx)
+                let by = ((-b - v) / ry).atan2((-a - u) / rx) - from
+                let full: f32 = 6.283185307179586
+                if sweep != 0.0 && by < 0.0 { by += full } else if sweep == 0.0 && by > 0.0 { by -= full }
+                let n = (by.abs() * 5.0).ceil().max(1.0).to_i32()
+                for i in 1..=n {
+                    let (s, c1) = (from + by * i.to_f32() / n.to_f32()).sin_cos()
+                    let q = if i == n { (x, y) } else { (cx + cos * rx * c1 - sin * ry * s, cy + sin * rx * c1 + cos * ry * s) }
+                    o.push(Edge { a: p, b: q })
+                    p = q
+                }
+            }
+        }
+    }
+    o
+}
+
+test "arcs are round" {
+    for d in ["M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0", "M12 2a10 10 0 0 1 0 20"] {
+        let l = lines(svg(d))
+        assert l.len() > 12
+        for e in l { assert ((e.b.0 - 12.0).hypot(e.b.1 - 12.0) - 10.0).abs() < 0.01 }
+    }
+}
+
+test "reads svg" { assert svg("M1 2h3v-1l1 1z") == [Cmd.Move(1.0, 2.0), Cmd.Line(4.0, 2.0), Cmd.Line(4.0, 1.0), Cmd.Line(5.0, 2.0), Cmd.Close] }
+
+test "icons are whole" {
+    for l in std.text.lines(ICONS) {
+        let n = l.split("|")[0].clone()
+        assert svg(icon_path(n)).len() > 1
+    }
+}

@@ -1,0 +1,44 @@
+namespace galoa.ui.theme
+
+@derive(Copy)
+pub struct Theme {
+    pub bg: u32
+    pub side: u32
+    pub card: u32
+    pub ink: u32
+    pub dim: u32
+    pub line: u32
+    pub off: u32
+    pub pop: u32
+    pub hover: u32
+    pub accent: u32
+    pub on: u32
+    pub blue: u32
+    pub green: u32
+    pub amber: u32
+    pub red: u32
+    pub white: u32
+    pub on_ink: u32
+}
+
+pub fn at(t: f32) -> Theme {
+    Theme {
+        bg: galoa.ui.canvas.blend(0xfffcfbf7, 0xff191816, t)
+        side: galoa.ui.canvas.blend(0xfff4f1e9, 0xff131210, t)
+        card: galoa.ui.canvas.blend(0xffffffff, 0xff242320, t)
+        ink: galoa.ui.canvas.blend(0xff1c1a17, 0xffece8df, t)
+        dim: galoa.ui.canvas.blend(0xff7d766a, 0xff968f82, t)
+        line: galoa.ui.canvas.blend(0xffe4dfd2, 0xff35332e, t)
+        off: galoa.ui.canvas.blend(0xffe3dfd5, 0xff3c3a35, t)
+        pop: galoa.ui.canvas.blend(0xffffffff, 0xff2d2b27, t)
+        hover: galoa.ui.canvas.blend(0x0f1c1a17, 0x16ffffff, t)
+        accent: galoa.ui.canvas.blend(0xff2b5bc7, 0xff7fa6ff, t)
+        on: galoa.ui.canvas.blend(0xff2f8f57, 0xff3fae6e, t)
+        blue: galoa.ui.canvas.blend(0xff2b5bc7, 0xff7fa6ff, t)
+        green: galoa.ui.canvas.blend(0xff2a7a4a, 0xff6cc38d, t)
+        amber: galoa.ui.canvas.blend(0xff9a6409, 0xffe0ab4f, t)
+        red: galoa.ui.canvas.blend(0xffc0392b, 0xffff7a6b, t)
+        white: 0xffffffff
+        on_ink: galoa.ui.canvas.blend(0xffffffff, 0xff14120f, t)
+    }
+}
