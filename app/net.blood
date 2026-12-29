@@ -59,7 +59,7 @@ pub fn fetch(url: str, to: str, size: u64, tell: |u64| -> ()) needs { std.sys.Cl
         if turn > 0 { std.sys.Clock.sleep(std.time.millis(2000)) }
         let cmd = std.sys.command(curl())
         cmd.args = base()
-        for a in ["--speed-limit", "1", "--speed-time", "60", "-C", "-", "-o"] { cmd.args.push(a.clone()) }
+        for a in ["-L", "--proto-redir", "=https", "--max-redirs", "5", "--speed-limit", "1", "--speed-time", "60", "-C", "-", "-o"] { cmd.args.push(a.clone()) }
         cmd.args.push(to.clone())
         cmd.args.push("--")
         cmd.args.push(url.clone())
