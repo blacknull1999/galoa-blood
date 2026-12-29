@@ -1,2 +1,777 @@
 namespace galoa.web
-pub fn open(stop: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } { galoa.engine.rig.Rig.tell(.Web(false, "")) }
+
+const PORT: u16 = 8711
+const DAY: u64 = 86400000000000
+const SECOND: u64 = 1000000000
+const CROWD: u64 = 48
+const LONG: u64 = 100000
+const HEAVY: u64 = 15000000
+const PLAIN: str = "text/plain; charset=utf-8"
+
+fn doze(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
+fn wipe(p: str) needs { std.sys.Fs } { galoa.engine.store.drop_tree(p) }
+pub fn open(stop: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let fixed = Fixed.read(galoa.engine.store.text(key("galoa.vercel")))
+    let own: Option<std.os.Fd> = try std.sys.Net.listen(std.sys.SocketAddr.localhost(PORT), std.sys.ListenOptions {})
+    let any: Option<std.os.Fd> = if move own is .Some(f) { .Some(move f) } else { try std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}) }
+    let .Some(fd) = move any else {
+        galoa.engine.rig.Rig.tell(.Web(false, ""))
+        return galoa.engine.rig.Rig.tell(.Failed("NET"))
+    }
+    let port = (std.sys.Net.local_port(fd) ?? PORT).to_u64()
+    let code = if fixed is .Some(f) { f.code() } else { galoa.engine.tools.code() }
+    sweep()
+    galoa.engine.log.add("web", "on")
+    scope {
+        let t = fork { listen(fd, code, stop) }
+        tunnel(fixed, port, code, stop)
+        std.tasks.Task.join_ok(move t)
+    }
+    std.sys.Net.close_quiet(move fd)
+}
+fn going(stop: u64, from: Option<u64>) -> bool needs { galoa.engine.rig.Rig, std.sys.Clock } { !galoa.engine.rig.Rig.on(stop) && (if from is .Some(t) { std.sys.Clock.now() - t < DAY } else { true }) }
+fn tunnel(fixed: Option<Fixed>, port: u64, code: str, stop: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let from: Option<u64> = if fixed is .Some(_) { .None } else { .Some(std.sys.Clock.now()) }
+    let vps: Option<Vps> = if galoa.host.which("ssh") is .Some(_) { Vps.read(galoa.engine.store.text(key("galoa.vps"))) } else { .None }
+    if vps is .None && galoa.host.which("cloudflared") is .None {
+        galoa.engine.rig.Rig.tell(.Web(true, "http://127.0.0.1:$port/$code/"))
+        galoa.engine.rig.Rig.tell(.Failed("NO_TUNNEL"))
+        while going(stop, from) { doze(300) }
+    }
+    let bad: u64 = 0
+    while going(stop, from) {
+        let w = Way { vps: vps.clone() }
+        ride(mut w, port, code, stop, from, fixed)
+        if !going(stop, from) { break }
+        galoa.engine.log.add("web", w.why)
+        if w.up {
+            bad = 0
+            galoa.engine.rig.Rig.tell(.Web(true, ""))
+        } else {
+            bad += 1
+            if bad == 2 { galoa.engine.rig.Rig.tell(.Failed("TUNNEL|${w.why}")) }
+        }
+        let rest = std.sys.Clock.now()
+        while going(stop, from) && std.sys.Clock.now() - rest < 5 * SECOND { doze(200) }
+    }
+    if fixed is .Some(f) { if galoa.engine.rig.Rig.mark("web") == 0 { let _ = f.point("", 5000) } }
+    if !galoa.engine.rig.Rig.on(stop) {
+        galoa.engine.rig.Rig.halt(stop)
+        galoa.engine.log.add("web", "off after a day")
+        galoa.engine.rig.Rig.tell(.Web(false, ""))
+    }
+}
+@derive(Eq)
+struct Fixed { site: str, secret: str }
+fn Fixed.read(s: str) -> Option<Fixed> {
+    let w = galoa.engine.util.words(s)
+    if w.len() < 2 || !w[0].starts_with("https://") || w[1].len() < 32 { return .None }
+    .Some(Fixed { site: galoa.engine.util.trim_end_of(w[0], "/"), secret: w[1].clone() })
+}
+fn Fixed.code(f: Fixed) -> str { galoa.engine.util.cut_at(galoa.engine.hash.sha_text("galoa link ${f.secret}"), 0, 32) }
+fn Fixed.link(f: Fixed) -> str { "${f.site}/${f.code()}" }
+fn Fixed.point(f: Fixed, link: str, wait: u64) -> str needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } {
+    let h: Vec<(str, str)> = [("Authorization", "Bearer ${f.secret}"), ("Content-Type", "application/json")]
+    match try galoa.engine.net.send("POST", "${f.site}/api/link", h, std.bytes.of_str(galoa.engine.json.obj().str_("link", link).dump()), wait) {
+        .Ok(r) => {
+            let n = r.status
+            r.close()
+            if n == 204 { "" } else { "HTTP $n" }
+        }
+        .Err(e) => e.why.clone()
+    }
+}
+fn Fixed.follow(f: Fixed, move e: galoa.engine.events.Event) -> Vec<galoa.engine.events.Event> needs { galoa.host.Vars, std.sys.Fs, std.sys.Process } {
+    let o: Vec<galoa.engine.events.Event> = []
+    match move e {
+        .Web(true, l) if !l.is_empty() => {
+            let why = f.point(l, 20000)
+            if why.is_empty() { o.push(.Web(true, f.link())) } else {
+                o.push(.Web(true, l))
+                o.push(.Failed("VERCEL|$why"))
+            }
+        }
+        e => o.push(e)
+    }
+    move o
+}
+fn key(name: str) -> str needs { galoa.host.Vars } { galoa.host.join(galoa.host.join(galoa.host.home(), ".ssh"), name) }
+@derive(Eq)
+struct Vps { login: str, url: str }
+fn Vps.read(s: str) -> Option<Vps> {
+    let w = galoa.engine.util.words(s)
+    if w.len() < 2 || !w[0].contains("@") || w[0].starts_with("-") || !w[1].starts_with("https://") { return .None }
+    .Some(Vps { login: w[0].clone(), url: galoa.engine.util.trim_end_of(w[1], "/") })
+}
+fn Vps.args(v: Vps, port: u64) -> Vec<str> {
+    let o: Vec<str> = []
+    for x in ["BatchMode=yes", "IdentitiesOnly=yes", "ForwardAgent=no", "ExitOnForwardFailure=yes", "ServerAliveInterval=15", "ServerAliveCountMax=3", "ConnectTimeout=15", "StrictHostKeyChecking=yes", "IdentityFile=galoa", "UserKnownHostsFile=galoa.hosts"] {
+        o.push("-o")
+        o.push(x.clone())
+    }
+    for x in ["-F", "none", "-v", "-N", "-T", "-R", "127.0.0.1:$PORT:127.0.0.1:$port", v.login.clone()] { o.push(x.clone()) }
+    move o
+}
+struct Way { vps: Option<Vps> = .None, link: str = "", up: bool = false, bad: u64 = 0, why: str = "" }
+fn Way.command(w: Way, port: u64) -> Option<std.sys.Command> needs { galoa.host.Vars, std.sys.Fs } {
+    let .Some(exe) = galoa.host.which(if w.vps is .Some(_) { "ssh" } else { "cloudflared" }) else { return .None }
+    let c = std.sys.command(exe)
+    if w.vps is .Some(v) {
+        c.cwd = galoa.host.join(galoa.host.home(), ".ssh")
+        c.args = v.args(port)
+    } else {
+        let cfg = galoa.host.join(galoa.engine.store.at("web"), "cloudflared.yml")
+        galoa.engine.store.put_text(cfg, "") ?? ()
+        c.args = ["tunnel", "--config", cfg, "--no-autoupdate", "--url", "http://127.0.0.1:$port"]
+    }
+    c.stdout = .Null
+    .Some(c)
+}
+fn Way.hear(mut w: Way, line: str, code: str) -> Option<galoa.engine.events.Event> {
+    let s = galoa.engine.util.trim(line)
+    if w.vps is .Some(v) {
+        if !s.is_empty() && !s.starts_with("debug") { w.why = galoa.engine.util.first(s, 200) }
+        if w.up || !s.contains("remote forward success") { return .None }
+        w.link = "${v.url}/$code/"
+    } else {
+        if galoa.engine.util.split_once(s, " ERR ") is .Some(x) { w.why = galoa.engine.util.first(galoa.engine.util.trim(galoa.engine.util.split(x.1, " ERR ")[0]), 200) }
+        if w.up { return .None }
+        if public(s) is .Some(u) { w.link = "$u/$code/" }
+        if s.contains(" ERR ") && !w.link.is_empty() {
+            w.bad += 1
+            if w.bad == 2 { return .Some(.Failed("BLOCKED")) }
+        }
+        if !s.contains("Registered tunnel connection") || w.link.is_empty() { return .None }
+    }
+    w.up = true
+    .Some(.Web(true, w.link.clone()))
+}
+fn ride(mut w: Way, port: u64, code: str, stop: u64, from: Option<u64>, fixed: Option<Fixed>) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let .Some(c) = w.command(port) else {
+        w.why = "not found"
+        return
+    }
+    let o = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Capture, own_group: true, reset_sigpipe: true, detached: false }
+    let kid = std.sys.spawn_io(c, o) catch { e => {
+        w.why = "$e"
+        return
+    } }
+    let got = std.bytes.Bytes.new()
+    let open = true
+    while open && going(stop, from) {
+        match try kid.read_stderr_within(mut got, 300000000) {
+            .Ok(n) => open = n > 0
+            .Err(e) => { if e.kind != .TimedOut { open = false } }
+        }
+        let text = std.text.from_utf8_lossy(got.view_of())
+        let l = galoa.engine.util.split(text, "\n")
+        if l.len() < 2 && open { continue }
+        got.clear()
+        for i in 0..l.len() {
+            if i + 1 == l.len() && open {
+                got.push_str(l[i])
+                continue
+            }
+            if w.hear(l[i], code) is .Some(e) { if fixed is .Some(f) { for x in f.follow(e.clone()) { galoa.engine.rig.Rig.tell(x.clone()) } } else { galoa.engine.rig.Rig.tell(e.clone()) } }
+        }
+    }
+    kid.abort()
+}
+fn public(s: str) -> Option<str> {
+    let .Some(i) = galoa.engine.util.find(s, "https://", 0) else { return .None }
+    let to = i + 8
+    while to < s.len() && ((s.byte(to) < 128 && galoa.engine.util.letter(s.byte(to).to_u32())) || galoa.engine.util.digit(s.byte(to).to_u32()) || s.byte(to) == '-' || s.byte(to) == '.') { to += 1 }
+    let h = galoa.engine.util.cut_at(s, i + 8, to)
+    if h.ends_with(".trycloudflare.com") && h != "api.trycloudflare.com" { .Some("https://$h") } else { .None }
+}
+fn sweep() needs { galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    let now = std.sys.Clock.wall().ns
+    for e in galoa.engine.store.names(galoa.engine.store.at("web")) {
+        let p = galoa.host.join(galoa.engine.store.at("web"), e.name)
+        let st: Option<std.sys.Stat> = try std.sys.Fs.stat(p)
+        if st is .Some(x) { if now - x.modified.ns > DAY.to_i64() { if e.kind == .Dir { galoa.engine.store.drop_tree(p) } else { galoa.engine.store.drop_file(p) } } }
+    }
+}
+
+fn listen(fd: std.os.Fd, code: str, stop: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    std.sys.Net.set_nonblocking(fd, true) ?? ()
+    scope {
+        let t = std.Vec.new<std.tasks.Task<(), std.tasks.NoError>>()
+        while !galoa.engine.rig.Rig.on(stop) {
+            let i: u64 = 0
+            while i < t.len() { if t[i].is_finished() { if (try t.remove(i)) is .Ok(d) { std.tasks.Task.join_ok(move d) } } else { i += 1 } }
+            match try std.sys.Net.accept_nonblocking(fd) {
+                .Ok(c) => { if t.len() >= CROWD { std.sys.Net.close_quiet(move c) } else { { let raw = std.os.into_raw(move c); t.push(fork { one(std.os.from_raw(raw), code, stop) }) } } }
+                .Err(_) => doze(20)
+            }
+        }
+        for d in move t { std.tasks.Task.join_ok(move d) }
+    }
+}
+fn one(move fd: std.os.Fd, code: str, stop: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    std.sys.Net.set_nonblocking(fd, true) ?? ()
+    if Ask.read(fd) is .Some(q) { serve(fd, q, code, stop) }
+    std.sys.Net.close_quiet(move fd)
+}
+struct Ask { way: str, path: str, heads: Vec<(str, str)>, early: Vec<u8> }
+fn more(fd: std.os.Fd, mut got: std.bytes.Bytes, wait: u64) -> bool needs { std.sys.Clock, std.sys.Net } {
+    let from = std.sys.Clock.now()
+    while std.sys.Clock.now() - from < wait {
+        match try std.sys.Net.recv_upto(fd, mut got, 65536) {
+            .Ok(n) => return n > 0
+            .Err(e) => { if e.kind != .WouldBlock { return false } }
+        }
+        doze(1)
+    }
+    false
+}
+fn slice(b: std.bytes.Bytes, from: u64, to: u64) -> Vec<u8> {
+    let o: Vec<u8> = []
+    let v = b.view_of()
+    for i in from..std.num.max(from, std.num.min(to, v.len())) { o.push(v[i]) }
+    move o
+}
+fn Ask.read(fd: std.os.Fd) -> Option<Ask> needs { std.sys.Clock, std.sys.Net } {
+    let got = std.bytes.Bytes.new()
+    let from = std.sys.Clock.now()
+    let i: u64 = 0
+    let end: Option<u64> = .None
+    while end is .None {
+        if !more(fd, mut got, 10 * SECOND) { return .None }
+        while i + 4 <= got.len() && end is .None {
+            if got.byte(i) == '\r' && got.byte(i + 1) == '\n' && got.byte(i + 2) == '\r' && got.byte(i + 3) == '\n' { end = .Some(i) }
+            i += 1
+        }
+        if end is .None && (got.len() > 32768 || std.sys.Clock.now() - from > 15 * SECOND) { return .None }
+    }
+    let at = end ?? 0
+    let l = galoa.engine.util.lines(std.text.from_utf8_lossy(got.view_of()[0..at]))
+    if l.is_empty() { return .None }
+    let first = galoa.engine.util.split(l[0], " ")
+    if first.len() < 2 { return .None }
+    let heads: Vec<(str, str)> = []
+    for x in l { if galoa.engine.util.split_once(x, ":") is .Some(h) { heads.push((galoa.engine.util.lowercase(h.0), galoa.engine.util.trim(h.1))) } }
+    .Some(Ask { way: first[0].clone(), path: first[1].clone(), heads, early: slice(got, at + 4, got.len()) })
+}
+fn Ask.head(q: Ask, k: str) -> str {
+    for h in q.heads { if h.0 == k { return h.1.clone() } }
+    ""
+}
+fn Ask.body(q: Ask, fd: std.os.Fd, most: u64) -> Option<Vec<u8>> needs { std.sys.Clock, std.sys.Net } {
+    let .Some(want) = galoa.engine.util.num(q.head("content-length")) else { return .None }
+    if want > most { return .None }
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(q.early)
+    let from = std.sys.Clock.now()
+    while b.len() < want { if std.sys.Clock.now() - from > 300 * SECOND || !more(fd, mut b, 10 * SECOND) { return .None } }
+    .Some(slice(b, 0, want))
+}
+fn same(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    let d: u8 = 0
+    for i in 0..a.len() { d = d | (a.byte(i) ^ b.byte(i)) }
+    d == 0
+}
+fn nibble(c: u8) -> Option<u8> { if c >= '0' && c <= '9' { .Some(c - '0') } else if c >= 'a' && c <= 'f' { .Some(c - 'a' + 10) } else if c >= 'A' && c <= 'F' { .Some(c - 'A' + 10) } else { .None } }
+fn unescape(s: str) -> str {
+    let o: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '%' && i + 2 < s.len() {
+            if nibble(s.byte(i + 1)) is .Some(a) {
+                if nibble(s.byte(i + 2)) is .Some(b) {
+                    o.push(a * 16 + b)
+                    i += 3
+                    continue
+                }
+            }
+        }
+        o.push(s.byte(i))
+        i += 1
+    }
+    std.text.from_utf8_lossy(o)
+}
+fn put(fd: std.os.Fd, b: Vec<u8>) -> bool needs { std.sys.Clock, std.sys.Net } {
+    let from = std.sys.Clock.now()
+    let i: u64 = 0
+    let none: Vec<u8> = []
+    while i < b.len() {
+        match try std.sys.Net.send_vectored2(fd, b[i..std.num.min(b.len(), i + 262144)], none) {
+            .Ok(n) => {
+                i += n
+                if n > 0 { from = std.sys.Clock.now() }
+            }
+            .Err(e) => {
+                if e.kind != .WouldBlock || std.sys.Clock.now() - from > 30 * SECOND { return false }
+                doze(2)
+            }
+        }
+    }
+    true
+}
+fn reply(fd: std.os.Fd, code: str, kind: str, extra: str, b: Vec<u8>) needs { std.sys.Clock, std.sys.Net } {
+    let o = std.bytes.of_str("HTTP/1.1 $code\r\nContent-Type: $kind\r\nContent-Length: ${b.len()}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Robots-Tag: noindex\r\n$extra\r\n")
+    o.append_copy(b)
+    let _ = put(fd, o)
+}
+fn say(fd: std.os.Fd, code: str, s: str) needs { std.sys.Clock, std.sys.Net } { reply(fd, code, PLAIN, "", std.bytes.of_str(s)) }
+fn none(fd: std.os.Fd) needs { std.sys.Clock, std.sys.Net } { reply(fd, "404 Not Found", "text/plain", "", []) }
+fn font(n: str) -> Option<Vec<u8>> {
+    match n {
+        "0.ttf" => .Some(galoa.assets.fonts.f0())
+        "1.ttf" => .Some(galoa.assets.fonts.f1())
+        "2.ttf" => .Some(galoa.assets.fonts.f2())
+        "3.ttf" => .Some(galoa.assets.fonts.f3())
+        "4.ttf" => .Some(galoa.assets.fonts.f4())
+        _ => .None
+    }
+}
+fn serve(fd: std.os.Fd, q: Ask, code: str, stop: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let (path, query) = if galoa.engine.util.split_once(q.path, "?") is .Some(x) { (x.0.clone(), x.1.clone()) } else { (q.path.clone(), "") }
+    if !path.starts_with("/") { return }
+    let (k, rest) = if galoa.engine.util.split_once(galoa.engine.util.from(path, 1), "/") is .Some(x) { (x.0.clone(), x.1.clone()) } else { ("", "") }
+    if !same(k, code) { return none(fd) }
+    let host = q.head("host")
+    let ours = if galoa.engine.util.split_once(q.head("origin"), "://") is .Some(o) { o.1 == host } else { false }
+    if q.way == "GET" {
+        if rest.is_empty() { return reply(fd, "200 OK", "text/html; charset=utf-8", "Cache-Control: no-store\r\nContent-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; font-src 'self'; connect-src 'self' ws://$host wss://$host; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n", std.bytes.of_str(galoa.assets.page.HTML)) }
+        if rest == "page.js" { return reply(fd, "200 OK", "text/javascript; charset=utf-8", "Cache-Control: no-cache\r\n", std.bytes.of_str(galoa.assets.page.JS)) }
+        if rest == "page.wasm" { return reply(fd, "200 OK", "application/wasm", "Content-Encoding: gzip\r\nCache-Control: no-cache\r\n", galoa.assets.wasm.gz()) }
+        if font(rest) is .Some(b) { return reply(fd, "200 OK", "font/ttf", "Content-Encoding: gzip\r\nCache-Control: private, max-age=86400\r\n", b) }
+        if rest == "ws" && ours && std.text.lower(q.head("upgrade")) == "websocket" {
+            if put(fd, std.bytes.of_str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept(q.head("sec-websocket-key"))}\r\n\r\n")) { talk(fd, q.early, stop) }
+            return
+        }
+    }
+    if q.way == "POST" && ours {
+        if rest == "file" { return upload(fd, q, unescape(galoa.engine.util.strip(query, "name=") ?? "")) }
+        if rest == "markdown" {
+            if q.body(fd, 4194304) is .Some(b) { say(fd, "200 OK", galoa.engine.markdown.from_html(std.text.from_utf8_lossy(b))) }
+            return
+        }
+    }
+    none(fd)
+}
+fn upload(fd: std.os.Fd, q: Ask, name: str) needs { galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Random } {
+    let .Some(b) = q.body(fd, HEAVY) else {
+        say(fd, "413 Content Too Large", "BIG_ATTACH|${galoa.engine.files.name(name)}")
+        std.sys.Net.shutdown_write(fd) ?? ()
+        let waste = std.bytes.Bytes.new()
+        let n: u64 = 0
+        while n < HEAVY * 10 && more(fd, mut waste, 2 * SECOND) {
+            n += waste.len()
+            waste.clear()
+        }
+        return
+    }
+    let id = galoa.engine.tools.code()
+    let d = galoa.host.join(galoa.engine.store.at("web"), id)
+    match try galoa.engine.files.keep(d, name, b) {
+        .Ok(p) => say(fd, "200 OK", "$id/${galoa.engine.files.name(p)}")
+        .Err(e) => {
+            wipe(d)
+            say(fd, "422 Unprocessable Content", e.why)
+        }
+    }
+}
+
+@overflow(wrap)
+fn sha1(b: Vec<u8>) -> Vec<u8> {
+    let h: Vec<u32> = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0]
+    let m = b.clone()
+    m.push(0x80)
+    while m.len() % 64 != 56 { m.push(0) }
+    for i in 0..8u64 { m.push((b.len() * 8 >> (56 - i * 8) & 255).to_u8()) }
+    let at: u64 = 0
+    while at < m.len() {
+        let w: Vec<u32> = []
+        for i in 0..16u64 { w.push(m[at + i * 4].to_u32() << 24 | m[at + i * 4 + 1].to_u32() << 16 | m[at + i * 4 + 2].to_u32() << 8 | m[at + i * 4 + 3].to_u32()) }
+        for i in 16..80u64 { w.push(turn(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1)) }
+        let (a, b, c, d, e) = (h[0], h[1], h[2], h[3], h[4])
+        for i in 0..80u64 {
+            let (f, k): (u32, u32) = if i < 20 { ((b & c) | (~b & d), 0x5A827999) } else if i < 40 { (b ^ c ^ d, 0x6ED9EBA1) } else if i < 60 { ((b & c) | (b & d) | (c & d), 0x8F1BBCDC) } else { (b ^ c ^ d, 0xCA62C1D6) }
+            let t = turn(a, 5) + f + e + k + w[i]
+            e = d
+            d = c
+            c = turn(b, 30)
+            b = a
+            a = t
+        }
+        h[0] = h[0] + a
+        h[1] = h[1] + b
+        h[2] = h[2] + c
+        h[3] = h[3] + d
+        h[4] = h[4] + e
+        at += 64
+    }
+    let o: Vec<u8> = []
+    for x in h { for s in [24u32, 16, 8, 0] { o.push((x >> s & 255).to_u8()) } }
+    move o
+}
+fn turn(x: u32, n: u32) -> u32 { x << n | x >> (32 - n) }
+fn accept(k: str) -> str { std.enc.base64_str(sha1(std.bytes.of_str("${k}258EAFA5-E914-47DA-95CA-C5AB0DC85B11")), .Standard) }
+fn frame(kind: u8, b: Vec<u8>) -> Vec<u8> {
+    let o: Vec<u8> = [0x80 | kind]
+    let n = b.len()
+    let size: u64 = if n < 126 { 0 } else if n < 65536 { 2 } else { 8 }
+    o.push(if size == 0 { n.to_u8() } else if size == 2 { 126 } else { 127 })
+    for i in 0..size { o.push((n >> ((size - 1 - i) * 8) & 255).to_u8()) }
+    o.append_copy(b)
+    move o
+}
+fn note(v: galoa.engine.json.V) -> Vec<u8> { frame(1, std.bytes.of_str(v.dump())) }
+enum Got { Wait, Bad, Said(u8, Vec<u8>) }
+struct Ear { got: Vec<u8> = [], kind: u8 = 0, all: Vec<u8> = [], early: Vec<(u8, Vec<u8>)> = [] }
+fn Ear.next(mut r: Ear) -> Got {
+    loop {
+        let g = r.got.len()
+        if g < 2 { return .Wait }
+        let (h, x) = (r.got[0], r.got[1])
+        let end = h & 0x80 != 0
+        let k = h & 15
+        if h & 0x70 != 0 || x & 0x80 == 0 { return .Bad }
+        let n = (x & 127).to_u64()
+        let at: u64 = 2
+        if n >= 126 {
+            let size: u64 = if n == 126 { 2 } else { 8 }
+            if g < 2 + size { return .Wait }
+            n = 0
+            for i in 0..size {
+                if n > 0xffffffffffff { return .Bad }
+                n = n << 8 | r.got[2 + i].to_u64()
+            }
+            at += size
+        }
+        if n > (LONG * 8).saturating_sub(r.all.len()) { return .Bad }
+        if g < at + 4 + n { return .Wait }
+        let b: Vec<u8> = []
+        for i in 0..n { b.push(r.got[at + 4 + i] ^ r.got[at + i % 4]) }
+        let left: Vec<u8> = []
+        for i in at + 4 + n..g { left.push(r.got[i]) }
+        r.got = move left
+        if k >= 8 {
+            if end && n < 126 && r.all.is_empty() { return .Said(k, b) }
+            if k == 8 || n > 125 { return .Bad }
+            continue
+        }
+        if (k == 0) == (r.kind == 0) { return .Bad }
+        if k > 0 { r.kind = k }
+        r.all.append_copy(b)
+        if end {
+            let kind = r.kind
+            r.kind = 0
+            return .Said(kind, std.mem.replace(mut r.all, []))
+        }
+    }
+}
+struct Sent { id: str, n: u64, log: bool, v: galoa.engine.json.V }
+struct Print { id: str, lang: u64, title: str, input: str, text: galoa.engine.project.Text }
+struct Desk { open: str = "", sent: Vec<Sent> = [], papers: Vec<Print> = [], fonts: galoa.ui.font.Fonts }
+fn talk(fd: std.os.Fd, early: Vec<u8>, stop: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let d = Desk { fonts: galoa.ui.font.Fonts.new() }
+    let r = Ear { got: early.clone() }
+    let times: Vec<u64> = []
+    let (seen, was) = (std.u64.MAX, "")
+    let (heard, beat) = (std.sys.Clock.now(), std.sys.Clock.now())
+    let ids: Vec<str> = []
+    for x in galoa.engine.rig.Rig.hall() { ids.push(x.1.id.clone()) }
+    if !put(fd, note(galoa.engine.json.obj().with("hello", galoa.engine.json.strs(ids)))) { return }
+    let first = true
+    while true {
+        if galoa.engine.rig.Rig.on(stop) {
+            let _ = put(fd, frame(8, []))
+            return
+        }
+        let b = std.bytes.Bytes.new()
+        match try std.sys.Net.recv_upto(fd, mut b, 65536) {
+            .Ok(n) => {
+                if n == 0 { return }
+                heard = std.sys.Clock.now()
+                r.got.append_copy(slice(b, 0, b.len()))
+            }
+            .Err(e) => { if e.kind != .WouldBlock || std.sys.Clock.now() - heard > 60 * SECOND { return } }
+        }
+        let wait = false
+        while !wait {
+            match r.next() {
+                .Wait => wait = true
+                .Bad => return
+                .Said(k, m) => {
+                    if k == 8 { return }
+                    if k == 9 { if !put(fd, frame(10, m)) { return } }
+                    if k == 1 {
+                        let now = std.sys.Clock.now()
+                        times.push(now)
+                        times.retain(|t| now - t < 10 * SECOND)
+                        let why = if times.len() > 40 { "SLOW" } else { match try order(std.text.from_utf8_lossy(m), mut d.open) {
+                            .Ok(_) => ""
+                            .Err(e) => e.why.clone()
+                        } }
+                        if !why.is_empty() { if !put(fd, note(galoa.engine.json.obj().str_("note", why))) { return } }
+                    }
+                }
+            }
+        }
+        let n = galoa.engine.rig.Rig.halls()
+        if first || n != seen || d.open != was {
+            first = false
+            if !d.push(fd) { return }
+            seen = n
+            was = d.open.clone()
+        }
+        if std.sys.Clock.now() - beat >= 20 * SECOND {
+            beat = std.sys.Clock.now()
+            if !put(fd, frame(9, [])) { return }
+        }
+        doze(20)
+    }
+}
+fn letter(v: galoa.engine.json.V) -> str fails { galoa.host.Bad } {
+    let t = galoa.engine.markdown.clean(v.s("text"))
+    if galoa.engine.util.count(t) > LONG { fail galoa.host.bad("LONG") }
+    t
+}
+fn pins(v: galoa.engine.json.V) -> Vec<str> needs { galoa.host.Vars, std.sys.Fs } fails { galoa.host.Bad } {
+    let o: Vec<str> = []
+    let l = v.get("files")
+    for i in 0..std.num.min(l.len(), 8) { o.push(kept(l.item(i).str())?) }
+    o
+}
+fn order(s: str, mut open: str) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs } fails { galoa.host.Bad } {
+    let .Some(v) = galoa.engine.json.parse(s) else { fail galoa.host.bad("SHAPE") }
+    let lang = std.num.min(v.u("lang"), 3)
+    let k = v.s("do")
+    if k == "open" {
+        open = v.s("id")
+        return
+    }
+    if k == "new" {
+        let t = letter(v)?
+        let f = pins(v)?
+        if t.is_empty() && f.is_empty() { return }
+        let p = galoa.engine.project.with(t, lang, f)?
+        p.save()?
+        let _ = galoa.engine.rig.Rig.order(if p.settled { .Go(p.id) } else { .Answer(p.id) })
+        return
+    }
+    let p: Option<galoa.engine.project.Project> = .None
+    for x in galoa.engine.rig.Rig.hall() { if x.1.id == v.s("id") { p = .Some(x.1.clone()) } }
+    let .Some(q) = p else { fail galoa.host.bad("CRASH") }
+    let id = q.id.clone()
+    if k == "say" {
+        let t = letter(v)?
+        let f = pins(v)?
+        if !t.is_empty() || !f.is_empty() { let _ = galoa.engine.rig.Rig.order(.Say(id, t, f)) }
+    } else if k == "go" && q.stage < galoa.engine.project.STAGES { let _ = galoa.engine.rig.Rig.order(.Go(id)) } else if k == "halt" { let _ = galoa.engine.rig.Rig.order(.Halt(id)) } else if k == "tell" && q.stage >= galoa.engine.project.STAGES && !q.running { let _ = galoa.engine.rig.Rig.order(.Tell(id, lang)) }
+}
+fn kept(s: str) -> str needs { galoa.host.Vars, std.sys.Fs } fails { galoa.host.Bad } {
+    let why = "NO_ATTACH|${galoa.engine.files.name(s)}"
+    let .Some(x) = galoa.engine.util.split_once(s, "/") else { fail galoa.host.bad(why) }
+    let ok = x.0.len() == 32 && !x.1.contains("/") && !x.1.contains("\\") && !x.1.contains(":") && !x.1.starts_with(".")
+    if ok { for i in 0..32u64 { if nibble(x.0.byte(i)) is .None { ok = false } } }
+    if !ok { fail galoa.host.bad(why) }
+    let p = galoa.host.join(galoa.host.join(galoa.engine.store.at("web"), x.0), x.1)
+    galoa.engine.files.fits(p)?
+    p
+}
+fn view_(p: galoa.engine.project.Project, log: bool) -> galoa.engine.json.V {
+    let v = p.dump()
+    let o = galoa.engine.json.obj()
+    for i in 0..v.keys.len() {
+        let k = v.keys[i]
+        if galoa.engine.util.among(k, "files told sealed until checked") || (!log && k == "log") { continue }
+        o.set(k, v.items[i].clone())
+    }
+    move o
+}
+fn heads(a: galoa.engine.json.V, b: galoa.engine.json.V) -> bool {
+    if a.len() > b.len() { return false }
+    for i in 0..a.len() { if a.items[i] != b.items[i] { return false } }
+    true
+}
+fn delta(p: galoa.engine.project.Project, was: Option<galoa.engine.json.V>, now: galoa.engine.json.V) -> galoa.engine.json.V {
+    let set = galoa.engine.json.obj()
+    let more: Option<galoa.engine.json.V> = .None
+    for i in 0..now.keys.len() {
+        let k = now.keys[i]
+        if was is .Some(w) {
+            let old = w.get(k)
+            if old == now.items[i] { continue }
+            if k == "log" && old.len() > 0 && heads(old, now.items[i]) {
+                let l: Vec<galoa.engine.json.V> = []
+                for n in old.len()..now.items[i].len() { l.push(now.items[i].item(n)) }
+                more = .Some(galoa.engine.json.arr(l))
+                continue
+            }
+        }
+        set.set(k, now.items[i].clone())
+    }
+    let turns: Vec<galoa.engine.json.V> = []
+    for t in p.turns { turns.push(galoa.engine.json.arr([galoa.engine.json.count(t.0), galoa.engine.json.str_(t.1)])) }
+    let o = galoa.engine.json.obj().str_("id", p.id).bool_("running", p.running).bool_("talking", p.talking).with("turns", galoa.engine.json.arr(turns)).with("set", set)
+    if more is .Some(m) { o.set("more", m.clone()) }
+    move o
+}
+fn hide(s: str) -> str needs { galoa.host.Vars } {
+    let h = galoa.host.home()
+    if h.len() <= 3 { return s.clone() }
+    s.replace(h.replace("\\", "\\\\"), "~").replace(h.replace("\\", "\\\\\\\\"), "~").replace(h.replace("\\", "/"), "~").replace(h, "~")
+}
+fn Desk.old(d: Desk, id: str) -> u64 {
+    for i in 0..d.sent.len() { if d.sent[i].id == id { return i } }
+    d.sent.len()
+}
+fn Desk.due(d: Desk, id: str) -> bool {
+    for p in d.papers { if p.id == id { return true } }
+    false
+}
+fn Desk.push(mut d: Desk, fd: std.os.Fd) -> bool needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let list = galoa.engine.rig.Rig.hall()
+    let i: u64 = 0
+    while i < d.sent.len() {
+        let id = d.sent[i].id.clone()
+        let there = false
+        for x in list { if x.1.id == id { there = true } }
+        if there {
+            i += 1
+            continue
+        }
+        let _ = try d.sent.remove(i)
+        d.papers.retain(|p| p.id != id)
+        if !put(fd, note(galoa.engine.json.obj().str_("gone", id))) { return false }
+    }
+    let fresh: Vec<str> = []
+    for x in list {
+        let p = x.1.clone()
+        let k = d.old(p.id)
+        let had = k < d.sent.len()
+        let log = p.running || p.id == d.open || (had && d.sent[k].log)
+        if had { if d.sent[k].n == x.0 && d.sent[k].log == log { continue } }
+        let now = view_(p, log)
+        if had { if d.sent[k].v.u("stage") < galoa.engine.project.STAGES && p.stage >= galoa.engine.project.STAGES { fresh.push(p.id.clone()) } }
+        let v = delta(p, if had { .Some(d.sent[k].v.clone()) } else { .None }, now)
+        if !put(fd, frame(1, std.bytes.of_str(hide(v.dump())))) { return false }
+        let s = Sent { id: p.id.clone(), n: x.0, log, v: now }
+        if had { d.sent[k] = move s } else { d.sent.push(move s) }
+    }
+    for x in list {
+        let p = x.1.clone()
+        if !(p.id == d.open || fresh.contains(p.id) || d.due(p.id)) || !galoa.ui.paper.ready(p) { continue }
+        let l: Vec<(u64, galoa.engine.project.Text)> = [(p.tongue, p.text.clone())]
+        for t in p.told { l.push((t.lang, t.text.clone())) }
+        for t in l { if !d.paper(fd, p, t.0, t.1) { return false } }
+    }
+    true
+}
+fn Desk.paper(mut d: Desk, fd: std.os.Fd, p: galoa.engine.project.Project, lang: u64, text: galoa.engine.project.Text) -> bool needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    for m in d.papers { if m.id == p.id && m.lang == lang && m.title == p.title && m.input == p.input && m.text == text { return true } }
+    let .Some(q) = p.version(lang) else { return true }
+    for pdf in [true, false] {
+        let .Some(b) = print(mut d.fonts, q, pdf) else { continue }
+        let o: Vec<u8> = [if pdf { 1 } else { 0 }, lang.to_u8(), p.id.len().to_u8()]
+        o.append_copy(std.bytes.of_str(p.id))
+        o.append_copy(b)
+        if !put(fd, frame(2, o)) { return false }
+    }
+    d.papers.retain(|m| m.id != p.id || m.lang != lang)
+    d.papers.push(Print { id: p.id.clone(), lang, title: p.title.clone(), input: p.input.clone(), text: text.clone() })
+    true
+}
+fn print(mut f: galoa.ui.font.Fonts, p: galoa.engine.project.Project, pdf: bool) -> Option<Vec<u8>> needs { galoa.host.Vars, std.sys.Fs } {
+    if !pdf { return .Some(std.bytes.of_str(galoa.engine.paper.tex(galoa.ui.paper.blocks(p, p.tongue), p.tongue))) }
+    let .Some(s) = galoa.ui.sheet.new(mut f, p, true, p.tongue) else { return .None }
+    s.pack(mut f)
+}
+
+fn mask(kind: u8, b: Vec<u8>, end: bool) -> Vec<u8> {
+    let o = frame(kind, b)
+    if !end { o[0] = o[0] & 0x7f }
+    o[1] = o[1] | 0x80
+    let at = o.len() - b.len()
+    let k: Vec<u8> = [7, 1, 9, 3]
+    let r: Vec<u8> = []
+    for i in 0..at { r.push(o[i]) }
+    r.append_copy(k)
+    for i in 0..b.len() { r.push(b[i] ^ k[i % 4]) }
+    move r
+}
+fn heard(b: Vec<u8>) -> Option<(u8, Vec<u8>)> {
+    let e = Ear { got: b.clone() }
+    match e.next() {
+        .Said(k, b) => .Some((k, b))
+        _ => .None
+    }
+}
+test "shakes hands" { assert accept("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" }
+test "reads frames" {
+    for n in [0u64, 5, 125, 126, 70000] {
+        let b: Vec<u8> = []
+        for _ in 0..n { b.push('x') }
+        assert heard(mask(1, b, true)) == .Some((1, b))
+    }
+    let two = mask(1, std.bytes.of_str("hello "), false)
+    two.append_copy(mask(0, std.bytes.of_str("café"), true))
+    assert heard(two) == .Some((1, std.bytes.of_str("hello café")))
+    let short: Vec<u8> = []
+    let full = mask(1, std.bytes.of_str("abc"), true)
+    for i in 0..5u64 { short.push(full[i]) }
+    let big: Vec<u8> = []
+    for _ in 0..LONG * 8 + 1 { big.push(0) }
+    for b in [frame(1, std.bytes.of_str("x")), mask(1, big, true), short, mask(0, std.bytes.of_str("x"), true), [0x81, 0xff, 255, 255, 255, 255, 255, 255, 255, 255], []] { assert heard(b) is .None }
+}
+test "goes through the vps" {
+    for x in ["", "galoa@1.2.3.4", "-oProxyCommand=x@y https://a.b", "a@b http://a.b"] { assert Vps.read(x) is .None }
+    let w = Way { vps: Vps.read("galoa@1.2.3.4 https://a.b/\r\n") }
+    assert w.hear("galoa@1.2.3.4: Permission denied (publickey).\r", "ma") is .None && w.why.ends_with("(publickey).") && !w.up
+    let up = "debug1: remote forward success for: listen 127.0.0.1:8711, connect 127.0.0.1:8711\r"
+    assert w.hear(up, "ma") is .Some(.Web(true, "https://a.b/ma/")) && w.hear(up, "ma") is .None
+}
+test "every ssh understands" {
+    provide { std.sys.Host } { provide { galoa.host.Vars.Kept(galoa.host.vars()) } {
+        let .Some(v) = Vps.read("galoa@1.2.3.4 https://a.b") else { assert false; return }
+        for a in v.args(1) { assert !a.contains("\"") && !a.contains("'") && !a.contains("\\") && !a.contains(" ") }
+        if galoa.host.which("ssh") is .Some(exe) {
+            let c = std.sys.command(exe)
+            c.args = ["-G"]
+            for a in v.args(1) { c.args.push(a.clone()) }
+            let o: Option<std.sys.Output> = try std.sys.Process.run_status(c)
+            if o is .Some(x) {
+                let said = std.text.lower(x.stdout)
+                assert said.contains("identityfile galoa") && said.contains("userknownhostsfile galoa.hosts")
+            }
+        }
+    } }
+}
+test "finds the link" {
+    assert public("INF |  https://a-b-c.trycloudflare.com   |") == .Some("https://a-b-c.trycloudflare.com")
+    assert public("Requesting https://api.trycloudflare.com/tunnel") is .None && public("https://evil.com/.trycloudflare.com") is .None && public("x") is .None
+}
+test "gives the link only when it works" {
+    let (url, bad, good) = ("Z INF |  https://a-b.trycloudflare.com  |", "Z ERR Failed to dial a quic connection error=\"timeout\" connIndex=0", "Z INF Registered tunnel connection connIndex=0 location=x protocol=http2")
+    let w = Way {}
+    assert w.hear(url, "ma") is .None && w.hear(bad, "ma") is .None
+    assert w.hear(bad, "ma") is .Some(.Failed("BLOCKED")) && w.hear(bad, "ma") is .None
+    assert w.hear(good, "ma") is .Some(.Web(true, "https://a-b.trycloudflare.com/ma/")) && w.hear(good, "ma") is .None
+}
+test "keeps one link on vercel" {
+    let secret = "0123456789abcdef0123456789abcdef"
+    assert Fixed.read("https://a.vercel.app short") is .None && Fixed.read("http://a.vercel.app $secret") is .None
+    let .Some(f) = Fixed.read("https://a.vercel.app/ $secret\n") else { assert false; return }
+    assert f.site == "https://a.vercel.app" && f.code() == "d411c9f9d6a14f02ea25faec0bef1399" && !f.link().contains(secret)
+}
+test "sends only changes and no paths" {
+    provide { std.sys.Host } { provide { galoa.host.Vars.Kept(galoa.host.vars()) } {
+        let p = galoa.engine.project.Project { id: "a1", files: ["C:\\bi-mat.png"] }
+        p.say("Lean", "lean", "one")
+        let a = view_(p, true)
+        assert !a.dump().contains("bi-mat")
+        p.say("Lean", "lean", "hai")
+        p.stage = 2
+        let b = view_(p, true)
+        let d = delta(p, .Some(a), b)
+        assert d.get("more").len() == 1 && d.at("set.stage").num() == .Some(2.0) && !d.get("set").has("log") && !d.get("set").has("title")
+        assert delta(p, .None, b).get("set").has("log") && !view_(p, false).has("log")
+        assert !hide(galoa.engine.json.str_(galoa.host.join(galoa.host.home(), "x")).dump()).contains(galoa.engine.util.trim_of(galoa.engine.json.str_(galoa.host.home()).dump(), "\""))
+        for s in ["", "x", "../../a.txt", "0123456789abcdef0123456789abcdef/../a.txt", "0123456789abcdef0123456789abcdef/C:a.txt", "0123456789abcdef0123456789abcdef/missing.txt", "C:/Windows/win.ini"] { assert (try kept(s)) is .Err(_) }
+    } }
+}

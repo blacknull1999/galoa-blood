@@ -1,0 +1,7 @@
+Package {
+    name: "site"
+    version: "0.1.0"
+    src: "."
+    ffi: Ffi { symbols: ["page_*", "make", "font", "start", "size", "frame", "margin", "mouse", "wheel", "key", "typed", "picked", "failed", "message", "blob"], common: Link { ld_flags: ["--allow-undefined"] } }
+    deps: [Dep { name: "galoa", source: .Path { path: "../app" }, caps: [Clock, Env, Fs, Net, Process, Random, Scheduler, Stdio], allow_ffi: true }]
+}

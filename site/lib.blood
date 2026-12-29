@@ -1,0 +1,249 @@
+namespace site
+
+const M: f32 = galoa.ui.app.M
+extern service Page {
+    fn now() -> f64 = "page_now"
+    fn send(s: [u8]) = "page_send"
+    fn edit_set(s: [u8]) -> i32 = "page_edit_set"
+    fn edit_at(x: f32, y: f32, w: f32, h: f32) = "page_edit_at"
+    fn edit_hide() = "page_edit_hide"
+    fn edit_focus() = "page_edit_focus"
+    fn edit_look(bg: u32, fg: u32, hint: [u8]) = "page_edit_look"
+    fn clip(s: [u8]) = "page_clip"
+    fn save(name: [u8], b: [u8]) = "page_save"
+    fn pick(s: [u8]) = "page_pick"
+    fn keep(s: [u8]) = "page_keep"
+    fn show(px: [u32], w: i32, h: i32) = "page_show"
+}
+struct Known { id: str, v: galoa.engine.json.V }
+struct Desk {
+    fonts: Vec<Vec<u8>> = []
+    apps: Vec<galoa.ui.app.App> = []
+    news: Vec<galoa.engine.events.Event> = []
+    list: Vec<Known> = []
+    size: (f32, f32, f32) = room()
+    pan: Option<(f32, f32)> = .None
+    open: str = ""
+    text: str = ""
+    look: str = ""
+    px: Vec<u32> = []
+}
+fn room() -> (f32, f32, f32) { (960.0, 760.0, 1.0) }
+fn bytes(s: str) -> Vec<u8> { std.bytes.of_str(s) }
+fn tell(v: galoa.engine.json.V) needs { Page } { Page.send(bytes(v.dump())) }
+fn told(k: str, id: str) -> galoa.engine.json.V { galoa.engine.json.obj().str_("do", k).str_("id", id) }
+fn obey(mut d: Desk, c: galoa.engine.events.Cmd) needs { Page } {
+    match c {
+        .New(s, lang, files) => tell(galoa.engine.json.obj().str_("do", "new").str_("text", s).num_("lang", lang).with("files", galoa.engine.json.strs(files)))
+        .Say(id, s, files) => tell(told("say", id).str_("text", s).with("files", galoa.engine.json.strs(files)))
+        .Go(id) => tell(told("go", id))
+        .Halt(id) => tell(told("halt", id))
+        .Tell(id, lang) => tell(told("tell", id).num_("lang", lang))
+        .Attach => {
+            let l: Vec<str> = []
+            for e in galoa.engine.files.all() { l.push(".$e") }
+            Page.pick(bytes(std.text.join(l, ",")))
+        }
+        .Export(n, b) => {
+            Page.save(bytes(n), b)
+            d.news.push(.Saved)
+        }
+        .Save(v) => Page.keep(bytes(v.dump()))
+        _ => {}
+    }
+}
+fn work(mut d: Desk) needs { Page, galoa.host.Vars, std.sys.Fs } {
+    if d.apps.is_empty() { return }
+    d.apps[0].now = (Page.now() * 1000000.0).to_u64() + 1
+    loop {
+        let l = std.mem.replace(mut d.apps[0].out, [])
+        if l.is_empty() { break }
+        for c in l { obey(mut d, c) }
+    }
+    let news = std.mem.replace(mut d.news, [])
+    d.apps[0].drain(move news)
+    for s in d.apps[0].copies { Page.clip(bytes(s)) }
+    d.apps[0].copies = []
+    if d.apps[0].edit.called() { Page.edit_focus() }
+    let id = ""
+    if d.apps[0].cur() is .Some(i) { id = d.apps[0].list[i].id.clone() }
+    if id != d.open {
+        tell(told("open", id))
+        d.open = id
+    }
+}
+fn write(mut d: Desk) needs { Page } {
+    let s = d.apps[0].edit.text()
+    if s == d.text { return }
+    d.apps[0].edit.lines(Page.edit_set(bytes(s)).to_u64())
+    d.text = s
+}
+fn paint(mut d: Desk) -> i32 needs { Page, galoa.host.Vars, std.sys.Fs } {
+    work(mut d)
+    write(mut d)
+    let (w0, h0, s) = d.size
+    let (w1, h1) = d.apps[0].size(s, (w0, h0))
+    let (w, h) = ((w1 * s).round().to_i32(), (h1 * s).round().to_i32())
+    let next = d.apps[0].paint(w, h)
+    let look = galoa.ui.lang.asks(d.apps[0].lang, d.apps[0].asked)
+    let (bg, fg) = d.apps[0].edit.colors()
+    let now = "$bg $fg $look"
+    if now != d.look {
+        Page.edit_look(bg, fg, bytes(look))
+        d.look = now
+    }
+    if d.apps[0].place is .Some(r) { Page.edit_at(r.x - M, r.y - M, r.w(), r.h()) } else { Page.edit_hide() }
+    let n = d.apps[0].ui.c.px.len()
+    if d.px.len() != n { d.px = std.Vec.filled<u32>(n, 0) }
+    for i in 0..n {
+        let c = d.apps[0].ui.c.px[i]
+        d.px[i] = 0xff000000 | (c & 0xff00) | (c & 0xff) << 16 | (c >> 16 & 0xff)
+    }
+    Page.show(d.px, w, h)
+    if next is .Some(ms) { ms.to_i32() } else { -1 }
+}
+fn point(mut d: Desk, kind: i32, x: f32, y: f32) -> i32 needs { Page, galoa.host.Vars, std.sys.Fs } {
+    let was = d.apps[0].hit()
+    d.apps[0].mouse = if kind == 3 { (-1.0, -1.0) } else { (x + M, y + M) }
+    let dirty = kind != 0
+    if kind == 0 {
+        if d.pan is .Some(o) {
+            d.pan = .Some((x, y))
+            d.apps[0].pan(x - o.0, y - o.1)
+            dirty = true
+        }
+    } else if kind == 1 {
+        d.apps[0].calm()
+        let a = d.apps[0].hit()
+        match a.k {
+            .Nothing | .Grip => {}
+            .Pan => d.pan = .Some((x, y))
+            .Text => {
+                d.apps[0].act(a)
+                d.pan = .Some((x, y))
+            }
+            _ => d.apps[0].act(a)
+        }
+        work(mut d)
+    } else { d.pan = .None }
+    let hit = d.apps[0].hit()
+    let c: i32 = if hit.k == .Text { 2 } else if hit.k == .Nothing || hit.k == .Grip || hit.k == .Pan { 0 } else { 1 }
+    c + (if dirty || hit != was { 4 } else { 0 })
+}
+fn press(mut d: Desk, k: i32) -> i32 needs { Page, galoa.host.Vars, std.sys.Fs } {
+    let r: i32 = 1
+    match k {
+        1 => d.apps[0].act(galoa.ui.act.go(.Send))
+        2 => d.apps[0].escape()
+        3 | 4 => r = if d.apps[0].tab_on(k == 4) { 2 } else { 1 }
+        5 => {
+            let a = d.apps[0].press()
+            d.apps[0].act(a)
+        }
+        _ => r = if d.apps[0].short(if k == 6 { "a" } else { "c" }) { 1 } else { 0 }
+    }
+    work(mut d)
+    r
+}
+fn hello(mut d: Desk, v: galoa.engine.json.V) needs { Page } {
+    let now = v.get("hello").texts()
+    for k in d.list { if !now.contains(k.id) { d.news.push(.Gone(k.id.clone())) } }
+    d.list = []
+    if !d.open.is_empty() { tell(told("open", d.open)) }
+}
+fn hear(mut d: Desk, s: str) needs { Page } {
+    let .Some(v) = galoa.engine.json.parse(s) else { return }
+    if v.has("hello") { hello(mut d, v) }
+    if v.has("note") { d.news.push(.Note(v.s("note"))) }
+    if v.has("gone") {
+        let id = v.s("gone")
+        d.list.retain(|k| k.id != id)
+        d.news.push(.Gone(id))
+    }
+    if v.has("id") { fresh(mut d, v) }
+}
+fn fresh(mut d: Desk, v: galoa.engine.json.V) {
+    let id = v.s("id")
+    let at = d.list.len()
+    for i in 0..d.list.len() { if d.list[i].id == id { at = i } }
+    if at == d.list.len() { d.list.push(Known { id: id.clone(), v: galoa.engine.json.obj() }) }
+    let set = v.get("set")
+    for i in 0..set.keys.len() { d.list[at].v.set(set.keys[i], set.items[i].clone()) }
+    if v.has("more") {
+        let l = d.list[at].v.get("log").items
+        for x in v.get("more").items { l.push(x.clone()) }
+        d.list[at].v.set("log", galoa.engine.json.arr(l))
+    }
+    let q = galoa.engine.project.load(d.list[at].v)
+    q.id = id
+    q.running = v.b("running")
+    q.talking = v.b("talking")
+    q.turns = []
+    for t in v.get("turns").items { if t.len() > 1 { q.turns.push((std.num.min((t.item(0).num() ?? 0.0).to_u64(), 3), t.item(1).str())) } }
+    d.news.push(.Project(q))
+}
+fn sheet(mut d: Desk, b: [u8]) {
+    if b.len() < 3 { return }
+    let k = 3 + b[2].to_u64()
+    if k > b.len() { return }
+    let l: Vec<u8> = []
+    for i in k..b.len() { l.push(b[i]) }
+    d.news.push(.Sheet(std.text.from_utf8_lossy(b[3..k]), b[0] == 1, std.num.min(b[1].to_u64(), 3), l))
+}
+
+@export("make") pub fn make() -> u64 { match std.hot.try_box_new(Desk {}) {
+    .Ok(i) => i
+    .Err(_) => 0
+} }
+@export("font") pub fn font(id: u64, s: [u8]) {
+    let b: Vec<u8> = s.to_vec()
+    let _ = std.hot.try_with_box_mut<Desk, ()>(id) { mut d => d.fonts.push(b.clone()) }
+}
+@export("start") pub fn start(id: u64, lang: u32, dark: i32, s: [u8]) {
+    let cfg = galoa.engine.json.parse(std.text.from_utf8_lossy(s)) ?? galoa.engine.json.obj()
+    if cfg.is_ != .Obj { cfg = galoa.engine.json.obj() }
+    cfg.set("big", galoa.engine.json.bool_(true))
+    let l = std.num.min(lang.to_u64(), 3)
+    for i in 0..4u64 { if galoa.ui.lang.codes_(i) == cfg.s("lang") { l = i } }
+    let night = if cfg.has("dark") { cfg.b("dark") } else { dark != 0 }
+    let _ = std.hot.try_with_box_mut<Desk, ()>(id) { mut d => {
+        let a = galoa.ui.app.new(cfg.clone(), night, l)
+        a.site = true
+        a.edit.page()
+        for i in 0..d.fonts.len() { a.ui.c.fonts.seed("$i", d.fonts[i].clone()) }
+        d.apps = [move a]
+    } }
+}
+@export("size") pub fn size(id: u64, w: f32, h: f32, s: f32) { let _ = std.hot.try_with_box_mut<Desk, ()>(id) { mut d => d.size = (w, h, s) } }
+@export("frame") pub fn frame(id: u64) -> i32 {
+    provide { Page, galoa.host.Vars.Kept([]), std.sys.SystemFs } { std.hot.try_with_box_mut<Desk, i32>(id) { mut d => paint(mut d) } ?? -1 }
+}
+@export("margin") pub fn margin() -> f32 { M }
+@export("mouse") pub fn mouse(id: u64, kind: i32, x: f32, y: f32) -> i32 {
+    provide { Page, galoa.host.Vars.Kept([]), std.sys.SystemFs } { std.hot.try_with_box_mut<Desk, i32>(id) { mut d => point(mut d, kind, x, y) } ?? 0 }
+}
+@export("wheel") pub fn wheel(id: u64, n: f32) { let _ = std.hot.try_with_box_mut<Desk, ()>(id) { mut d => d.apps[0].wheel(n) } }
+@export("key") pub fn key(id: u64, k: i32) -> i32 {
+    provide { Page, galoa.host.Vars.Kept([]), std.sys.SystemFs } { std.hot.try_with_box_mut<Desk, i32>(id) { mut d => press(mut d, k) } ?? 0 }
+}
+@export("typed") pub fn typed(id: u64, s: [u8], lines: i32) {
+    let t = std.text.from_utf8_lossy(s)
+    let _ = std.hot.try_with_box_mut<Desk, ()>(id) { mut d => {
+        d.apps[0].edit.set(t)
+        d.apps[0].edit.lines(lines.to_u64())
+        d.text = d.apps[0].edit.text()
+    } }
+}
+@export("picked") pub fn picked(id: u64, s: [u8]) {
+    let t = std.text.from_utf8_lossy(s)
+    let _ = std.hot.try_with_box_mut<Desk, ()>(id) { mut d => d.news.push(.Picked([t.clone()])) }
+}
+@export("failed") pub fn failed(id: u64, s: [u8]) {
+    let t = std.text.from_utf8_lossy(s)
+    let _ = std.hot.try_with_box_mut<Desk, ()>(id) { mut d => d.news.push(.Note(t.clone())) }
+}
+@export("message") pub fn message(id: u64, s: [u8]) needs { Page } {
+    let t = std.text.from_utf8_lossy(s)
+    let _ = std.hot.try_with_box_mut<Desk, ()>(id) { mut d => hear(mut d, t) }
+}
+@export("blob") pub fn blob(id: u64, s: [u8]) { let _ = std.hot.try_with_box_mut<Desk, ()>(id) { mut d => sheet(mut d, s) } }

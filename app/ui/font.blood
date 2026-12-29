@@ -439,6 +439,10 @@ priv fn Fonts.load(mut f: Fonts, i: u64) -> u64 needs { galoa.host.Vars, std.sys
     NONE
 }
 
+pub fn Fonts.seed(mut f: Fonts, name: str, move d: Vec<u8>) {
+    f.paths.insert(name.clone(), f.data.len())
+    f.data.push(move d)
+}
 pub fn Fonts.guest(mut f: Fonts, i: u8, move d: Vec<u8>) -> bool {
     let .Some(face) = open(d, f.data.len(), false) else { return false }
     f.data.push(move d)

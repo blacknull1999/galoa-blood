@@ -21,6 +21,8 @@ pub linear struct State {
     live: Vec<Live>
     mine: Vec<str>
     held: Vec<str>
+    shown: Vec<(u64, galoa.engine.project.Project)>
+    shows: u64
     seats: Vec<Seat>
     seen: Vec<Seen>
     marks: Vec<(str, u64)>
@@ -38,7 +40,7 @@ pub const SEATS: u64 = 8
 pub fn state(machine: Machine) -> State {
     let seats = std.Vec.new<Seat>()
     for _ in 0..SEATS { seats.push(Seat { kids: std.Vec.new(), busy: false, used: 0 }) }
-    State { n: 0, machine: machine.clone(), stops: [Halted { on: false, up: 0 }], mails: [[]], lines: std.Vec.new(), bills: [galoa.engine.bill.Bill {}], brain: 9, rooms: std.Vec.new(), live: [], mine: [], held: [], seats: move seats, seen: [], marks: [], jobs: [], orders: [], asked: 0, claimed: 0, ran: 0, call: .None }
+    State { n: 0, machine: machine.clone(), stops: [Halted { on: false, up: 0 }], mails: [[]], lines: std.Vec.new(), bills: [galoa.engine.bill.Bill {}], brain: 9, rooms: std.Vec.new(), live: [], mine: [], held: [], shown: [], shows: 0, seats: move seats, seen: [], marks: [], jobs: [], orders: [], asked: 0, claimed: 0, ran: 0, call: .None }
 }
 pub fn close(move s: State) needs { std.sys.Fs, std.sys.Process } {
     let State { lines, rooms, seats, .. } = move s
@@ -77,6 +79,8 @@ pub shareable service Rig {
     fn brain() -> u64;
     fn set_brain(n: u64);
     fn tell(move e: galoa.engine.events.Event);
+    fn halls() -> u64;
+    fn hall() -> Vec<(u64, galoa.engine.project.Project)>;
     fn try_hold(name: str) -> bool;
     fn let_go(name: str);
     fn mark(name: str) -> u64;
@@ -102,6 +106,16 @@ pub shareable service Rig {
     fn idle_seat(i: u64) -> u64;
     fn recall(code: str, full: bool) -> Option<galoa.engine.lean.Check>;
     fn remember(code: str, c: galoa.engine.lean.Check);
+}
+fn show(mut v: State, p: galoa.engine.project.Project) {
+    v.shows += 1
+    for i in 0..v.shown.len() {
+        if v.shown[i].1.id == p.id {
+            v.shown[i] = (v.shows, p.clone())
+            return
+        }
+    }
+    v.shown.push((v.shows, p.clone()))
 }
 fn spot(l: Vec<Room>, id: str) -> u64 {
     for i in 0..l.len() { if l[i].id == id { return i } }
@@ -215,7 +229,16 @@ pub layer Rig.Live(m: std.sync.Shared<std.sync.Mutex<State>>, out: std.sync.Chan
     fn settled(purse: u64) -> galoa.engine.bill.Bill { m.with_mutex { mut v => std.mem.replace(mut v.bills[purse], galoa.engine.bill.Bill {}) } }
     fn brain() -> u64 { m.with_mutex { mut v => v.brain } }
     fn set_brain(n: u64) { m.with_mutex { mut v => v.brain = n } }
-    fn tell(move e: galoa.engine.events.Event) { let _ = out.try_send(move e) }
+    fn tell(move e: galoa.engine.events.Event) {
+        if e is .Project(p) { m.with_mutex { mut v => show(mut v, p) } }
+        if e is .Gone(id) { m.with_mutex { mut v => {
+            v.shown.retain(|x| x.1.id != id)
+            v.shows += 1
+        } } }
+        let _ = out.try_send(move e)
+    }
+    fn halls() -> u64 { m.with_mutex { mut v => v.shows } }
+    fn hall() -> Vec<(u64, galoa.engine.project.Project)> { m.with_mutex { mut v => v.shown.clone() } }
     fn try_hold(name: str) -> bool {
         m.with_mutex { mut v =>
             if v.held.contains(name) { false } else {

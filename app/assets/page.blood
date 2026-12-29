@@ -19,16 +19,18 @@ textarea { position: fixed; display: none; margin: 0; padding: 0; border: 0; out
 "####
 pub const JS: str = r####"const canvas = document.querySelector('canvas'), pen = canvas.getContext('2d', { alpha: false }), box = document.querySelector('textarea')
 const enc = new TextEncoder(), dec = new TextDecoder()
-let app, k = 1, asked = false, timer = 0, ws, wait = [], lost = 0
+let app, raw, image, k = 1, asked = false, timer = 0, ws, wait = [], lost = 0
 
-const text = (p, n) => dec.decode(new Uint8Array(app.memory.buffer, p, n))
-const copy = (p, n) => new Uint8Array(app.memory.buffer, p, n).slice()
+const text = (p, n) => dec.decode(new Uint8Array(raw.memory.buffer, p, n))
+const copy = (p, n) => new Uint8Array(raw.memory.buffer, p, n).slice()
 const give = (f, data, ...rest) => {
   const b = typeof data === 'string' ? enc.encode(data) : new Uint8Array(data)
   if (!b.length) return f(0, 0, ...rest)
-  const p = app.alloc(b.length)
-  new Uint8Array(app.memory.buffer, p, b.length).set(b)
-  return f(p, b.length, ...rest)
+  const p = raw.blood_alloc(b.length, 16) >>> 0
+  new Uint8Array(raw.memory.buffer, p, b.length).set(b)
+  const r = f(p, b.length, ...rest)
+  raw.blood_free(p, b.length)
+  return r
 }
 const css = c => '#' + (c & 0xffffff).toString(16).padStart(6, '0')
 
@@ -56,7 +58,7 @@ const page = {
     i.click()
   },
   keep: (p, n) => { try { localStorage.setItem('galoa', text(p, n)) } catch {} },
-  oops: (p, n) => { console.error(text(p, n)) },
+  show: (p, n, w, h) => { image = w && h ? new ImageData(new Uint8ClampedArray(raw.memory.buffer, p, w * h * 4).slice(), w, h) : null },
 }
 
 function lines() { const h = box.style.height; box.style.height = '0'; const n = Math.max(1, Math.round(box.scrollHeight / 20)); box.style.height = h; return n }
@@ -65,11 +67,11 @@ function typed() { give(app.typed, box.value, lines()); draw() }
 function draw() { if (!asked) { asked = true; clearTimeout(timer); requestAnimationFrame(show) } }
 function show() {
   asked = false
-  const next = app.frame(), w = app.wide(), h = app.tall()
+  const next = app.frame()
   const m = Math.round(app.margin() * scale())
   const cw = Math.round(innerWidth * devicePixelRatio), ch = Math.round(innerHeight * devicePixelRatio)
   if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; canvas.style.width = innerWidth + 'px'; canvas.style.height = innerHeight + 'px' }
-  if (w && h) pen.putImageData(new ImageData(new Uint8ClampedArray(app.memory.buffer, app.pixels(), w * h * 4), w, h), -m, -m)
+  if (image) pen.putImageData(image, -m, -m)
   if (next >= 0) timer = setTimeout(draw, next)
 }
 const scale = () => devicePixelRatio * k
@@ -164,7 +166,14 @@ const get = async (f, n = 5) => {
   } catch (e) { if (n < 2) throw e; await new Promise(r => setTimeout(r, 300)); return get(f, n - 1) }
 }
 const [code, ...fonts] = await Promise.all([get('page.wasm'), ...[0, 1, 2, 3, 4].map(i => get(i + '.ttf'))])
-app = (await WebAssembly.instantiate(code, { page })).instance.exports
+const env = Object.fromEntries(Object.entries(page).map(([n, f]) => ['page_' + n, f]))
+const mod = await WebAssembly.compile(code)
+for (const i of WebAssembly.Module.imports(mod)) env[i.name] ??= () => -1
+raw = (await WebAssembly.instantiate(mod, { env })).exports
+raw.__wasm_call_ctors?.()
+const id = raw.make()
+app = Object.fromEntries(['font', 'start', 'size', 'frame', 'mouse', 'wheel', 'key', 'typed', 'picked', 'failed', 'message', 'blob'].map(n => [n, n === 'start' ? (l, d, p, k) => raw.start(id, l, d, p, k) : (...a) => raw[n](id, ...a)]))
+app.margin = raw.margin
 fonts.forEach(f => give(app.font, f))
 let old = ''
 try { old = localStorage.getItem('galoa') ?? '' } catch {}

@@ -21,6 +21,8 @@ pub struct Edit {
     back: Vec<Was> = []
     typing: bool = false
     goal: Option<f32> = .None
+    tall: Option<u64> = .None
+    call: bool = false
 }
 pub fn new() -> Edit { Edit { focus: true, fonts: galoa.ui.font.Fonts.new() } }
 
@@ -175,7 +177,16 @@ fn Edit.over(mut e: Edit, up: bool, i: u64) -> u64 needs { galoa.host.Vars, std.
 }
 
 pub fn Edit.font(mut e: Edit, s: f32) { e.scale = s }
+pub fn Edit.page(mut e: Edit) { e.tall = .Some(1) }
+pub fn Edit.lines(mut e: Edit, n: u64) { e.tall = .Some(n) }
+pub fn Edit.colors(e: Edit) -> (u32, u32) { (e.bg, e.fg) }
+pub fn Edit.called(mut e: Edit) -> bool {
+    let was = e.call
+    e.call = false
+    was
+}
 pub fn Edit.height(mut e: Edit, least: u64, most: u64) -> f32 needs { galoa.host.Vars, std.sys.Fs } {
+    if e.tall is .Some(n) { return std.num.min(std.num.max(n, least), most).to_f32() * 20.0 * e.scale }
     let s = e.shown()
     let n = e.rows(s).len()
     (std.num.min(std.num.max(n, least), most).to_f32() * STEP * e.scale).ceil()
@@ -195,7 +206,10 @@ pub fn Edit.set(mut e: Edit, s: str) {
     e.typing = false
     e.goal = .None
 }
-pub fn Edit.take(mut e: Edit) { e.focus = true }
+pub fn Edit.take(mut e: Edit) {
+    e.focus = true
+    e.call = true
+}
 pub fn Edit.blur(mut e: Edit) { e.focus = false }
 pub fn Edit.focused(e: Edit) -> bool { e.focus }
 pub fn Edit.tone(mut e: Edit, bg: u32, fg: u32) {
