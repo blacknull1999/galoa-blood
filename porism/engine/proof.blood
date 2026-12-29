@@ -1,0 +1,319 @@
+namespace porism.proof
+
+const NO_LIMIT: u64 = 18446744073709551615
+const LONGEST: u64 = 256
+
+@derive(Copy)
+struct Coef {
+    step: u64
+    num: i64
+    den: i64
+}
+
+@derive(Copy)
+struct Part {
+    at: u64
+    c: u64
+}
+
+struct Pool {
+    nv: u64
+    item: Vec<u64>
+    level: Vec<u64>
+    pivot: Vec<u64>
+    row: Vec<Vec<Part>>
+    comb: Vec<Vec<Part>>
+    circuits: Vec<u64>
+    parts: Vec<Vec<Part>>
+}
+
+struct Prover {
+    words: u64
+    ancestors: Vec<Vec<u64>>
+    cert: Vec<Vec<Vec<Coef>>>
+    failed: Vec<bool>
+}
+
+pub struct Proof {
+    steps: Vec<u64>
+    premises: Vec<Vec<Vec<Coef>>>
+    goal: Vec<Vec<Coef>>
+}
+
+priv fn sparse(v: Vec<u64>) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for i in 0..v.len() { if v[i] != 0 { out.push(Part { at: i, c: v[i] }) } }
+    out
+}
+
+priv fn new_pool(f: porism.figure.Figure, sys: u64, allowed: Vec<bool>) -> Pool {
+    let order: Vec<u64> = []
+    for i in 0..f.steps.len() {
+        if f.steps[i].claim.sys == sys && allowed[i] {
+            order.push((f.steps[i].level << 48) | ((8 * f.steps[i].premises.len() + f.steps[i].claim.n) << 32) | i)
+        }
+    }
+    std.slice.sort_u64(mut order)
+    let nv = f.sys[sys].nv
+    let q = Pool { nv, item: [], level: [], pivot: [], row: [], comb: [], circuits: [], parts: [] }
+    let v: Vec<u64> = Vec.filled(nv, 0)
+    let coef: Vec<u64> = []
+    for key in order {
+        let i = key & 0xFFFFFFFF
+        if reduce(q, f.steps[i].claim, NO_LIMIT, mut v, mut coef) {
+            let s = sparse(coef)
+            if s.len() <= 8 {
+                q.circuits.push(i)
+                let parts: Vec<Part> = []
+                for x in s { parts.push(Part { at: q.item[x.at], c: x.c }) }
+                q.parts.push(move parts)
+            }
+            continue
+        }
+        let pivot = nv - 1
+        while v[pivot] == 0 { pivot -= 1 }
+        let inv = porism.field.inv(v[pivot])
+        for k in 0..nv { if v[k] != 0 { v[k] = porism.field.mul(v[k], inv) } }
+        for k in 0..coef.len() { if coef[k] != 0 { coef[k] = porism.field.neg(porism.field.mul(coef[k], inv)) } }
+        coef.push(inv)
+        q.row.push(sparse(v))
+        q.comb.push(sparse(coef))
+        q.item.push(i)
+        q.level.push(f.steps[i].level)
+        q.pivot.push(pivot)
+    }
+    q
+}
+
+priv fn reduce(q: Pool, r: porism.system.Rel, limit: u64, mut v: Vec<u64>, mut coef: Vec<u64>) -> bool {
+    for k in 0..q.nv { v[k] = 0 }
+    for i in 0..r.n { v[r.t[i].v.to_u64()] = porism.field.whole(r.t[i].c.to_i64()) }
+    coef.clear()
+    for _ in 0..q.item.len() { coef.push(0) }
+    for k in 0..q.pivot.len() {
+        let c = v[q.pivot[k]]
+        if c == 0 || q.level[k] >= limit { continue }
+        for x in q.row[k] { v[x.at] = porism.field.sub(v[x.at], porism.field.mul(c, x.c)) }
+        for x in q.comb[k] { coef[x.at] = porism.field.add(coef[x.at], porism.field.mul(c, x.c)) }
+    }
+    for x in v { if x != 0 { return false } }
+    true
+}
+
+priv fn put(mut out: Vec<Part>, at: u64, c: u64) {
+    for i in 0..out.len() {
+        if out[i].at == at {
+            out[i].c = porism.field.add(out[i].c, c)
+            return
+        }
+    }
+    out.push(Part { at, c })
+}
+
+priv fn exchange(step: u64, circuit: Vec<Part>, s: Vec<Part>, k: u64, mut out: Vec<Part>) -> bool {
+    let mu: u64 = 0
+    for x in circuit { if x.at == s[k].at { mu = x.c } }
+    if mu == 0 { return false }
+    let alpha = porism.field.mul(s[k].c, porism.field.inv(mu))
+    out.clear()
+    for x in s { out.push(x) }
+    for x in circuit { put(mut out, x.at, porism.field.neg(porism.field.mul(alpha, x.c))) }
+    put(mut out, step, alpha)
+    if out.len() > LONGEST { return false }
+    let n: u64 = 0
+    for i in 0..out.len() {
+        if out[i].c != 0 {
+            out[n] = out[i]
+            n += 1
+        }
+    }
+    out.truncate(n)
+    true
+}
+
+priv fn price(mut p: Prover, f: porism.figure.Figure, pools: Vec<Pool>, s: Vec<Part>, base: Vec<u64>, mut set: Vec<u64>) -> u64 {
+    set.clear()
+    for x in base { set.push(x) }
+    for x in s {
+        settle(mut p, f, pools, x.at)
+        for w in 0..p.words { set[w] |= p.ancestors[x.at][w] }
+    }
+    let n: u64 = 0
+    for x in set { n += std.u64.popcount(x) }
+    n
+}
+
+priv fn certify(mut p: Prover, f: porism.figure.Figure, pools: Vec<Pool>, r: porism.system.Rel, limit: u64, mut base: Vec<u64>) -> Option<Vec<Coef>> {
+    let sys = r.sys
+    let v: Vec<u64> = Vec.filled(pools[sys].nv, 0)
+    let coef: Vec<u64> = []
+    if !reduce(pools[sys], r, limit, mut v, mut coef) { return .None }
+    let s: Vec<Part> = []
+    for k in 0..coef.len() { if coef[k] != 0 { s.push(Part { at: pools[sys].item[k], c: coef[k] }) } }
+    if s.len() > LONGEST { return .None }
+    let set: Vec<u64> = []
+    let t: Vec<Part> = []
+    let best = price(mut p, f, pools, s, base, mut set)
+    while true {
+        let top: Vec<Part> = []
+        let some = false
+        for c in 0..pools[sys].circuits.len() {
+            let step = pools[sys].circuits[c]
+            if f.steps[step].level >= limit { continue }
+            for k in 0..s.len() {
+                if !exchange(step, pools[sys].parts[c], s, k, mut t) || t.len() > s.len() + 3 { continue }
+                let w = price(mut p, f, pools, t, base, mut set)
+                if w < best || (w == best && t.len() < (if some { top.len() } else { s.len() })) {
+                    best = w
+                    top = t.clone()
+                    some = true
+                }
+            }
+        }
+        if !some { break }
+        s = move top
+    }
+    price(mut p, f, pools, s, base, mut set)
+    for w in 0..p.words { base[w] = set[w] }
+    let out: Vec<Coef> = []
+    for x in s {
+        let .Some(q) = porism.field.to_frac(x.c) else { return .None }
+        out.push(Coef { step: x.at, num: q.0, den: q.1 })
+    }
+    .Some(out)
+}
+
+priv fn settle(mut p: Prover, f: porism.figure.Figure, pools: Vec<Pool>, i: u64) {
+    if p.ancestors[i].len() > 0 { return }
+    let a: Vec<u64> = Vec.filled(p.words, 0)
+    a[i / 64] |= 1 << (i % 64)
+    let cert: Vec<Vec<Coef>> = []
+    for r in f.steps[i].premises {
+        match certify(mut p, f, pools, r, f.steps[i].level, mut a) {
+            .Some(c) => cert.push(c.clone())
+            .None => { p.failed[i] = true }
+        }
+    }
+    p.cert[i] = move cert
+    p.ancestors[i] = move a
+}
+
+priv fn within(f: porism.figure.Figure, goal: porism.problem.Fact, allowed: Vec<bool>) -> Option<Proof> {
+    let pools: Vec<Pool> = []
+    for s in 0..4 { pools.push(new_pool(f, s, allowed)) }
+    let n = f.steps.len()
+    let words = (n + 63) / 64
+    let p = Prover { words, ancestors: [], cert: [], failed: Vec.filled(n, false) }
+    for _ in 0..n {
+        p.ancestors.push([])
+        p.cert.push([])
+    }
+    let all: Vec<u64> = Vec.filled(words, 0)
+    let done: Vec<Vec<Coef>> = []
+    for r in f.relations(goal) {
+        let .Some(c) = certify(mut p, f, pools, r, NO_LIMIT, mut all) else { return .None }
+        done.push(c.clone())
+    }
+    let steps: Vec<u64> = []
+    let premises: Vec<Vec<Vec<Coef>>> = []
+    for i in 0..n {
+        if (all[i / 64] >> (i % 64)) & 1 == 0 { continue }
+        if p.failed[i] { return .None }
+        steps.push(i)
+        premises.push(p.cert[i].clone())
+    }
+    .Some(Proof { steps: move steps, premises: move premises, goal: move done })
+}
+
+pub fn find(f: porism.figure.Figure, goal: porism.problem.Fact) -> Option<Proof> {
+    let n = f.steps.len()
+    let first = within(f, goal, Vec.filled(n, true))
+    let .Some(best) = move first else { return .None }
+    let again = true
+    while again {
+        again = false
+        let i = best.steps.len()
+        while i > 0 {
+            i -= 1
+            if i >= best.steps.len() { continue }
+            let allowed: Vec<bool> = Vec.filled(n, false)
+            for s in best.steps { allowed[s] = true }
+            allowed[best.steps[i]] = false
+            let other = within(f, goal, allowed)
+            if move other is .Some(r) {
+                if r.steps.len() < best.steps.len() {
+                    best = r
+                    again = true
+                }
+            }
+        }
+    }
+    .Some(best)
+}
+
+pub fn Proof.weight(p: Proof) -> u64 {
+    let n = 1000 * p.steps.len()
+    for s in p.premises { for c in s { n += c.len() } }
+    n
+}
+
+priv fn combo(p: Proof, c: Vec<Coef>) -> str {
+    let out: Vec<str> = []
+    for x in c {
+        let k: u64 = 0
+        while p.steps[k] != x.step { k += 1 }
+        out.push("[$k,${x.num},${x.den}]")
+    }
+    std.text.join(out, ",")
+}
+
+priv fn relation(names: Vec<str>, r: porism.system.Rel) -> str {
+    let out: Vec<str> = []
+    for i in 0..r.n {
+        let v = r.t[i].v.to_u64()
+        let c = r.t[i].c
+        if v >= porism.figure.NCONST {
+            let (a, b) = porism.figure.pair(v - porism.figure.NCONST)
+            out.push("[$c,\"${names[a]}\",\"${names[b]}\"]")
+        } else {
+            out.push("[$c,${if r.sys == 0 { 1 } else { porism.figure.PRIMES[v] }}]")
+        }
+    }
+    let sys = match r.sys { 0 => "dir", 1 => "log", 2 => "len", _ => "sqr" }
+    "{\"sys\":\"$sys\",\"terms\":[${std.text.join(out, ",")}]}"
+}
+
+priv fn show_points(names: Vec<str>, rule: porism.figure.Rule, points: Vec<u64>) -> str {
+    let out: Vec<str> = []
+    for j in 0..points.len() {
+        let number = match rule {
+            .Scale | .Stewart => j >= 4
+            .Ceva => if j <= 8 { j == 8 } else { points[j - j % 3] == porism.figure.NONE }
+            .Same => j == 5
+            .Sines | .Arcsine => points[j - j % 3] == porism.figure.NONE
+            _ => false
+        }
+        out.push(if number || points[j] >= names.len() { "${points[j]}" } else { "\"${names[points[j]]}\"" })
+    }
+    std.text.join(out, ",")
+}
+
+pub fn Proof.json(q: Proof, name: str, p: porism.problem.Problem, f: porism.figure.Figure) -> str {
+    let points: Vec<str> = []
+    for i in 0..p.npt() { points.push("\"${p.names[i]}\":[${porism.text.g17(f.pt[i].x)},${porism.text.g17(f.pt[i].y)}]") }
+    let steps: Vec<str> = []
+    for i in 0..q.steps.len() {
+        let id = q.steps[i]
+        let why: Vec<str> = []
+        for j in 0..f.steps[id].premises.len() {
+            why.push("{\"claim\":${relation(p.names, f.steps[id].premises[j])},\"from\":[${combo(q, q.premises[i][j])}]}")
+        }
+        steps.push("\n{\"rule\":\"${f.steps[id].rule.name()}\",\"level\":${f.steps[id].level},\"points\":[${show_points(p.names, f.steps[id].rule, f.steps[id].points)}],\"premises\":[${std.text.join(why, ",")}],\"claim\":${relation(p.names, f.steps[id].claim)}}")
+    }
+    let goal: Vec<str> = []
+    if p.goal is .Some(g) {
+        let all = f.relations(g)
+        for i in 0..all.len() { goal.push("{\"claim\":${relation(p.names, all[i])},\"from\":[${combo(q, q.goal[i])}]}") }
+    }
+    "{\"name\":\"$name\",\"problem\":\"${p.show()}\",\"points\":{${std.text.join(points, ",")}},\"steps\":[${std.text.join(steps, ",")}],\"goal\":[${std.text.join(goal, ",")}]}"
+}

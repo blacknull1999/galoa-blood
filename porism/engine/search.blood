@@ -1,0 +1,569 @@
+namespace porism.search
+
+const BATCH: u64 = 64
+const EPISODE: u64 = 512
+const STAY: u64 = 4
+const MAXP: u64 = 64
+const NONE: u64 = 18446744073709551615
+pub const ROUNDS: u64 = 200
+
+pub struct Options {
+    pub rules: u64
+    pub points: u64
+    pub contest: u64
+    pub forget: bool
+    pub attempts: u64
+    pub seconds: f64
+    pub seed: u64
+    pub ideas: Vec<str>
+    pub picture: Vec<porism.problem.Vec2>
+}
+
+pub fn Options.new() -> Options { Options { rules: 3, points: 4, contest: 64, forget: false, attempts: 20000, seconds: 0.0, seed: 1, ideas: [], picture: [] } }
+
+pub struct Outcome {
+    pub drawn: bool
+    pub solved: bool
+    pub attempts: u64
+    pub seconds: f64
+    pub drawing: porism.problem.Drawing
+}
+
+pub fn frames(f: porism.figure.Figure) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    for s in 0..4 { out.push(f.sys[s].frame()) }
+    out
+}
+
+priv fn many(rules: u64) -> u64 { if rules & porism.figure.USE_SQUARES != 0 { 4 } else { 3 } }
+
+pub fn gain(base: porism.figure.Figure, w: Vec<Vec<u64>>, f: Vec<porism.system.System>) -> u64 {
+    let n: u64 = 0
+    for s in 0..many(base.rules) { n += base.sys[s].gain(w[s], f[s]) }
+    n
+}
+
+pub fn learn(mut base: porism.figure.Figure, w: Vec<Vec<u64>>, f: Vec<porism.system.System>) -> u64 {
+    let n: u64 = 0
+    for s in 0..many(base.rules) { n += base.sys[s].learn(w[s], f[s]) }
+    n
+}
+
+pub fn extend(f: porism.figure.Figure, d: porism.problem.Drawing) -> porism.figure.Figure {
+    let g = f.duplicate(d.p.npt())
+    if d.p.npt() > f.n {
+        let new: Vec<porism.problem.Vec2> = []
+        for i in f.n..d.p.npt() { new.push(d.pts[i]) }
+        g.place(new)
+        for k in d.p.owner[f.n]..d.p.clauses.len() {
+            for h in d.p.facts(k) { g.given(h) }
+        }
+    }
+    g
+}
+
+pub fn closes(d: porism.problem.Drawing, rules: u64) -> bool {
+    let f = porism.figure.load(d.p, d.pts, rules, 1, false)
+    f.close(d.p.goal, ROUNDS) && f.bad == 0
+}
+
+struct Ground {
+    from: porism.problem.Drawing
+    base: porism.figure.Figure
+    frame: Vec<Vec<u64>>
+    kept: Vec<porism.problem.Drawing>
+}
+
+priv fn new_ground(move from: porism.problem.Drawing, move base: porism.figure.Figure) -> Ground {
+    let frame = frames(base)
+    Ground { from: move from, base: move base, frame: move frame, kept: [] }
+}
+
+priv fn worth_of(g: Ground, d: porism.problem.Drawing) -> u64 {
+    let f = extend(g.base, d)
+    f.close(.None, ROUNDS)
+    if f.bad > 0 { 0 } else { gain(g.base, g.frame, f.sys) }
+}
+
+priv fn reopen(mut g: Ground) {
+    g.base.close(.None, ROUNDS)
+    g.frame = frames(g.base)
+}
+
+priv fn trim(g: Ground, mut d: porism.problem.Drawing, worth: u64) {
+    let k = d.p.npt()
+    while k > g.from.p.npt() {
+        k -= 1
+        let e = d.clone()
+        if e.remove(k) && worth_of(g, e) >= worth { d = move e }
+    }
+}
+
+priv fn take_idea(mut d: porism.problem.Drawing, text: str, mut rng: u64) {
+    for one in std.text.split(text, ";") {
+        if porism.text.words(one).len() == 0 { continue }
+        let n = d.p.npt()
+        let k = d.p.clauses.len()
+        let read = try d.p.append(one)
+        if read is .Ok(_) {
+            while d.pts.len() < d.p.npt() { d.pts.push(porism.problem.Vec2 { x: 0.0, y: 0.0 }) }
+            let ok = false
+            for _ in 0..4 { if !ok { ok = porism.sketch.clause(d.p.clauses[k], mut d.pts, mut rng) } }
+            if ok { continue }
+        }
+        d.p.truncate(n)
+        d.pts.truncate(n)
+    }
+}
+
+priv fn setup(o: Options, from: porism.problem.Drawing, attempt: u64) -> porism.problem.Drawing {
+    let rng = porism.field.stream(o.seed, 0, attempt)
+    let d = from.clone()
+    if attempt < o.ideas.len() {
+        take_idea(mut d, o.ideas[attempt], mut rng)
+        return d
+    }
+    let ghost = NONE
+    if attempt % 8 == 7 && !o.forget {
+        ghost = if porism.field.mix(mut rng) & 1 == 1 { 0 } else { o.points.wrapping_sub(1) }
+    }
+    for i in 0..o.points {
+        if ghost == i {
+            if porism.propose.phantom(mut d, mut rng) { continue }
+        }
+        if !porism.propose.propose(mut d, mut rng, o.contest, i > 0) { break }
+    }
+    d
+}
+
+struct Clock {
+    start: u64
+    limit: f64
+}
+
+priv fn seconds(c: Clock) -> f64 needs { std.sys.Clock } { (std.sys.Clock.now() - c.start).to_f64() / 1.0e9 }
+
+priv fn over(c: Clock) -> bool needs { std.sys.Clock } { c.limit > 0.0 && seconds(c) > c.limit }
+
+enum Tried {
+    Nothing
+    Hit
+    Useful(Vec<porism.system.System>)
+}
+
+struct Batch {
+    hit: u64
+    index: Vec<u64>
+    useful: Vec<Vec<porism.system.System>>
+}
+
+priv fn run_batch(j: Ground, o: Options, clock: Clock, first: u64, last: u64) -> Batch needs { std.sys.Clock, std.tasks.Tasks } {
+    let found = std.sync.Atomic.new(NONE)
+    let items: Vec<u64> = []
+    for i in first..last { items.push(i) }
+    let tried = std.tasks.par_map_dynamic(items, 1, |i| {
+        if i > found.load(.SeqCst) || over(clock) { return Tried.Nothing }
+        let d = setup(o, j.from, i)
+        if d.p.npt() == j.from.p.npt() { return Tried.Nothing }
+        let f = extend(j.base, d)
+        if f.close(d.p.goal, ROUNDS) && f.bad == 0 {
+            let seen = found.load(.SeqCst)
+            while i < seen {
+                let (now, won) = found.compare_exchange(seen, i, .SeqCst, .SeqCst)
+                if won { break }
+                seen = now
+            }
+            return Tried.Hit
+        }
+        if !o.forget && f.bad == 0 && gain(j.base, j.frame, f.sys) > 0 { return Tried.Useful(std.mem.take(mut f.sys)) }
+        Tried.Nothing
+    })
+    let out = Batch { hit: NONE, index: [], useful: [] }
+    let i = first
+    for t in move tried {
+        match move t {
+            .Nothing => {}
+            .Hit => { if out.hit == NONE { out.hit = i } }
+            .Useful(s) => {
+                out.index.push(i)
+                out.useful.push(s)
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+priv fn study(mut j: Ground, o: Options, b: Batch) -> bool {
+    let learned = false
+    for k in 0..b.index.len() {
+        let worth = gain(j.base, j.frame, b.useful[k])
+        if worth == 0 { continue }
+        let d = setup(o, j.from, b.index[k])
+        trim(j, mut d, worth)
+        j.kept.push(move d)
+        learn(mut j.base, j.frame, b.useful[k])
+        j.frame = frames(j.base)
+        learned = true
+    }
+    if learned { reopen(mut j) }
+    learned
+}
+
+priv fn symmetric(name: str) -> (u64, u64) {
+    match name {
+        "on_line" | "on_bline" | "midpoint" => (1, 2)
+        "on_circum" | "circle" | "incenter" => (1, 3)
+        "on_pline" | "on_tline" | "foot" | "reflect" => (2, 3)
+        _ => (0, 0)
+    }
+}
+
+priv fn normal_call(q: porism.problem.Call, i: u64, j: u64) -> porism.problem.Call {
+    let r = q
+    for k in 0..r.narg { if r.arg[k] == i { r.arg[k] = j } }
+    let (first, last) = symmetric(r.name())
+    for x in first..last {
+        for y in first..last {
+            if r.arg[y] > r.arg[y + 1] {
+                let t = r.arg[y]
+                r.arg[y] = r.arg[y + 1]
+                r.arg[y + 1] = t
+            }
+        }
+        let _ = x
+    }
+    r
+}
+
+priv fn same_construction(c: porism.problem.Clause, d: porism.problem.Clause, i: u64, j: u64) -> bool {
+    if c.calls.len() != d.calls.len() { return false }
+    for q in c.calls {
+        let has = false
+        for r in d.calls { if normal_call(q, i, j) == normal_call(r, j, j) { has = true } }
+        if !has { return false }
+    }
+    true
+}
+
+priv fn append_points(mut r: porism.problem.Drawing, q: porism.problem.Drawing, n: u64) -> bool {
+    if q.p.npt() == n { return true }
+    let to: Vec<u64> = []
+    for i in 0..q.p.npt() { to.push(i) }
+    for k in q.p.owner[n]..q.p.clauses.len() {
+        let x = q.p.clauses[k].first
+        let m = r.p.npt()
+        if m >= MAXP || r.p.clauses.len() >= MAXP { return false }
+        to[x] = m
+        let c = q.p.clauses[k].clone()
+        for p in 0..c.calls.len() { for a in 0..c.calls[p].narg { c.calls[p].arg[a] = to[c.calls[p].arg[a]] } }
+        let same = NONE
+        for i in n..m {
+            if same == NONE && r.pts[i].far(q.pts[x]) < 1.0e-8 && same_construction(r.p.clauses[r.p.owner[i]], c, i, m) { same = i }
+        }
+        if same != NONE { to[x] = same } else { r.push(q.pts[x], move c) }
+    }
+    true
+}
+
+struct Lesson {
+    teach: bool
+    worth: u64
+    own: u64
+}
+
+priv fn works(g: Ground, l: Lesson, d: porism.problem.Drawing) -> bool {
+    if l.teach { worth_of(g, d) >= l.worth } else { closes(d, g.base.rules) }
+}
+
+priv fn replay(g: Ground, start: porism.figure.Figure, l: Lesson, kept: Vec<porism.problem.Drawing>, on: Vec<bool>) -> bool {
+    let n = g.from.p.npt()
+    let goal: Option<porism.problem.Fact> = if l.teach { .None } else { g.from.p.goal }
+    let b = g.from.clone()
+    if l.own != NONE && on[l.own] { append_points(mut b, kept[l.own], n) }
+    let base = extend(start, b)
+    if base.close(goal, ROUNDS) && base.bad == 0 { return true }
+    let w = frames(base)
+    for k in 0..kept.len() {
+        if !on[k] || l.own == k { continue }
+        let d = b.clone()
+        if !append_points(mut d, kept[k], n) || d.p.npt() == b.p.npt() { continue }
+        let f = extend(base, d)
+        let done = f.close(goal, ROUNDS)
+        if f.bad > 0 { continue }
+        if done { return true }
+        if learn(mut base, w, f.sys) > 0 {
+            if base.close(goal, ROUNDS) && base.bad == 0 { return true }
+            w = frames(base)
+        }
+    }
+    l.teach && base.bad == 0 && gain(g.base, g.frame, base.sys) >= l.worth
+}
+
+priv fn sift(g: Ground, start: porism.figure.Figure, l: Lesson, all: Vec<porism.problem.Drawing>) -> Vec<porism.problem.Drawing> {
+    let kept = all.clone()
+    let on: Vec<bool> = Vec.filled(kept.len(), true)
+    if !replay(g, start, l, kept, on) { return kept }
+    let size = (kept.len() + 1) / 2
+    while size > 0 {
+        let hi = kept.len()
+        while hi > 0 {
+            let lo = if hi > size { hi - size } else { 0 }
+            let any = false
+            for i in lo..hi { if on[i] { any = true } }
+            if any {
+                let was = on.clone()
+                for i in lo..hi { on[i] = false }
+                if !replay(g, start, l, kept, on) { on = move was }
+            }
+            hi = lo
+        }
+        size /= 2
+    }
+    for k in 0..kept.len() {
+        if !on[k] { continue }
+        let x = kept[k].p.npt()
+        while x > g.from.p.npt() {
+            x -= 1
+            let full = kept[k].clone()
+            if !kept[k].remove(x) || !replay(g, start, l, kept, on) { kept[k] = move full }
+        }
+    }
+    let out: Vec<porism.problem.Drawing> = []
+    for k in 0..kept.len() { if on[k] { out.push(kept[k].clone()) } }
+    out
+}
+
+priv fn distil(g: Ground, start: porism.figure.Figure, l: Lesson, all: Vec<porism.problem.Drawing>) -> Option<porism.problem.Drawing> {
+    let n = g.from.p.npt()
+    let kept = sift(g, start, l, all)
+    let on: Vec<bool> = Vec.filled(kept.len(), true)
+    let out: Option<porism.problem.Drawing> = .None
+    let i = kept.len() + 1
+    while i > 0 {
+        i -= 1
+        if i < kept.len() { on[i] = false }
+        let d = g.from.clone()
+        let ok = true
+        for k in 0..kept.len() { if ok && on[k] { ok = append_points(mut d, kept[k], n) } }
+        if ok && works(g, l, d) {
+            out = .Some(move d)
+        } else if i < kept.len() {
+            on[i] = true
+        }
+    }
+    let .Some(best) = move out else { return .None }
+    let k = best.p.npt()
+    while k > n {
+        k -= 1
+        let d = best.clone()
+        if d.remove(k) && works(g, l, d) { best = move d }
+    }
+    .Some(best)
+}
+
+struct Nominee {
+    x: porism.problem.Vec2
+    score: i64
+    defs: Vec<porism.problem.Clause>
+}
+
+struct Ballot {
+    from: porism.problem.Drawing
+    base: porism.figure.Figure
+    nominees: Vec<Nominee>
+    at: u64
+    ready: Vec<porism.propose.Made>
+    next: u64
+}
+
+priv fn grid(a: f64) -> u64 {
+    let v = (a * 1000000.0).round().to_i64()
+    if v >= 0 { v.to_u64() } else { (0u64).wrapping_sub((-v).to_u64()) }
+}
+
+priv fn before(a: Nominee, b: Nominee) -> std.Ordering {
+    if a.score != b.score { return if a.score > b.score { .Less } else { .Greater } }
+    if a.x.x != b.x.x { return porism.field.order(a.x.x, b.x.x) }
+    porism.field.order(a.x.y, b.x.y)
+}
+
+priv fn new_ballot(from: porism.problem.Drawing, base: porism.figure.Figure, seed: u64) -> Ballot {
+    let rng = seed
+    let cells: u64 = 65536
+    let d = from.clone()
+    let all: Vec<Nominee> = []
+    let cell: Vec<u64> = Vec.filled(cells, NONE)
+    for _ in 0..8192 {
+        let made = porism.propose.random_clause(mut d, mut rng, false)
+        let .Some(m) = move made else { continue }
+        let key = grid(m.x.x).wrapping_mul(0x9E3779B97F4A7C15).wrapping_add(grid(m.x.y))
+        let h = porism.field.mix(mut key) % cells
+        while cell[h] != NONE && all[cell[h]].x.far(m.x) > 1.0e-6 { h = (h + 1) % cells }
+        if cell[h] == NONE {
+            cell[h] = all.len()
+            all.push(Nominee { x: m.x, score: porism.propose.coincidences(d.pts, m.x), defs: [] })
+        }
+        if all[cell[h]].defs.len() < 8 { all[cell[h]].defs.push(m.c.clone()) }
+    }
+    std.slice.sort_by(mut all, |a, b| before(a, b))
+    all.truncate(256)
+    Ballot { from: from.clone(), base: base.duplicate(base.n), nominees: move all, at: 0, ready: [], next: 0 }
+}
+
+struct Seen {
+    f: porism.figure.Figure
+    w: Vec<Vec<u64>>
+    k: u64
+}
+
+priv fn examine(b: Ballot, m: Nominee) -> Vec<porism.propose.Made> {
+    let found: Vec<Seen> = []
+    for k in 0..m.defs.len() {
+        let e = b.from.clone()
+        e.push(m.x, m.defs[k].clone())
+        let f = extend(b.base, e)
+        f.close(.None, ROUNDS)
+        if f.bad > 0 { continue }
+        let known = false
+        for g in found { if !known && gain(g.f, g.w, f.sys) == 0 { known = true } }
+        if known { continue }
+        let w = frames(f)
+        let kept: Vec<Seen> = []
+        for g in move found { if gain(f, w, g.f.sys) > 0 { kept.push(g) } }
+        kept.push(Seen { f: move f, w: move w, k })
+        found = move kept
+    }
+    let out: Vec<porism.propose.Made> = []
+    for g in found { out.push(porism.propose.Made { c: m.defs[g.k].clone(), x: m.x }) }
+    out
+}
+
+priv fn advance(mut b: Ballot, mut to: porism.problem.Drawing) -> bool {
+    while b.next >= b.ready.len() {
+        if b.at >= b.nominees.len() { return false }
+        b.ready = examine(b, b.nominees[b.at])
+        b.next = 0
+        b.at += 1
+    }
+    to.push(b.ready[b.next].x, b.ready[b.next].c.clone())
+    b.next += 1
+    true
+}
+
+priv fn first_figure(p: porism.problem.Problem, o: Options, mut drawn: porism.problem.Drawing) -> Option<porism.figure.Figure> {
+    let rng = o.seed
+    for tries in 0..10 {
+        let near: Option<Vec<porism.problem.Vec2>> = if tries < 3 && o.picture.len() > 0 { porism.sketch.near(p, o.picture, porism.sketch.NEARBY, mut rng) } else { .None }
+        if move near is .Some(pts) {
+            if p.goal is .Some(g) { if !porism.sketch.holds(g, pts, 1.0e-7) { return .None } }
+            drawn.pts = pts
+        } else {
+            let pts = porism.sketch.draw(p, mut rng, 5000, 20)
+            let .Some(at) = move pts else { return .None }
+            drawn.pts = at
+        }
+        let f = porism.figure.load(p, drawn.pts, o.rules, o.seed, false)
+        if f.bad == 0 { return .Some(f) }
+    }
+    .None
+}
+
+pub fn solve(p: porism.problem.Problem, o: Options) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } {
+    let clock = Clock { start: std.sys.Clock.now(), limit: o.seconds }
+    let from = porism.problem.Drawing { p: p.clone(), pts: [] }
+    let r = Outcome { drawn: false, solved: false, attempts: 0, seconds: 0.0, drawing: from.clone() }
+    let .Some(goal) = p.goal else { return r }
+    let figure = first_figure(p, o, mut from)
+    let .Some(base) = move figure else {
+        r.drawing = move from
+        return r
+    }
+    r.drawn = true
+    r.solved = base.close(.Some(goal), ROUNDS) && base.bad == 0
+    if r.solved || o.attempts == 0 {
+        r.drawing = move from
+        r.seconds = seconds(clock)
+        return r
+    }
+    let all = new_ground(move from, move base)
+    let list: Option<Ballot> = .None
+    let own = NONE
+    let done = false
+    let episode: u64 = 0
+    while !r.solved && !done && r.attempts < o.attempts {
+        let from = all.from.clone()
+        if episode > 0 && p.npt() + 1 < MAXP {
+            let ballot = match move list {
+                .Some(b) => b
+                .None => new_ballot(all.from, all.base, porism.field.stream(o.seed, 1, 0))
+            }
+            if !advance(mut ballot, mut from) {
+                let rng = porism.field.stream(o.seed, 2, episode)
+                porism.propose.propose(mut from, mut rng, 8 * o.contest, false)
+            }
+            list = .Some(move ballot)
+        }
+        let base = extend(all.base, from)
+        r.solved = base.close(.Some(goal), ROUNDS) && base.bad == 0
+        let j = new_ground(move from, move base)
+        let left = EPISODE
+        let quiet: u64 = 0
+        let stay: u64 = 0
+        while !r.solved && !done && left > 0 {
+            let last = std.num.min(r.attempts + BATCH, o.attempts)
+            let b = run_batch(j, o, clock, r.attempts, last)
+            if b.hit != NONE {
+                r.attempts = b.hit + 1
+                r.solved = true
+                j.kept.push(setup(o, j.from, b.hit))
+                break
+            }
+            r.attempts = last
+            left -= BATCH
+            if study(mut j, o, b) {
+                quiet = 0
+                r.solved = j.base.knows(goal) && j.base.bad == 0
+            } else {
+                quiet += 1
+            }
+            if left == 0 && stay < STAY && quiet < EPISODE / BATCH / 2 {
+                stay += 1
+                left += EPISODE
+            }
+            done = r.attempts >= o.attempts || over(clock)
+        }
+        let opened = episode > 0
+        let kept: Vec<porism.problem.Drawing> = []
+        if opened && (r.solved || j.kept.len() > 0) { kept.push(j.from.clone()) }
+        for d in j.kept { kept.push(d.clone()) }
+        if r.solved {
+            if opened { own = all.kept.len() }
+            all.kept.append_move(move kept)
+        } else if kept.len() > 0 {
+            let worth = gain(all.base, all.frame, j.base.sys)
+            if worth > 0 {
+                let best = distil(all, all.base, Lesson { teach: true, worth, own: if opened { 0 } else { NONE } }, kept)
+                if move best is .Some(d) {
+                    all.kept.push(d)
+                    learn(mut all.base, all.frame, j.base.sys)
+                    reopen(mut all)
+                    r.solved = all.base.knows(goal)
+                }
+            }
+        }
+        episode += 1
+    }
+    r.drawing = all.from.clone()
+    if r.solved && all.kept.len() > 0 {
+        let start = porism.figure.load(p, all.from.pts, o.rules, o.seed, false)
+        start.close(.None, ROUNDS)
+        let best = distil(all, start, Lesson { teach: false, worth: 0, own }, all.kept)
+        match move best {
+            .Some(d) => { r.drawing = d }
+            .None => { r.solved = false }
+        }
+    }
+    r.seconds = seconds(clock)
+    r
+}

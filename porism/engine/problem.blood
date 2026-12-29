@@ -11,6 +11,14 @@ pub struct Vec2 {
 pub fn Vec2.plus(a: Vec2, b: Vec2) -> Vec2 { Vec2 { x: a.x + b.x, y: a.y + b.y } }
 pub fn Vec2.minus(a: Vec2, b: Vec2) -> Vec2 { Vec2 { x: a.x - b.x, y: a.y - b.y } }
 pub fn Vec2.by(a: Vec2, k: f64) -> Vec2 { Vec2 { x: a.x * k, y: a.y * k } }
+pub fn Vec2.cross(a: Vec2, b: Vec2) -> f64 { a.x * b.y - a.y * b.x }
+pub fn Vec2.norm(a: Vec2) -> f64 { a.dot(a).sqrt() }
+pub fn Vec2.dist(a: Vec2, b: Vec2) -> f64 { a.minus(b).norm() }
+pub fn Vec2.far(a: Vec2, b: Vec2) -> f64 { (a.x - b.x).hypot(a.y - b.y) }
+pub fn Vec2.turn90(a: Vec2) -> Vec2 { Vec2 { x: -a.y, y: a.x } }
+pub fn Vec2.arg(a: Vec2) -> f64 { a.y.atan2(a.x) }
+pub fn Vec2.mid(a: Vec2, b: Vec2) -> Vec2 { Vec2 { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 } }
+pub fn Vec2.finite(a: Vec2) -> bool { a.x.is_finite() && a.y.is_finite() }
 pub fn Vec2.dot(a: Vec2, b: Vec2) -> f64 { a.x * b.x + a.y * b.y }
 
 @derive(Copy, Eq)

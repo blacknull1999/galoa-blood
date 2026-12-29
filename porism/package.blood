@@ -3,5 +3,5 @@ Package {
     version: "0.1.0"
     src: "."
     entry: "porism.main.main"
-    caps: [Env, Fs, Stdio]
+    caps: [Clock, Env, Fs, Scheduler, Stdio]
 }

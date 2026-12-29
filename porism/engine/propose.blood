@@ -1,0 +1,270 @@
+namespace porism.propose
+
+const MAXP: u64 = 64
+const X: u64 = 9
+const TOTAL: u64 = 114
+const ON_LINE: u64 = 24
+const ON_CIRCLE: u64 = 34
+const ON_CIRCUM: u64 = 36
+
+@derive(Copy)
+struct Form {
+    def: u64
+    n: u64
+    a: [u64; 4]
+}
+
+@derive(Copy)
+struct Menu {
+    weight: u64
+    count: u64
+    forms: u64
+    one: Form
+    two: Form
+}
+
+const MENU: [Menu; 15] = [
+    Menu { weight: 24, count: 4, forms: 2, one: Form { def: 24, n: 3, a: [9, 0, 1, 0] }, two: Form { def: 24, n: 3, a: [9, 2, 3, 0] } },
+    Menu { weight: 14, count: 3, forms: 1, one: Form { def: 45, n: 4, a: [9, 0, 1, 2] }, two: Form { def: 0, n: 0, a: [0, 0, 0, 0] } },
+    Menu { weight: 9, count: 2, forms: 1, one: Form { def: 42, n: 3, a: [9, 0, 1, 0] }, two: Form { def: 0, n: 0, a: [0, 0, 0, 0] } },
+    Menu { weight: 8, count: 3, forms: 1, one: Form { def: 46, n: 4, a: [9, 0, 1, 2] }, two: Form { def: 0, n: 0, a: [0, 0, 0, 0] } },
+    Menu { weight: 8, count: 3, forms: 1, one: Form { def: 44, n: 4, a: [9, 0, 1, 2] }, two: Form { def: 0, n: 0, a: [0, 0, 0, 0] } },
+    Menu { weight: 5, count: 2, forms: 1, one: Form { def: 43, n: 3, a: [9, 0, 1, 0] }, two: Form { def: 0, n: 0, a: [0, 0, 0, 0] } },
+    Menu { weight: 10, count: 4, forms: 2, one: Form { def: 24, n: 3, a: [9, 0, 1, 0] }, two: Form { def: 36, n: 4, a: [9, 0, 2, 3] } },
+    Menu { weight: 6, count: 4, forms: 2, one: Form { def: 24, n: 3, a: [9, 0, 1, 0] }, two: Form { def: 34, n: 3, a: [9, 2, 3, 0] } },
+    Menu { weight: 7, count: 5, forms: 2, one: Form { def: 36, n: 4, a: [9, 0, 1, 2] }, two: Form { def: 36, n: 4, a: [9, 0, 3, 4] } },
+    Menu { weight: 7, count: 5, forms: 2, one: Form { def: 26, n: 4, a: [9, 0, 1, 2] }, two: Form { def: 24, n: 3, a: [9, 3, 4, 0] } },
+    Menu { weight: 6, count: 5, forms: 2, one: Form { def: 27, n: 4, a: [9, 0, 1, 2] }, two: Form { def: 24, n: 3, a: [9, 3, 4, 0] } },
+    Menu { weight: 3, count: 3, forms: 1, one: Form { def: 19, n: 4, a: [0, 1, 2, 9] }, two: Form { def: 0, n: 0, a: [0, 0, 0, 0] } },
+    Menu { weight: 3, count: 3, forms: 2, one: Form { def: 34, n: 3, a: [9, 0, 1, 0] }, two: Form { def: 24, n: 3, a: [9, 0, 2, 0] } },
+    Menu { weight: 2, count: 4, forms: 2, one: Form { def: 29, n: 3, a: [9, 0, 1, 0] }, two: Form { def: 24, n: 3, a: [9, 2, 3, 0] } },
+    Menu { weight: 2, count: 3, forms: 1, one: Form { def: 49, n: 4, a: [9, 0, 1, 2] }, two: Form { def: 0, n: 0, a: [0, 0, 0, 0] } },
+]
+
+priv fn count(yes: bool) -> i64 { if yes { 1 } else { 0 } }
+
+pub fn coincidences(pts: Vec<porism.problem.Vec2>, x: porism.problem.Vec2) -> i64 {
+    let n = pts.len()
+    let d2: [f64; 64] = [0.0; 64]
+    let ux: [f64; 64] = [0.0; 64]
+    let uy: [f64; 64] = [0.0; 64]
+    let ix: [f64; 64] = [0.0; 64]
+    let iy: [f64; 64] = [0.0; 64]
+    for i in 0..n {
+        let u = pts[i].minus(x)
+        let d = u.dot(u)
+        ux[i] = u.x
+        uy[i] = u.y
+        d2[i] = d
+        ix[i] = u.x / d
+        iy[i] = u.y / d
+    }
+    let score: i64 = 0
+    let seen: u64 = 0
+    for i in 0..n {
+        let line: i64 = 0
+        let circle = false
+        for j in 0..n {
+            if j == i { continue }
+            if j > i {
+                let p = ux[i] * uy[j]
+                let q = uy[i] * ux[j]
+                if (p - q).abs() < 1.0e-9 * (p.abs() + q.abs()) && (seen >> i) & 1 == 0 {
+                    line += 1
+                    seen |= 1 << j
+                }
+                score += count((d2[i] - d2[j]).abs() < 1.0e-9 * d2[i])
+            }
+            let d = pts[i].minus(pts[j])
+            if (d.x * d.x + d.y * d.y - d2[i]).abs() < 1.0e-9 * d2[i] { circle = true }
+        }
+        score += 2 * line + 2 * count(circle)
+    }
+    for k in 2..n {
+        for j in 1..k {
+            let ax = ix[k] - ix[j]
+            let ay = iy[k] - iy[j]
+            let m = 1.0e-9 * (ax.abs() + ay.abs())
+            for i in 0..j {
+                let bx = ix[i] - ix[j]
+                let by = iy[i] - iy[j]
+                if (ax * by - ay * bx).abs() < m * (bx.abs() + by.abs()) {
+                    let p = pts[i]
+                    let q = pts[j]
+                    let r = pts[k]
+                    let l = p.x * (q.y - r.y) + q.x * (r.y - p.y) + r.x * (p.y - q.y)
+                    score += count(l.abs() > 1.0e-7)
+                }
+            }
+        }
+    }
+    score
+}
+
+pub struct Made {
+    pub c: porism.problem.Clause
+    pub x: porism.problem.Vec2
+}
+
+priv fn filled(f: Form, pick: [u64; 5], x: u64) -> porism.problem.Call {
+    let q = porism.problem.Call { def: f.def, narg: f.n, arg: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], num: 0 }
+    for i in 0..f.n { q.arg[i] = if f.a[i] == X { x } else { pick[f.a[i]] } }
+    q
+}
+
+priv fn has(pick: [u64; 5], n: u64, a: u64) -> bool {
+    for i in 0..n { if pick[i] == a { return true } }
+    false
+}
+
+pub fn random_clause(mut d: porism.problem.Drawing, mut rng: u64, recent: bool) -> Option<Made> {
+    let w = porism.field.below(mut rng, TOTAL)
+    let k: u64 = 0
+    while w >= MENU[k].weight {
+        w -= MENU[k].weight
+        k += 1
+    }
+    let m = MENU[k]
+    let n = d.p.npt()
+    if m.count > n { return .None }
+    let pick: [u64; 5] = [0, 0, 0, 0, 0]
+    for i in 0..m.count {
+        let a = porism.field.below(mut rng, n)
+        while has(pick, i, a) { a = porism.field.below(mut rng, n) }
+        pick[i] = a
+    }
+    if recent && porism.field.mix(mut rng) & 1 == 1 && !has(pick, m.count, n - 1) { pick[porism.field.below(mut rng, m.count)] = n - 1 }
+    let c = porism.problem.Clause { first: n, npt: 1, calls: [filled(m.one, pick, n)], fixed: [] }
+    if m.forms == 2 { c.calls.push(filled(m.two, pick, n)) }
+    d.pts.push(porism.problem.Vec2 { x: 0.0, y: 0.0 })
+    let ok = porism.sketch.clause(c, mut d.pts, mut rng)
+    let x = d.pts[n]
+    d.pts.truncate(n)
+    if !ok || !(x.x.abs() < 12.0) || !(x.y.abs() < 12.0) { return .None }
+    for p in d.pts { if !(x.far(p) >= 1.0e-3) { return .None } }
+    .Some(Made { c: move c, x })
+}
+
+pub fn propose(mut d: porism.problem.Drawing, mut rng: u64, contest: u64, recent: bool) -> bool {
+    if d.p.npt() >= MAXP || d.p.clauses.len() >= MAXP { return false }
+    let best: Option<Made> = .None
+    let top: i64 = -1
+    let entered: u64 = 0
+    let tries: u64 = 0
+    while entered < contest && tries < 40 * contest {
+        tries += 1
+        let made = random_clause(mut d, mut rng, recent)
+        if move made is .Some(m) {
+            entered += 1
+            let s = if contest > 1 { coincidences(d.pts, m.x) } else { 0 }
+            if s > top {
+                top = s
+                best = .Some(m)
+            }
+        }
+    }
+    if move best is .Some(m) {
+        let x = m.x
+        d.push(x, m.c.clone())
+        return true
+    }
+    false
+}
+
+@derive(Copy, Eq)
+enum Shape {
+    Line
+    Centred
+    Through
+}
+
+@derive(Copy)
+struct Curve {
+    shape: Shape
+    p: [u64; 3]
+    at: porism.problem.Vec2
+}
+
+priv fn put_curve(mut list: Vec<Curve>, shape: Shape, p: [u64; 3], at: porism.problem.Vec2) {
+    if list.len() >= 64 { return }
+    for c in list {
+        if (c.shape == .Line) != (shape == .Line) { continue }
+        if shape == .Line {
+            if porism.sketch.remainder(c.at.x - at.x, std.f64.PI).abs() < 1.0e-9 { return }
+        } else if c.at.far(at) < 1.0e-7 {
+            return
+        }
+    }
+    list.push(Curve { shape, p, at })
+}
+
+priv fn curves_through(pts: Vec<porism.problem.Vec2>, g: u64, mut rng: u64) -> Vec<Curve> {
+    let x = pts[g]
+    let order: Vec<u64> = []
+    for i in 0..pts.len() { if pts[i].far(x) > 1.0e-8 { order.push(i) } }
+    let k = order.len()
+    while k > 1 {
+        k -= 1
+        let j = porism.field.below(mut rng, k + 1)
+        let t = order[k]
+        order[k] = order[j]
+        order[j] = t
+    }
+    let list: Vec<Curve> = []
+    let inv: Vec<porism.problem.Vec2> = []
+    for i in 0..order.len() {
+        let a = order[i]
+        let p = pts[a]
+        let u = p.minus(x)
+        let d = u.dot(u)
+        inv.push(porism.sketch.v2(u.x / d, u.y / d))
+        for j in 0..order.len() {
+            let b = order[j]
+            let v = pts[b].minus(x)
+            let pq = p.far(pts[b])
+            if j == i || pq < 1.0e-8 { continue }
+            let s = u.x * v.y
+            let t = u.y * v.x
+            if j < i && (s - t).abs() < 1.0e-9 * (s.abs() + t.abs()) { put_curve(mut list, .Line, [a, b, 0], porism.sketch.v2(u.arg(), 0.0)) }
+            if (pq * pq - d).abs() < 1.0e-9 * d { put_curve(mut list, .Centred, [a, b, 0], p) }
+        }
+    }
+    for c in 2..order.len() {
+        for b in 1..c {
+            let e = inv[c].minus(inv[b])
+            let l = e.x.abs() + e.y.abs()
+            let w = inv[b].cross(e)
+            if w.abs() < 1.0e-7 * l { continue }
+            for a in 0..b {
+                let h = inv[a].minus(inv[b])
+                if e.cross(h).abs() > 1.0e-9 * l * (h.x.abs() + h.y.abs()) { continue }
+                put_curve(mut list, .Through, [order[a], order[b], order[c]], porism.sketch.v2(x.x + e.y / w / 2.0, x.y - e.x / w / 2.0))
+            }
+        }
+    }
+    list
+}
+
+pub fn phantom(mut d: porism.problem.Drawing, mut rng: u64) -> bool {
+    let n = d.p.npt()
+    let .Some(goal) = d.p.goal else { return false }
+    if n >= MAXP || d.p.clauses.len() >= MAXP { return false }
+    let g = goal.p[porism.field.below(mut rng, goal.n)]
+    let owner = d.p.owner[g]
+    if d.p.clauses[owner].npt != 1 || d.p.clauses[owner].calls[0].narg < 3 { return false }
+    let list = curves_through(d.pts, g, mut rng)
+    let m = list.len()
+    if m < 2 { return false }
+    let i = porism.field.below(mut rng, m)
+    let j = (i + 1 + porism.field.below(mut rng, m - 1)) % m
+    let c = porism.problem.Clause { first: n, npt: 1, calls: [], fixed: [] }
+    for u in [list[i], list[j]] {
+        let def = match u.shape { .Line => ON_LINE, .Centred => ON_CIRCLE, .Through => ON_CIRCUM }
+        let q = porism.problem.Call { def, narg: if u.shape == .Through { 4 } else { 3 }, arg: [n, u.p[0], u.p[1], 0, 0, 0, 0, 0, 0, 0, 0, 0], num: 0 }
+        if u.shape == .Through { q.arg[3] = u.p[2] }
+        c.calls.push(q)
+    }
+    let at = d.pts[g]
+    d.push(at, move c)
+    true
+}

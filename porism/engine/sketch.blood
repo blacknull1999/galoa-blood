@@ -1,5 +1,14 @@
 namespace porism.sketch
 
+const PI: f64 = std.f64.PI
+const TOUCH: f64 = 1.0e-10
+pub const NEARBY: f64 = 0.004
+pub const NOWHERE: porism.problem.Vec2 = porism.problem.Vec2 { x: std.f64.NAN, y: std.f64.NAN }
+const ZERO: porism.problem.Vec2 = porism.problem.Vec2 { x: 0.0, y: 0.0 }
+
+pub fn v2(x: f64, y: f64) -> porism.problem.Vec2 { porism.problem.Vec2 { x, y } }
+pub fn polar(t: f64) -> porism.problem.Vec2 { v2(t.cos(), t.sin()) }
+
 pub fn remainder(x: f64, y: f64) -> f64 {
     let r = x.abs() % (y + y)
     if r + r > y {
@@ -7,4 +16,923 @@ pub fn remainder(x: f64, y: f64) -> f64 {
         if r + r >= y { r -= y }
     }
     if x < 0.0 { -r } else { r }
+}
+
+priv fn unif(mut rng: u64, lo: f64, hi: f64) -> f64 { lo + (hi - lo) * porism.field.unit(mut rng) }
+priv fn sign(mut rng: u64) -> f64 { if porism.field.mix(mut rng) & 1 == 1 { 1.0 } else { -1.0 } }
+
+priv fn in_square(mut rng: u64) -> porism.problem.Vec2 {
+    let y = unif(mut rng, -1.0, 1.0)
+    let x = unif(mut rng, -1.0, 1.0)
+    v2(x, y)
+}
+
+@derive(Copy, Eq)
+pub enum Kind {
+    Line
+    Ray
+    Circle
+    One
+    Two
+}
+
+@derive(Copy)
+pub struct Locus {
+    pub kind: Kind
+    pub a: porism.problem.Vec2
+    pub b: porism.problem.Vec2
+    pub r: f64
+}
+
+@derive(Copy)
+pub struct Places {
+    pub n: u64
+    pub at: [porism.problem.Vec2; 2]
+}
+
+const NO_PLACES: Places = Places { n: 0, at: [porism.problem.Vec2 { x: 0.0, y: 0.0 }, porism.problem.Vec2 { x: 0.0, y: 0.0 }] }
+
+priv fn line(a: porism.problem.Vec2, u: porism.problem.Vec2) -> Locus { Locus { kind: .Line, a, b: u, r: 0.0 } }
+priv fn ray(a: porism.problem.Vec2, u: porism.problem.Vec2) -> Locus { Locus { kind: .Ray, a, b: u, r: 0.0 } }
+priv fn circle(o: porism.problem.Vec2, r: f64) -> Locus { Locus { kind: .Circle, a: o, b: o, r } }
+priv fn single(a: porism.problem.Vec2) -> Locus { Locus { kind: .One, a, b: a, r: 0.0 } }
+priv fn double(a: porism.problem.Vec2, b: porism.problem.Vec2) -> Locus { Locus { kind: .Two, a, b, r: 0.0 } }
+
+pub fn Locus.fixed(l: Locus) -> bool { l.kind == .One || l.kind == .Two }
+
+pub fn Locus.places(l: Locus) -> Places { Places { n: if l.kind == .One { 1 } else { 2 }, at: [l.a, l.b] } }
+
+pub fn Locus.distance(l: Locus, p: porism.problem.Vec2) -> f64 {
+    match l.kind {
+        .Line | .Ray => l.b.cross(p.minus(l.a)).abs() / l.b.norm()
+        .Circle => (p.dist(l.a) - l.r).abs()
+        .One => p.dist(l.a)
+        .Two => p.dist(l.a).min(p.dist(l.b))
+    }
+}
+
+priv fn nearest_on(l: Locus, p: porism.problem.Vec2) -> porism.problem.Vec2 {
+    match l.kind {
+        .Line | .Ray => foot(p, l.a, l.a.plus(l.b))
+        .Circle => l.a.plus(p.minus(l.a).by(l.r / p.dist(l.a)))
+        .One | .Two => l.a
+    }
+}
+
+priv fn sample(l: Locus, scale: f64, mut rng: u64) -> porism.problem.Vec2 {
+    match l.kind {
+        .Line => {
+            let near = unif(mut rng, 0.0, 1.0) < 0.6
+            let t = if near { unif(mut rng, 0.15, 0.85) } else { unif(mut rng, -0.8, 1.8) }
+            l.a.plus(l.b.by(t))
+        }
+        .Ray => l.a.plus(l.b.by(unif(mut rng, 0.2, 1.3) * scale / l.b.norm()))
+        .Circle => l.a.plus(polar(unif(mut rng, 0.0, 2.0 * PI)).by(l.r))
+        .One | .Two => l.a
+    }
+}
+
+priv fn add_place(mut p: Places, x: porism.problem.Vec2) {
+    p.at[p.n] = x
+    p.n += 1
+}
+
+pub fn Places.nearest(s: Places, p: porism.problem.Vec2) -> u64 { if s.n > 1 && s.at[1].dist(p) < s.at[0].dist(p) { 1 } else { 0 } }
+
+priv fn meet_ll(p: porism.problem.Vec2, u: porism.problem.Vec2, q: porism.problem.Vec2, v: porism.problem.Vec2) -> Option<porism.problem.Vec2> {
+    let d = u.cross(v)
+    if d.abs() < 1.0e-9 * u.norm() * v.norm() { return .None }
+    let o = p.plus(u.by(q.minus(p).cross(v) / d))
+    if o.finite() { .Some(o) } else { .None }
+}
+
+priv fn foot(p: porism.problem.Vec2, a: porism.problem.Vec2, b: porism.problem.Vec2) -> porism.problem.Vec2 {
+    let u = b.minus(a)
+    a.plus(u.by(p.minus(a).dot(u) / u.dot(u)))
+}
+
+priv fn circumcentre(a: porism.problem.Vec2, b: porism.problem.Vec2, c: porism.problem.Vec2) -> Option<porism.problem.Vec2> {
+    meet_ll(a.mid(b), b.minus(a).turn90(), a.mid(c), c.minus(a).turn90())
+}
+
+priv fn meet(x: Locus, y: Locus) -> Places {
+    let a = x
+    let b = y
+    if a.kind == .Circle && b.kind != .Circle {
+        a = y
+        b = x
+    }
+    let out = NO_PLACES
+    if a.fixed() || b.fixed() { return out }
+    if a.kind != .Circle && b.kind != .Circle {
+        if meet_ll(a.a, a.b, b.a, b.b) is .Some(o) { return Places { n: 1, at: [o, o] } }
+        return out
+    }
+    let r = b.r
+    if a.kind != .Circle {
+        let f = foot(b.a, a.a, a.a.plus(a.b))
+        let off = f.minus(b.a)
+        let h2 = r * r - off.dot(off)
+        if h2 < -TOUCH * r * r { return out }
+        let w = a.b.by(if h2 > TOUCH * r * r { h2.sqrt() / a.b.norm() } else { 0.0 })
+        for c in [f.plus(w), f.minus(w)] {
+            if a.kind == .Line || c.minus(a.a).dot(a.b) > 0.0 { add_place(mut out, c) }
+        }
+        return out
+    }
+    let ra = a.r
+    let d = b.a.minus(a.a)
+    let l = d.norm()
+    if l < 1.0e-9 { return out }
+    let t = (l * l + ra * ra - r * r) / (2.0 * l)
+    let h2 = ra * ra - t * t
+    if h2 < -TOUCH * ra * ra { return out }
+    let m = a.a.plus(d.by(t / l))
+    let w = d.turn90().by(if h2 > TOUCH * ra * ra { h2.sqrt() / l } else { 0.0 })
+    Places { n: 2, at: [m.plus(w), m.minus(w)] }
+}
+
+priv fn incentre(a: porism.problem.Vec2, b: porism.problem.Vec2, c: porism.problem.Vec2, sa: f64) -> porism.problem.Vec2 {
+    let la = sa * b.dist(c)
+    let lb = c.dist(a)
+    let lc = a.dist(b)
+    a.by(la).plus(b.by(lb)).plus(c.by(lc)).by(1.0 / (la + lb + lc))
+}
+
+@derive(Copy)
+pub enum Drawn {
+    Fail
+    Put
+    On(Locus)
+}
+
+priv fn one(o: Option<porism.problem.Vec2>) -> Drawn {
+    match o {
+        .Some(p) => .On(single(p))
+        .None => .Fail
+    }
+}
+
+priv fn arc(a: porism.problem.Vec2, b: porism.problem.Vec2, phi: f64) -> Drawn {
+    match meet_ll(a.mid(b), b.minus(a).turn90(), a, polar(b.minus(a).arg() - phi + PI / 2.0)) {
+        .Some(o) => .On(circle(o, o.dist(a)))
+        .None => .Fail
+    }
+}
+
+pub fn call(q: porism.problem.Call, mut pts: Vec<porism.problem.Vec2>, nold: u64, scale: f64, mut rng: u64) -> Drawn {
+    let g = q.arg
+    let narg = q.narg
+    let a: [porism.problem.Vec2; 12] = [ZERO; 12]
+    for i in 0..narg { a[i] = pts[g[i]] }
+    let w = unif(mut rng, 0.5, 1.5)
+    let h = unif(mut rng, 0.6, 1.6)
+    let s = unif(mut rng, 0.3, 1.0)
+    let sketch = q.sketch()
+    match sketch {
+        .Free => {
+            for i in 0..narg {
+                let u = in_square(mut rng)
+                while !(u.dot(u) <= 1.0) { u = in_square(mut rng) }
+                a[i] = if nold > 0 { u.by(scale) } else { u }
+                pts[g[i]] = a[i]
+            }
+            if narg == 3 {
+                let area = a[1].minus(a[0]).cross(a[2].minus(a[0])).abs()
+                let m = a[0].dist(a[1]).max(a[1].dist(a[2]).max(a[2].dist(a[0])))
+                if area < 0.35 * m * m { return .Fail }
+            }
+            return .Put
+        }
+        .Quadrangle | .Eqdia => {
+            let l2 = if sketch == .Eqdia { 2.0 } else { unif(mut rng, 1.4, 2.6) }
+            let p = unif(mut rng, 0.3, 0.7)
+            let r = unif(mut rng, 0.3, 0.7)
+            let v = polar(unif(mut rng, 0.25, 0.75) * PI)
+            a[0] = v2(-p * 2.0, 0.0)
+            a[2] = v2((1.0 - p) * 2.0, 0.0)
+            a[1] = v.by(-r * l2)
+            a[3] = v.by((1.0 - r) * l2)
+        }
+        .Pentagon => {
+            for i in 0..5 {
+                let far = unif(mut rng, 0.8, 1.2)
+                let shift = unif(mut rng, -0.2, 0.2)
+                a[i] = polar(2.0 * PI * (i.to_f64() + shift) / 5.0).by(far)
+            }
+        }
+        .Iso => {
+            a[0] = v2(0.0, h)
+            a[1] = v2(-w / 2.0, 0.0)
+            a[2] = v2(w / 2.0, 0.0)
+        }
+        .Right => {
+            a[0] = ZERO
+            a[1] = v2(w, 0.0)
+            a[2] = v2(0.0, h)
+        }
+        .Risos => {
+            a[0] = ZERO
+            a[1] = v2(1.0, 0.0)
+            a[2] = v2(0.0, sign(mut rng))
+        }
+        .Equilateral => {
+            a[0] = ZERO
+            a[1] = v2(1.0, 0.0)
+            a[2] = polar(sign(mut rng) * PI / 3.0)
+        }
+        .Triangle12 => {
+            a[0] = ZERO
+            a[1] = v2(1.0, 0.0)
+            a[2] = polar(unif(mut rng, 0.2, 0.8) * PI).by(2.0)
+        }
+        .Trapezoid => {
+            a[0] = v2(unif(mut rng, -0.4, 0.6), h)
+            a[1] = a[0].plus(v2(s, 0.0))
+            a[2] = v2(w + 0.3, 0.0)
+            a[3] = ZERO
+        }
+        .Eqtrapezoid => {
+            a[0] = v2(-s / 2.0, h)
+            a[1] = v2(s / 2.0, h)
+            a[2] = v2(w, 0.0)
+            a[3] = v2(-w, 0.0)
+        }
+        .Rtrapezoid => {
+            a[0] = v2(0.0, h)
+            a[1] = v2(s, h)
+            a[2] = v2(w + 0.3, 0.0)
+            a[3] = ZERO
+        }
+        .Eqquadrangle => {
+            a[0] = ZERO
+            a[1] = v2(w, 0.0)
+            a[2] = a[1].plus(polar(unif(mut rng, 0.3, 0.7) * PI).by(h))
+            a[3] = polar(unif(mut rng, 0.3, 0.7) * PI).by(h)
+        }
+        .Rectangle | .Isquare => {
+            if sketch == .Isquare {
+                h = w
+            } else {
+                h *= 0.8
+                w += 0.2
+            }
+            a[0] = ZERO
+            a[1] = v2(w, 0.0)
+            a[2] = v2(w, h)
+            a[3] = v2(0.0, h)
+        }
+        .Square => {
+            let v = a[1].minus(a[0]).turn90().by(sign(mut rng))
+            pts[g[2]] = a[1].plus(v)
+            pts[g[3]] = a[0].plus(v)
+            return .Put
+        }
+        .Parallelogram => {
+            let u = a[0].minus(a[1])
+            let v = a[2].minus(a[1])
+            if u.cross(v).abs() < 1.0e-6 * u.norm() * v.norm() { return .Fail }
+            pts[g[3]] = a[0].plus(v)
+            return .Put
+        }
+        .Shift => {
+            pts[g[0]] = a[1].plus(a[2]).minus(a[3])
+            return .Put
+        }
+        .Eqtriangle => {
+            let v = a[2].minus(a[1]).turn90().by((3.0f64).sqrt() / 2.0)
+            return .On(double(a[1].mid(a[2]).plus(v), a[1].mid(a[2]).minus(v)))
+        }
+        .Nsquare => { return .On(single(a[1].minus(a[2].minus(a[1]).turn90()))) }
+        .Psquare => { return .On(single(a[1].plus(a[2].minus(a[1]).turn90()))) }
+        .Line => { return .On(line(a[1], a[2].minus(a[1]))) }
+        .Opline => { return .On(ray(a[1], a[1].minus(a[2]))) }
+        .Pline => { return .On(line(a[1], a[3].minus(a[2]))) }
+        .Tline => { return .On(line(a[1], a[3].minus(a[2]).turn90())) }
+        .TangentAt => { return .On(line(a[1], a[2].minus(a[1]).turn90())) }
+        .Bline => { return .On(line(a[1].mid(a[2]), a[2].minus(a[1]).turn90())) }
+        .Aline => {
+            let t = a[2].minus(a[1]).arg() - (a[5].minus(a[4]).arg() - a[3].minus(a[4]).arg())
+            return .On(ray(a[1], polar(t).by(scale)))
+        }
+        .Bisector => {
+            let u = a[1].minus(a[2])
+            let v = a[3].minus(a[2])
+            return .On(ray(a[2], u.by(1.0 / u.norm()).plus(v.by(1.0 / v.norm())).by(scale / 2.0)))
+        }
+        .Amirror => {
+            let t = 2.0 * a[3].minus(a[2]).arg() - a[1].minus(a[2]).arg()
+            return .On(ray(a[2], polar(t).by(scale)))
+        }
+        .Sangle => {
+            let t = a[0].minus(a[1]).arg() + q.num.to_f64() * PI / 180.0
+            return .On(ray(a[1], polar(t).by(scale)))
+        }
+        .Circle => { return .On(circle(a[1], a[1].dist(a[2]))) }
+        .Dia => { return .On(circle(a[1].mid(a[2]), a[1].dist(a[2]) / 2.0)) }
+        .Circum => {
+            let .Some(o) = circumcentre(a[1], a[2], a[3]) else { return .Fail }
+            return .On(circle(o, o.dist(a[1])))
+        }
+        .Eqdistance => { return .On(circle(a[1], a[2].dist(a[3]))) }
+        .Apollonius => {
+            let t = a[3].dist(a[4]) / a[5].dist(a[6])
+            if (t - 1.0).abs() < 1.0e-9 { return .On(line(a[1].mid(a[2]), a[2].minus(a[1]).turn90())) }
+            return .On(circle(a[1].minus(a[2].by(t * t)).by(1.0 / (1.0 - t * t)), t * a[1].dist(a[2]) / (1.0 - t * t).abs()))
+        }
+        .Aline2 => { return arc(a[1], a[2], a[5].minus(a[4]).arg() - a[3].minus(a[4]).arg()) }
+        .Eqangle3 => { return arc(a[1], a[2], a[5].minus(a[3]).arg() - a[4].minus(a[3]).arg()) }
+        .Eqangle2 => {
+            let t = unif(mut rng, 0.05, 0.95) * PI
+            return one(meet_ll(a[1], polar(a[2].minus(a[1]).arg() + t), a[3], polar(a[2].minus(a[3]).arg() - t)))
+        }
+        .Midpoint => { return .On(single(a[1].mid(a[2]))) }
+        .Mirror => { return .On(single(a[2].by(2.0).minus(a[1]))) }
+        .Reflect => { return .On(single(foot(a[1], a[2], a[3]).by(2.0).minus(a[1]))) }
+        .Foot => { return .On(single(foot(a[1], a[2], a[3]))) }
+        .Circumcentre => { return one(circumcentre(a[1], a[2], a[3])) }
+        .Orthocentre => {
+            let o = meet_ll(a[1], a[3].minus(a[2]).turn90(), a[2], a[1].minus(a[3]).turn90())
+            return .On(single(o ?? a[1]))
+        }
+        .Incentre => { return .On(single(incentre(a[1], a[2], a[3], 1.0))) }
+        .Excentre => { return .On(single(incentre(a[1], a[2], a[3], -1.0))) }
+        .Incentre2 | .Excentre2 => {
+            let o = incentre(a[4], a[5], a[6], if sketch == .Incentre2 { 1.0 } else { -1.0 })
+            pts[g[0]] = foot(o, a[5], a[6])
+            pts[g[1]] = foot(o, a[6], a[4])
+            pts[g[2]] = foot(o, a[4], a[5])
+            pts[g[3]] = o
+            return .Put
+        }
+        .Centroid | .Ninepoints => {
+            let x = a[5].mid(a[6])
+            let y = a[6].mid(a[4])
+            let z = a[4].mid(a[5])
+            pts[g[0]] = x
+            pts[g[1]] = y
+            pts[g[2]] = z
+            if sketch == .Centroid {
+                pts[g[3]] = a[4].plus(a[5]).plus(a[6]).by(1.0 / 3.0)
+            } else {
+                let .Some(o) = circumcentre(x, y, z) else { return .Fail }
+                pts[g[3]] = o
+            }
+            return .Put
+        }
+        .Ll => { return one(meet_ll(a[1], a[2].minus(a[1]), a[3], a[4].minus(a[3]))) }
+        .Lp => { return one(meet_ll(a[1], a[2].minus(a[1]), a[3], a[5].minus(a[4]))) }
+        .Lt => { return one(meet_ll(a[1], a[2].minus(a[1]), a[3], a[5].minus(a[4]).turn90())) }
+        .Pp => { return one(meet_ll(a[1], a[3].minus(a[2]), a[4], a[6].minus(a[5]))) }
+        .Tt => { return one(meet_ll(a[1], a[3].minus(a[2]).turn90(), a[4], a[6].minus(a[5]).turn90())) }
+        .Lc => { return .On(single(foot(a[2], a[1], a[3]).by(2.0).minus(a[3]))) }
+        .Cc => { return .On(single(foot(a[3], a[1], a[2]).by(2.0).minus(a[3]))) }
+        .Trisegment => {
+            pts[g[0]] = a[2].by(2.0 / 3.0).plus(a[3].by(1.0 / 3.0))
+            pts[g[1]] = a[2].by(1.0 / 3.0).plus(a[3].by(2.0 / 3.0))
+            return .Put
+        }
+        .Trisect => {
+            let a0 = a[2].minus(a[3]).arg()
+            let d = remainder(a[4].minus(a[3]).arg() - a0, 2.0 * PI)
+            let .Some(u) = meet_ll(a[3], polar(a0 + d / 3.0), a[2], a[4].minus(a[2])) else { return .Fail }
+            let .Some(v) = meet_ll(a[3], polar(a0 + 2.0 * d / 3.0), a[2], a[4].minus(a[2])) else { return .Fail }
+            pts[g[0]] = u
+            pts[g[1]] = v
+            return .Put
+        }
+        .Tangent => {
+            let two = meet(circle(a[3], a[3].dist(a[4])), circle(a[2].mid(a[3]), a[2].dist(a[3]) / 2.0))
+            if two.n != 2 || two.at[0].dist(two.at[1]) < 1.0e-3 * scale { return .Fail }
+            let k = porism.field.mix(mut rng) & 1
+            pts[g[0]] = two.at[k]
+            pts[g[1]] = two.at[1 - k]
+            return .Put
+        }
+        .Cctangent0 | .Cctangent => {
+            let four = sketch == .Cctangent
+            let b: u64 = if four { 4 } else { 2 }
+            let c1 = a[b]
+            let c2 = a[b + 2]
+            let d = c2.minus(c1)
+            let r1 = c1.dist(a[b + 1])
+            let r2 = c2.dist(a[b + 3])
+            let l = d.norm()
+            if (r1 - r2).abs() >= l { return .Fail }
+            let al = ((r1 - r2) / l).acos()
+            let sg = sign(mut rng)
+            let u = polar(d.arg() + sg * al)
+            let v = polar(d.arg() - sg * al)
+            pts[g[0]] = c1.plus(u.by(r1))
+            pts[g[1]] = c2.plus(u.by(r2))
+            if four {
+                pts[g[2]] = c1.plus(v.by(r1))
+                pts[g[3]] = c2.plus(v.by(r2))
+            }
+            return .Put
+        }
+        .ThreePEq => {
+            let o = a[4].plus(a[5].minus(a[4]).by(unif(mut rng, -0.5, 1.5)))
+            let .Some(u) = meet_ll(a[3], a[4].minus(a[3]), o.by(2.0).minus(a[3]), a[5].minus(a[3])) else { return .Fail }
+            pts[g[2]] = o
+            pts[g[0]] = u
+            pts[g[1]] = o.by(2.0).minus(u)
+            return .Put
+        }
+        .TwoLOneC => { return two_lines_one_circle(g, a, mut pts, mut rng) }
+        .E5128 => {
+            let y = a[2].mid(a[3])
+            let d = a[5]
+            let two = meet(line(d, y.minus(d)), circle(a[4], a[4].dist(a[3])))
+            if two.n != 2 { return .Fail }
+            pts[g[1]] = y
+            pts[g[0]] = if two.at[0].dist(d) > two.at[1].dist(d) { two.at[0] } else { two.at[1] }
+            return .Put
+        }
+    }
+    let r = polar(unif(mut rng, 0.0, 2.0 * PI))
+    let flip = sign(mut rng)
+    let at = if nold > 0 { in_square(mut rng).by(scale) } else { ZERO }
+    for i in 0..narg {
+        let p = v2(a[i].x, flip * a[i].y)
+        let turned = v2(p.x * r.x - p.y * r.y, p.x * r.y + p.y * r.x)
+        pts[g[i]] = at.plus(turned.by(if nold > 0 { scale } else { 1.0 }))
+    }
+    .Put
+}
+
+priv fn two_lines_one_circle(g: [u64; 12], p: [porism.problem.Vec2; 12], mut pts: Vec<porism.problem.Vec2>, mut rng: u64) -> Drawn {
+    let a = p[4]
+    let b = p[5]
+    let c = p[6]
+    let o = p[7]
+    let r = o.dist(a)
+    let u = a.minus(c)
+    let v = b.minus(c)
+    let bis = u.by(1.0 / u.norm()).plus(v.by(sign(mut rng) / v.norm()))
+    bis = bis.by(1.0 / bis.norm())
+    let k = bis.cross(u).abs() / u.norm()
+    let sg = sign(mut rng)
+    let e = c.minus(o)
+    let qa = 1.0 - k * k
+    let qb = 2.0 * (e.dot(bis) + sg * r * k)
+    let qc = e.dot(e) - r * r
+    let disc = qb * qb - 4.0 * qa * qc
+    if disc < 0.0 { return .Fail }
+    let t = (-qb + sign(mut rng) * disc.sqrt()) / (2.0 * qa)
+    if t.abs() < 1.0e-3 * r { return .Fail }
+    let i = c.plus(bis.by(t))
+    let n = i.minus(o)
+    if n.norm() < 1.0e-6 * r { return .Fail }
+    n = n.by(r / n.norm())
+    let z1 = o.plus(n)
+    let z2 = o.minus(n)
+    let rho = (k * t).abs()
+    pts[g[0]] = foot(i, a, c)
+    pts[g[1]] = foot(i, b, c)
+    pts[g[2]] = if (z1.dist(i) - rho).abs() < (z2.dist(i) - rho).abs() { z1 } else { z2 }
+    pts[g[3]] = i
+    .Put
+}
+
+pub struct Curves {
+    pub kind: u64
+    pub l: Vec<Locus>
+}
+
+pub const FAILED: u64 = 0
+pub const PUT: u64 = 1
+pub const LOCI: u64 = 2
+
+pub fn curves(c: porism.problem.Clause, some: u64, mut pts: Vec<porism.problem.Vec2>, scale: f64, mut rng: u64) -> Curves {
+    let l: Vec<Locus> = []
+    for i in 0..some {
+        match call(c.calls[i], mut pts, c.first, scale, mut rng) {
+            .Fail => { return Curves { kind: FAILED, l: [] } }
+            .Put => { return Curves { kind: PUT, l: [] } }
+            .On(x) => l.push(x)
+        }
+    }
+    Curves { kind: LOCI, l: move l }
+}
+
+pub fn meeting(l: Vec<Locus>, scale: f64) -> Places {
+    let out = NO_PLACES
+    if l.len() == 0 { return out }
+    let near = 1.0e-8 * scale
+    let found = NO_PLACES
+    let from: u64 = 1
+    if l[0].fixed() {
+        found = l[0].places()
+    } else if l.len() == 1 {
+        return out
+    } else if l[1].fixed() {
+        found = l[1].places()
+        from = 0
+    } else {
+        found = meet(l[0], l[1])
+        from = 2
+    }
+    for i in 0..found.n {
+        let p = found.at[i]
+        let ok = p.finite()
+        for k in from..l.len() { if !(from == 0 && k == 1) && !(l[k].distance(p) < near) { ok = false } }
+        if ok { add_place(mut out, p) }
+    }
+    out
+}
+
+priv fn places(l: Vec<Locus>, old: Vec<porism.problem.Vec2>, first: u64, scale: f64, twins: u64) -> Places {
+    let all = meeting(l, scale)
+    let out = NO_PLACES
+    for i in 0..all.n {
+        let ok = true
+        for j in 0..first { if (twins >> j) & 1 == 0 && !(all.at[i].dist(old[j]) > 1.0e-6 * scale) { ok = false } }
+        if ok { add_place(mut out, all.at[i]) }
+    }
+    out
+}
+
+pub fn size(pts: Vec<porism.problem.Vec2>, n: u64) -> f64 {
+    let s: f64 = 0.0
+    for i in 0..n { for j in 0..i { s = s.max(pts[i].dist(pts[j])) } }
+    if s == 0.0 { 1.0 } else { s }
+}
+
+priv fn place(c: porism.problem.Clause, mut pts: Vec<porism.problem.Vec2>, mut rng: u64, twins: u64) -> bool {
+    let first = c.first
+    if c.fixed.len() > 0 {
+        for i in 0..c.npt { pts[first + i] = c.fixed[i] }
+        return true
+    }
+    let scale = size(pts, first)
+    let got = curves(c, c.calls.len(), mut pts, scale, mut rng)
+    if got.kind == FAILED { return false }
+    if got.kind == PUT { return c.calls.len() == 1 }
+    if got.l.len() == 1 && !got.l[0].fixed() {
+        pts[first] = sample(got.l[0], scale, mut rng)
+        return pts[first].finite()
+    }
+    let at = places(got.l, pts, first, scale, twins)
+    if at.n == 0 { return false }
+    let p = at.at[porism.field.mix(mut rng) % at.n]
+    if p.norm() > 10000.0 { return false }
+    pts[first] = p
+    true
+}
+
+pub fn clause(c: porism.problem.Clause, mut pts: Vec<porism.problem.Vec2>, mut rng: u64) -> bool { place(c, mut pts, mut rng, 0) }
+
+priv fn quality(pts: Vec<porism.problem.Vec2>) -> f64 {
+    let lo: f64 = 1.0e300
+    let hi: f64 = 0.0
+    for i in 0..pts.len() {
+        for j in 0..i {
+            let d = pts[i].dist(pts[j])
+            lo = lo.min(d)
+            hi = hi.max(d)
+        }
+    }
+    if pts.len() < 2 { 1.0 } else { lo / hi }
+}
+
+priv fn zero180(x: f64, tol: f64) -> bool { remainder(x, 180.0).abs() < tol * 60.0 }
+
+priv fn between(p: [porism.problem.Vec2; 12], a: u64, b: u64, c: u64, e: u64) -> f64 {
+    let u = p[b].minus(p[a])
+    let v = p[e].minus(p[c])
+    u.cross(v).atan2(u.dot(v)) * 180.0 / PI
+}
+
+pub fn holds(f: porism.problem.Fact, pts: Vec<porism.problem.Vec2>, tol: f64) -> bool {
+    let p: [porism.problem.Vec2; 12] = [NOWHERE; 12]
+    for i in 0..12 { if f.p[i] < pts.len() { p[i] = pts[f.p[i]] } }
+    let d01 = p[0].dist(p[1])
+    let d23 = p[2].dist(p[3])
+    match f.pred {
+        .Coll => {
+            for i in 2..f.n { if !zero180(between(p, 0, 1, 0, i), tol) { return false } }
+            true
+        }
+        .Para => zero180(between(p, 0, 1, 2, 3), tol)
+        .Perp => zero180(between(p, 0, 1, 2, 3) - 90.0, tol)
+        .Cong => (d01 - d23).abs() < tol * (d01 + d23)
+        .Eqangle => zero180(between(p, 0, 1, 2, 3) - between(p, 4, 5, 6, 7), tol)
+        .Eqratio => {
+            let x = d01 * p[6].dist(p[7])
+            let y = d23 * p[4].dist(p[5])
+            (x - y).abs() < tol * (x + y)
+        }
+        .Cyclic => {
+            for i in 3..f.n { if !zero180(between(p, 2, 0, 2, 1) - between(p, i, 0, i, 1), tol) { return false } }
+            true
+        }
+        .Midp => zero180(between(p, 0, 1, 0, 2), tol) && (d01 - p[0].dist(p[2])).abs() < tol * p[1].dist(p[2])
+        .Simtri | .Contri => {
+            let a = d01 / p[3].dist(p[4])
+            let b = p[1].dist(p[2]) / p[4].dist(p[5])
+            let c = p[2].dist(p[0]) / p[5].dist(p[3])
+            !(f.pred == .Contri && (a - 1.0).abs() > tol) && (a - b).abs() < tol * a && (b - c).abs() < tol * b
+        }
+        .Rconst => {
+            let x = d01 * f.y.to_f64()
+            (x - d23 * f.x.to_f64()).abs() < tol * x
+        }
+        .Aconst => zero180(between(p, 1, 0, 1, 2) - f.x.to_f64(), tol)
+    }
+}
+
+priv fn lay(p: porism.problem.Problem, mut pts: Vec<porism.problem.Vec2>, mut rng: u64, twins: u64) -> bool {
+    for c in p.clauses { if !place(c, mut pts, mut rng, twins) { return false } }
+    true
+}
+
+pub fn loose(p: porism.problem.Problem, mut rng: u64, tries: u64, wanted: u64) -> Option<Vec<porism.problem.Vec2>> {
+    let pts: Vec<porism.problem.Vec2> = Vec.filled(p.npt(), ZERO)
+    let best: Vec<porism.problem.Vec2> = []
+    let top: f64 = 1.0e-3
+    let found: u64 = 0
+    for _ in 0..tries {
+        if found == wanted { break }
+        if !lay(p, mut pts, mut rng, std.u64.MAX) { continue }
+        let scale = size(pts, pts.len())
+        let apart: Vec<porism.problem.Vec2> = []
+        for x in pts {
+            let new = true
+            for a in apart { if !(a.dist(x) > 1.0e-9 * scale) { new = false } }
+            if new { apart.push(x) }
+        }
+        let q = quality(apart)
+        if q > top {
+            top = q
+            found += 1
+            best = pts.clone()
+        }
+    }
+    if found == 0 { .None } else { .Some(best) }
+}
+
+pub fn draw(p: porism.problem.Problem, mut rng: u64, tries: u64, wanted: u64) -> Option<Vec<porism.problem.Vec2>> {
+    let pts: Vec<porism.problem.Vec2> = Vec.filled(p.npt(), ZERO)
+    let best: Vec<porism.problem.Vec2> = []
+    let top: f64 = 0.0
+    let found: u64 = 0
+    let given = false
+    for c in p.clauses { if c.fixed.len() > 0 { given = true } }
+    for _ in 0..tries {
+        if found == wanted { break }
+        if !lay(p, mut pts, mut rng, 0) { continue }
+        if p.goal is .Some(g) { if !holds(g, pts, 1.0e-7) { continue } }
+        let q = quality(pts)
+        if q < 1.0e-3 && !given { continue }
+        if found == 0 || q > top {
+            top = q
+            best = pts.clone()
+        }
+        found += 1
+    }
+    if found == 0 { return .None }
+    let r = polar(unif(mut rng, 0.0, 2.0 * PI))
+    let scale: f64 = 0.0
+    for i in 0..best.len() { for j in 0..i { scale = scale.max(best[i].dist(best[j])) } }
+    for i in 0..best.len() {
+        let q = best[i].by(1.0 / scale)
+        best[i] = v2(q.x * r.x - q.y * r.y, q.x * r.y + q.y * r.x)
+    }
+    .Some(best)
+}
+
+const MOVERS: u64 = 16
+
+priv fn seg(h: porism.problem.Fact, pts: Vec<porism.problem.Vec2>, i: u64, j: u64) -> porism.problem.Vec2 { pts[h.p[j]].minus(pts[h.p[i]]) }
+priv fn sq(h: porism.problem.Fact, pts: Vec<porism.problem.Vec2>, i: u64, j: u64) -> f64 {
+    let s = seg(h, pts, i, j)
+    s.dot(s)
+}
+priv fn turned(u: porism.problem.Vec2, v: porism.problem.Vec2) -> porism.problem.Vec2 { v2(u.dot(v), u.cross(v)) }
+
+priv fn misses(facts: Vec<porism.problem.Fact>, pts: Vec<porism.problem.Vec2>) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity(40)
+    for h in facts {
+        if out.len() + 8 > 40 { break }
+        match h.pred {
+            .Coll => { for i in 2..h.n { out.push(seg(h, pts, 0, 1).cross(seg(h, pts, 0, i))) } }
+            .Para => out.push(seg(h, pts, 0, 1).cross(seg(h, pts, 2, 3)))
+            .Perp => out.push(seg(h, pts, 0, 1).dot(seg(h, pts, 2, 3)))
+            .Cong => out.push(sq(h, pts, 0, 1) - sq(h, pts, 2, 3))
+            .Eqangle => out.push(turned(seg(h, pts, 0, 1), seg(h, pts, 2, 3)).cross(turned(seg(h, pts, 4, 5), seg(h, pts, 6, 7))))
+            .Eqratio => out.push(sq(h, pts, 0, 1) * sq(h, pts, 6, 7) - sq(h, pts, 2, 3) * sq(h, pts, 4, 5))
+            .Cyclic => { for i in 3..h.n { out.push(turned(seg(h, pts, 2, 0), seg(h, pts, 2, 1)).cross(turned(seg(h, pts, i, 0), seg(h, pts, i, 1)))) } }
+            .Midp => {
+                out.push(seg(h, pts, 0, 1).cross(seg(h, pts, 0, 2)))
+                out.push(sq(h, pts, 0, 1) - sq(h, pts, 0, 2))
+            }
+            .Simtri | .Contri => {
+                if h.pred == .Contri { out.push(sq(h, pts, 0, 1) - sq(h, pts, 3, 4)) }
+                out.push(sq(h, pts, 0, 1) * sq(h, pts, 4, 5) - sq(h, pts, 1, 2) * sq(h, pts, 3, 4))
+                out.push(sq(h, pts, 1, 2) * sq(h, pts, 5, 3) - sq(h, pts, 2, 0) * sq(h, pts, 4, 5))
+            }
+            .Rconst => {
+                let a = h.x.to_f64()
+                let b = h.y.to_f64()
+                out.push(sq(h, pts, 0, 1) * b * b - sq(h, pts, 2, 3) * a * a)
+            }
+            .Aconst => out.push(turned(seg(h, pts, 1, 0), seg(h, pts, 1, 2)).cross(polar(h.x.to_f64() * PI / 180.0)))
+        }
+    }
+    out
+}
+
+struct Linear {
+    r: Vec<f64>
+    j: Vec<[f64; 16]>
+    nx: u64
+}
+
+priv fn linearise(p: porism.problem.Problem, k: u64, mut pts: Vec<porism.problem.Vec2>) -> Linear {
+    let first = p.clauses[k].first
+    let facts = p.facts(k)
+    let r = misses(facts, pts)
+    let nx = 2 * p.clauses[k].npt
+    let blank: [f64; 16] = [0.0; 16]
+    let j: Vec<[f64; 16]> = Vec.filled(r.len(), blank)
+    for x in 0..nx {
+        let q = first + x / 2
+        let was = pts[q]
+        let d = 1.0e-6
+        let step = if x & 1 == 1 { v2(0.0, d) } else { v2(d, 0.0) }
+        pts[q] = was.plus(step)
+        let hi = misses(facts, pts)
+        pts[q] = was.minus(step)
+        let lo = misses(facts, pts)
+        pts[q] = was
+        for i in 0..r.len() { j[i][x] = (hi[i] - lo[i]) / (2.0 * d) }
+    }
+    for i in 0..r.len() {
+        let g: f64 = 0.0
+        for x in 0..MOVERS { g += j[i][x] * j[i][x] }
+        g = if g > 1.0e-20 { 1.0 / g.sqrt() } else { 0.0 }
+        for x in 0..MOVERS { j[i][x] *= g }
+        r[i] *= g
+    }
+    Linear { r: move r, j: move j, nx }
+}
+
+pub fn freedom(p: porism.problem.Problem, k: u64, at: Vec<porism.problem.Vec2>) -> u64 {
+    let pts = at.clone()
+    let l = linearise(p, k, mut pts)
+    let rank: u64 = 0
+    for x in 0..l.nx {
+        if rank >= l.j.len() { break }
+        let top = rank
+        for i in rank..l.j.len() { if l.j[i][x].abs() > l.j[top][x].abs() { top = i } }
+        if l.j[top][x].abs() < 1.0e-6 { continue }
+        let lead = l.j[top]
+        l.j[top] = l.j[rank]
+        l.j[rank] = lead
+        for i in (rank + 1)..l.j.len() {
+            let m = l.j[i][x] / lead[x]
+            for a in x..l.nx { l.j[i][a] -= m * lead[a] }
+        }
+        rank += 1
+    }
+    l.nx - rank
+}
+
+pub fn pull(p: porism.problem.Problem, k: u64, mut pts: Vec<porism.problem.Vec2>) -> bool {
+    let first = p.clauses[k].first
+    for round in 0..40 {
+        let l = linearise(p, k, mut pts)
+        if l.r.len() == 0 { return true }
+        let nx = l.nx
+        let w = nx + 1
+        let a: Vec<f64> = Vec.filled(nx * w, 0.0)
+        for i in 0..l.r.len() {
+            for x in 0..nx {
+                for y in 0..nx { a[x * w + y] += l.j[i][x] * l.j[i][y] }
+                a[x * w + nx] -= l.j[i][x] * l.r[i]
+            }
+        }
+        for x in 0..nx { a[x * w + x] += 1.0e-12 }
+        for x in 0..nx {
+            if !(a[x * w + x] > 0.0) { return false }
+            for y in 0..nx {
+                if y == x { continue }
+                let m = a[y * w + x] / a[x * w + x]
+                for i in x..w { a[y * w + i] -= m * a[x * w + i] }
+            }
+        }
+        let step: f64 = 0.0
+        for x in 0..nx {
+            let d = a[x * w + nx] / a[x * w + x]
+            let q = pts[first + x / 2]
+            pts[first + x / 2] = if x & 1 == 1 { v2(q.x, q.y + d) } else { v2(q.x + d, q.y) }
+            step = step.max(d.abs())
+        }
+        if !step.is_finite() || step > 10.0 { return false }
+        if step < 1.0e-15 || (step < 1.0e-12 && round > 6) { return true }
+    }
+    false
+}
+
+priv fn follow(p: porism.problem.Problem, k: u64, mut pts: Vec<porism.problem.Vec2>, twins: u64, mut rng: u64) -> bool {
+    let first = p.clauses[k].first
+    if p.clauses[k].npt > 1 { return pull(p, k, mut pts) }
+    let scale = size(pts, first)
+    let was = pts[first]
+    let some = p.clauses[k].calls.len()
+    let odd = false
+    for i in 0..some {
+        if !odd && p.clauses[k].calls[i].sketch() == .Eqangle2 {
+            odd = true
+            some = i
+        }
+    }
+    let got = curves(p.clauses[k], some, mut pts, scale, mut rng)
+    if got.kind == FAILED { return false }
+    if got.kind == LOCI && !odd {
+        if got.l.len() == 1 && !got.l[0].fixed() {
+            pts[first] = nearest_on(got.l[0], was)
+            return true
+        }
+        let at = places(got.l, pts, first, scale, twins)
+        if at.n == 0 { return false }
+        let best = at.at[at.nearest(was)]
+        for i in 0..at.n {
+            if at.at[i].dist(best) > 1.0e-6 * scale && at.at[i].dist(was) < 2.0 * best.dist(was) { return false }
+        }
+        pts[first] = best
+        return true
+    }
+    pts[first] = was
+    pull(p, k, mut pts)
+}
+
+priv fn walk(p: porism.problem.Problem, from: Vec<porism.problem.Vec2>, way: Vec<porism.problem.Vec2>, twins: Vec<u64>, mut rng: u64) -> Option<Vec<porism.problem.Vec2>> {
+    let to = from.clone()
+    for _ in 0..12 {
+        for k in 0..p.clauses.len() {
+            let first = p.clauses[k].first
+            let was: Vec<porism.problem.Vec2> = []
+            for i in first..(first + p.clauses[k].npt) {
+                was.push(to[i])
+                to[i] = to[i].plus(way[i])
+            }
+            if !follow(p, k, mut to, twins[first], mut rng) { return .None }
+            for i in 0..was.len() { if !(to[first + i].dist(was[i]) < 0.2 * was[i].norm().max(1.0)) { return .None } }
+        }
+    }
+    .Some(to)
+}
+
+pub fn near(p: porism.problem.Problem, from: Vec<porism.problem.Vec2>, reach: f64, mut rng: u64) -> Option<Vec<porism.problem.Vec2>> {
+    let twins: Vec<u64> = []
+    for j in 0..p.npt() {
+        let m: u64 = 0
+        for i in 0..j { if from[i].dist(from[j]) < 1.0e-7 { m |= 1 << i } }
+        twins.push(m)
+    }
+    let far = reach
+    for _ in 0..10 {
+        let way: Vec<porism.problem.Vec2> = []
+        for _ in 0..from.len() { way.push(in_square(mut rng).by(far / 12.0)) }
+        far /= 2.0
+        if walk(p, from, way, twins, mut rng) is .Some(to) { return .Some(to.clone()) }
+    }
+    .None
+}
+
+pub fn upright(mut at: Vec<porism.problem.Vec2>, mut rng: u64) {
+    let deg = 180.0 / PI
+    let d: Vec<f64> = []
+    for i in 0..at.len() { for j in 0..i { d.push(at[i].far(at[j])) } }
+    std.slice.sort_by(mut d, |a, b| porism.field.order(a, b))
+    let size = if d.len() == 0 { 0.0 } else { d[d.len() - 1].min(5.0 * d[d.len() / 2]) }
+    let way: Vec<f64> = []
+    for i in 0..at.len() { for j in 0..i { if at[i].far(at[j]) > 1.0e-9 * size { way.push(at[i].minus(at[j]).arg() * deg) } } }
+    let best: f64 = -1.0
+    let turn: f64 = 0.0
+    for _ in 0..24 {
+        let t = porism.field.unit(mut rng) * 180.0
+        let least: f64 = 180.0
+        for w in way { least = least.min(remainder(w + t, 180.0).abs()) }
+        if least > best {
+            best = least
+            turn = t / deg
+        }
+    }
+    if !(size > 0.0) { size = 1.0 }
+    let c = turn.cos() / size
+    let s = turn.sin() / size
+    let o = at[0]
+    for i in 0..at.len() {
+        let q = at[i].minus(o)
+        at[i] = v2(q.x * c - q.y * s, q.x * s + q.y * c)
+    }
+}
+
+pub fn own_shape(c: porism.problem.Clause) -> bool { c.calls.len() == 1 && c.calls[0].narg == c.npt }
+
+pub fn states_nothing(c: porism.problem.Clause) -> bool {
+    c.calls.len() == 1 && porism.table.FROM[c.calls[0].def] == porism.table.FROM[c.calls[0].def + 1]
 }

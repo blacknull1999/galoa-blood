@@ -1,0 +1,66 @@
+namespace porism.api
+
+pub struct Answer {
+    pub status: str
+    pub attempts: u64
+    pub seconds: f64
+    pub auxiliary: Vec<str>
+    pub proof: str
+}
+
+struct Draft {
+    weight: u64
+    text: str
+}
+
+priv fn draft(name: str, d: porism.problem.Drawing, goal: porism.problem.Fact, rules: u64, near: bool, i: u64) -> Option<Draft> {
+    let rng = 1000 + i
+    let at = d.pts.clone()
+    if i > 0 {
+        let other = if near { porism.sketch.near(d.p, d.pts, porism.sketch.NEARBY, mut rng) } else { porism.sketch.draw(d.p, mut rng, 2000, 10) }
+        let .Some(pts) = move other else { return .None }
+        if near && !porism.sketch.holds(goal, pts, 1.0e-7) { return .None }
+        at = pts
+    }
+    let f = porism.figure.load(d.p, at, rules, 1 + i, true)
+    if !f.close(.Some(goal), porism.search.ROUNDS) || f.bad > 0 { return .None }
+    let found = porism.proof.find(f, goal)
+    let .Some(proof) = move found else { return .None }
+    .Some(Draft { weight: proof.weight(), text: proof.json(name, d.p, f) })
+}
+
+priv fn write_proof(name: str, d: porism.problem.Drawing, rules: u64, drafts: u64, near: bool) -> str needs { std.tasks.Tasks } {
+    let .Some(goal) = d.p.goal else { return "" }
+    let items: Vec<u64> = []
+    for i in 0..drafts { items.push(i) }
+    let found = std.tasks.par_map(items, |i| draft(name, d, goal, rules, near, i))
+    let best = Draft { weight: std.u64.MAX, text: "" }
+    for f in move found {
+        if move f is .Some(x) { if x.weight < best.weight { best = x } }
+    }
+    best.text.clone()
+}
+
+priv fn status(p: porism.problem.Problem, r: porism.search.Outcome) -> str {
+    if r.solved { return "proved" }
+    if r.drawn { return "open" }
+    let q = p.clone()
+    q.goal = .None
+    let rng: u64 = 1
+    if porism.sketch.draw(q, mut rng, 2000, 10) is .Some(_) { "false" } else { "no diagram" }
+}
+
+pub fn solve(name: str, text: str, o: porism.search.Options, drafts: u64) -> Answer needs { std.sys.Clock, std.tasks.Tasks } fails { porism.text.Bad } {
+    let p = porism.problem.parse(text)?
+    if p.goal is .None { fail porism.text.Bad { why: "the problem has no goal" } }
+    let r = porism.search.solve(p, o)
+    let auxiliary: Vec<str> = []
+    if r.solved { for k in p.clauses.len()..r.drawing.p.clauses.len() { auxiliary.push(r.drawing.p.show_clause(k)) } }
+    Answer {
+        status: status(p, r)
+        attempts: r.attempts
+        seconds: r.seconds
+        auxiliary: move auxiliary
+        proof: if r.solved && drafts > 0 { write_proof(name, r.drawing, o.rules, drafts, o.picture.len() > 0) } else { "" }
+    }
+}

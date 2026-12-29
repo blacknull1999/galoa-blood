@@ -1,7 +1,12 @@
 namespace porism.main
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let args = std.os.args()
+    if args.len() >= 3 && args[0] == "solve" {
+        provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+            return solved(args)
+        }
+    }
     if args.len() < 2 || (args[0] != "check" && args[0] != "close") {
         std.sys.Stdio.eprintln("usage: porism check PROOF.json...")
         return 2
@@ -58,4 +63,33 @@ priv fn facts(text: str) -> str fails { porism.text.Bad } {
         out.push("$done ${f.added} ${f.level} ${f.bad} ${f.sys[0].nf} ${f.sys[1].nf} ${f.sys[2].nf} ${f.sys[3].nf} $sum ${f.steps.len()} ")
     }
     out
+}
+
+priv fn solved(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } {
+    let text = std.sys.Fs.read_text(args[1]) ?? ""
+    let all = porism.language.read_problems(args[1], text) catch { _ => [] }
+    let o = porism.search.Options.new()
+    if args.len() > 3 { o.seconds = std.num.parse_f64(args[3]) ?? 0.0 }
+    for p in all {
+        if args.len() > 4 && p.0 != args[4] { continue }
+        match try porism.api.solve(p.0, p.1, o, 4) {
+            .Ok(a) => {
+                let verdict = ""
+                if a.proof != "" {
+                    verdict = match try checked(a.proof, p.1) {
+                        .Ok(_) => "checked"
+                        .Err(e) => "REJECTED ${e.why}"
+                    }
+                    std.sys.write_text("${args[2]}/${p.0}.json", a.proof) ?? ()
+                }
+                say("${p.0} ${a.status} ${a.attempts} ${std.text.join(a.auxiliary, "; ")} $verdict\n")
+            }
+            .Err(e) => say("${p.0} error: ${e.why}\n")
+        }
+    }
+    0
+}
+
+priv fn checked(proof: str, statement: str) -> porism.check.Report fails { porism.text.Bad } {
+    porism.check.check(porism.json.parse(proof)?, .Some(statement.clone()), 0)?
 }
