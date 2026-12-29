@@ -1,0 +1,86 @@
+namespace galoa.lean.setup
+
+const VERSION: str = "4.35.0"
+
+struct Pack {
+    name: str
+    size: u64
+    sha256: str
+}
+
+priv fn pack(platform: str) -> Option<Pack> {
+    match platform {
+        "win32-x64" => .Some(Pack { name: "windows", size: 902262322, sha256: "5fc033e93e1a7bc59c5ebf311103d2c9cd18d4b3eddda4ffa3414e8adb0ef79e" })
+        "darwin-x64" => .Some(Pack { name: "darwin", size: 897507697, sha256: "67002270b63c6cb12d6024fd00a38aa1e5fc9dc9b6c91cd3bd6f5aa34ed333ef" })
+        "darwin-arm64" => .Some(Pack { name: "darwin_aarch64", size: 884857559, sha256: "55132a570e3dfc6203626944b262793c0f0f6a8230c0d09344a06ac992fac4a9" })
+        "linux-x64" => .Some(Pack { name: "linux", size: 925899528, sha256: "c8531faaa4a93d5a4dae0c742cbc1bd42a2993594d02f93a9d629ebf299fb2c8" })
+        "linux-arm64" => .Some(Pack { name: "linux_aarch64", size: 928084075, sha256: "ffdfdbe00c975e3f31880fcb636135f6bec806d569583dcb280f5a68b6873e05" })
+        _ => .None
+    }
+}
+
+priv fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+priv fn shown(program: str, args: Vec<str>, cwd: str, extra: Vec<str>) needs { std.sys.Env, std.sys.Process } fails { galoa.host.Bad } {
+    let cmd = std.sys.command(program)
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = cwd.clone()
+    cmd.timeout_ns = 7200000000000
+    cmd.stdout = .Inherit
+    cmd.stderr = .Inherit
+    if !extra.is_empty() {
+        let env: Vec<str> = []
+        for e in std.sys.Env.vars_bytes() {
+            let name = std.text.from_utf8_lossy(e.key)
+            if !name.is_empty() && !name.starts_with("LEAN") && name != "MATHLIB_CACHE_DIR" && std.text.upper(name) != "PATH" { env.push("$name=${std.text.from_utf8_lossy(e.value)}") }
+        }
+        for x in extra { env.push(x.clone()) }
+        cmd.env = .Some(env)
+    }
+    match try std.sys.Process.run_status(cmd) {
+        .Ok(o) => if !galoa.host.success(o.status) { fail galoa.host.Bad { why: "$program stopped with an error" } }
+        .Err(e) => fail galoa.host.Bad { why: std.text.show(e) }
+    }
+}
+
+priv fn lean(home: str, tell: |u64| -> ()) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let .Some(p) = pack(galoa.claude.platform()) else { fail galoa.host.Bad { why: "Lean has no build for this computer" } }
+    let name = "lean-$VERSION-${p.name}"
+    let zip = galoa.host.join(home, "lean.zip")
+    galoa.net.fetch("https://github.com/leanprover/lean4/releases/download/v$VERSION/$name.zip", zip, p.size, tell)?
+    if (galoa.claude.sha256(zip) ?? "") != p.sha256 {
+        std.sys.Fs.remove(zip) ?? ()
+        fail galoa.host.Bad { why: "BAD_FILE" }
+    }
+    let out = galoa.host.join(home, "open")
+    std.sys.Fs.remove_tree(out) ?? ()
+    std.sys.Fs.make_dir_all(out) catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
+    match std.os.target_os() {
+        0 => shown("unzip", ["-q", zip.clone(), "-d", out.clone()], home, [])?
+        2 => shown(galoa.host.join(galoa.host.variable("SystemRoot"), "System32\\tar.exe"), ["-xf", zip.clone(), "-C", out.clone()], home, [])?
+        _ => shown("/usr/bin/tar", ["-xf", zip.clone(), "-C", out.clone()], home, [])?
+    }
+    std.sys.Fs.rename(galoa.host.join(out, name), galoa.host.join(home, "lean")) catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
+    std.sys.Fs.remove_tree(out) ?? ()
+    std.sys.Fs.remove(zip) ?? ()
+}
+
+pub fn install(tell: |u64| -> ()) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let home = galoa.lean.check.home()
+    std.sys.Fs.make_dir_all(home) catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
+    if !there(galoa.host.join(home, "lean")) { lean(home, tell)? }
+    if !galoa.lean.check.libs().is_empty() { return }
+    let m = galoa.host.join(home, "mathlib")
+    let .Some(git) = galoa.host.which("git") else { fail galoa.host.Bad { why: "NO_GIT: install Git first (https://git-scm.com)" } }
+    if !galoa.host.is_file(galoa.host.join(m, "lakefile.lean")) && !galoa.host.is_file(galoa.host.join(m, "lakefile.toml")) {
+        std.sys.Fs.remove_tree(m) ?? ()
+        shown(git, ["clone", "-q", "--depth", "1", "-b", "v$VERSION", "https://github.com/leanprover-community/mathlib4", m.clone()], home, [])?
+    }
+    let bin = galoa.host.join(galoa.host.join(home, "lean"), "bin")
+    let .Some(lake) = galoa.host.which(galoa.host.join(bin, "lake")) else { fail galoa.host.Bad { why: "Lean is incomplete" } }
+    let cache = galoa.host.join(home, "cache")
+    let path = "PATH=$bin${if galoa.host.windows() { ";" } else { ":" }}${galoa.host.variable("PATH")}"
+    shown(lake, ["exe", "cache", "get"], m, [path, "MATHLIB_CACHE_DIR=$cache"])?
+    std.sys.Fs.remove_tree(cache) ?? ()
+    if galoa.lean.check.libs().is_empty() { fail galoa.host.Bad { why: "Mathlib is incomplete" } }
+}

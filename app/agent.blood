@@ -182,9 +182,9 @@ priv fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(s) ?? () }
 
 pub fn command(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let kind = args.get_cloned(0) ?? ""
-    let known = (kind == "check" && args.len() == 2) || (kind == "accept" && args.len() == 4) || (kind == "prove" && args.len() >= 3)
+    let known = (kind == "install" && args.len() == 1) || (kind == "check" && args.len() == 2) || (kind == "accept" && args.len() == 4) || (kind == "prove" && args.len() >= 3)
     if !known {
-        std.sys.Stdio.eprintln("usage: galoa lean check FILE | accept CLAIM GOAL FILE | prove CLAIM GOAL [TURNS]")
+        std.sys.Stdio.eprintln("usage: galoa lean install | check FILE | accept CLAIM GOAL FILE | prove CLAIM GOAL [TURNS]")
         return 2
     }
     match try worked(args) {
@@ -202,6 +202,11 @@ priv fn file(path: str) -> str needs { std.sys.Fs } fails { galoa.host.Bad } {
 }
 
 priv fn worked(args: Vec<str>) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+    if args[0] == "install" {
+        galoa.lean.setup.install({ n => std.sys.Stdio.write_err_bytes(galoa.claude.percent(n)) ?? () })?
+        say("\nLean and Mathlib are ready\n")
+        return true
+    }
     let first = file(args[1])?
     let c = galoa.lean.check.fresh(first)?
     if args[0] == "check" {
