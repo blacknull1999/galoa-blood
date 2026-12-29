@@ -1,20 +1,15 @@
-namespace porism.main
+namespace galoa.geometry
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
-    let args = std.os.args()
-    if args.len() >= 3 && args[0] == "solve" {
-        provide { std.tasks.Tasks = std.tasks.PoolTasks } {
-            return solved(args)
-        }
-    }
+pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } {
+    if args.len() >= 3 && args[0] == "solve" { return solved(args) }
     if args.len() == 2 && args[0] == "show" { return shown(args[1]) }
-    if args.len() < 2 || (args[0] != "check" && args[0] != "close") {
-        std.sys.Stdio.eprintln("usage: porism check PROOF.json...")
-        return 2
-    }
-    if args[0] == "close" {
+    if args.len() >= 2 && args[0] == "close" {
         for i in 1..args.len() { closed(args[i]) }
         return 0
+    }
+    if args.len() < 2 || args[0] != "check" {
+        std.sys.Stdio.eprintln("usage: galoa geometry check PROOF.json... | show PROOF.json | solve PROBLEMS.txt OUTDIR [SECONDS] [NAME]")
+        return 2
     }
     let failed: u8 = 0
     for i in 1..args.len() {

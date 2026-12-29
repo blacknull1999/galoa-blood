@@ -1,0 +1,85 @@
+namespace galoa.net
+
+priv fn curl() -> str needs { std.sys.Env, std.sys.Fs } {
+    if galoa.host.windows() {
+        let root = galoa.host.variable("SystemRoot")
+        return galoa.host.join(if root.is_empty() { "C:\\Windows" } else { root }, "System32\\curl.exe")
+    }
+    galoa.host.which("curl") ?? "curl"
+}
+
+priv fn base() -> Vec<str> { ["-q", "-fsS", "--globoff", "--proto", "=https", "--tlsv1.2", "--connect-timeout", "15"] }
+
+priv fn meaning(code: i64) -> str {
+    match code {
+        6 => "server not found"
+        7 => "could not connect"
+        22 => "the server refused the request"
+        28 => "the server did not answer in time"
+        35 | 51 | 58 | 60 | 77 => "invalid TLS certificate"
+        56 => "the connection was refused or cut"
+        _ => "network error $code"
+    }
+}
+
+pub fn safe(url: str) -> bool {
+    if !url.starts_with("https://") { return false }
+    for i in 0..url.len() { if url.byte(i) <= 32 || url.byte(i) == 127 { return false } }
+    let host = porism.text.cut(url, 8, url.len()).split("/")[0].clone()
+    !host.is_empty() && !host.contains("@")
+}
+
+pub fn host_of(url: str) -> str { if safe(url) { porism.text.cut(url, 8, url.len()).split("/")[0].split(":")[0].clone() } else { "" } }
+
+pub fn text(url: str, headers: Vec<str>, body: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    if !safe(url) { fail galoa.host.Bad { why: "BAD_URL" } }
+    let args = base()
+    for h in headers {
+        args.push("-H")
+        args.push(h.clone())
+    }
+    if !body.is_empty() {
+        args.push("--data-raw")
+        args.push(body.clone())
+    }
+    args.push("--")
+    args.push(url.clone())
+    let o = galoa.host.run(curl(), args, 60)?
+    if !galoa.host.success(o.status) { fail galoa.host.Bad { why: "${host_of(url)}: ${meaning(galoa.host.code(o.status))}" } }
+    o.stdout
+}
+
+pub fn fetch(url: str, to: str, size: u64, tell: |u64| -> ()) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    if !safe(url) { fail galoa.host.Bad { why: "BAD_URL" } }
+    if galoa.host.file_size(to) > size { std.sys.Fs.remove(to) ?? () }
+    let why = ""
+    for turn in 0..5 {
+        let had = galoa.host.file_size(to)
+        if had == size { return }
+        if turn > 0 { std.sys.Clock.sleep(std.time.millis(2000)) }
+        let cmd = std.sys.command(curl())
+        cmd.args = base()
+        for a in ["--speed-limit", "1", "--speed-time", "60", "-C", "-", "-o"] { cmd.args.push(a.clone()) }
+        cmd.args.push(to.clone())
+        cmd.args.push("--")
+        cmd.args.push(url.clone())
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
+        child.close_stdin()
+        while true {
+            let state = child.wait_within(300000000) ?? .Some(.Unknown)
+            tell(galoa.host.file_size(to))
+            if state is .Some(end) {
+                why = "${host_of(url)}: ${meaning(galoa.host.code(end))}"
+                break
+            }
+        }
+        child.abort()
+        if galoa.host.file_size(to) > size { fail galoa.host.Bad { why: "the file is larger than announced" } }
+    }
+    if galoa.host.file_size(to) != size { fail galoa.host.Bad { why } }
+}
+
+test "only plain https addresses" {
+    assert safe("https://a.b/c") && host_of("https://a.b:8443/c?d") == "a.b"
+    for u in ["http://a.b/", "https://", "https://u@a.b/", "https://a b/", "https://a\nb/", "file:///etc"] { assert !safe(u) }
+}

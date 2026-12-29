@@ -1,0 +1,103 @@
+namespace galoa.host
+
+pub struct Bad {
+    pub why: str
+}
+
+pub fn windows() -> bool { std.os.target_os() == 2 }
+
+pub fn variable(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
+
+pub fn join(a: str, b: str) -> str {
+    if a.is_empty() { return b.clone() }
+    let sep = if windows() { "\\" } else { "/" }
+    if a.ends_with(sep) { "$a$b" } else { "$a$sep$b" }
+}
+
+pub fn home() -> str needs { std.sys.Env } { if windows() { variable("USERPROFILE") } else { variable("HOME") } }
+
+pub fn data_dir() -> str needs { std.sys.Env } {
+    let own = variable("GALOA_DATA")
+    if !own.is_empty() { return own }
+    match std.os.target_os() {
+        2 => join(join(home(), ".galoa-app"), "data")
+        1 => join(join(join(home(), "Library"), "Application Support"), "galoa-app")
+        _ => {
+            let base = variable("XDG_CONFIG_HOME")
+            join(if base.starts_with("/") { base } else { join(home(), ".config") }, "galoa-app")
+        }
+    }
+}
+
+pub fn tool_dirs() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    if windows() {
+        for d in [".local\\bin", "AppData\\Roaming\\npm", "AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin", "AppData\\Local\\Microsoft\\WinGet\\Links", ".bun\\bin", "AppData\\Local\\pnpm", "scoop\\shims", "AppData\\Local\\Volta\\bin"] { out.push(join(home(), d)) }
+        return out
+    }
+    for d in [".local/bin", ".bun/bin", ".npm-global/bin", ".cargo/bin", ".volta/bin"] { out.push(join(home(), d)) }
+    for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] { out.push(d.clone()) }
+    out
+}
+
+pub fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.stat(std.sys.Fs.resolve(path) ?? path.clone()) {
+        .Ok(s) => s.kind == .File
+        .Err(_) => false
+    }
+}
+
+pub fn file_size(path: str) -> u64 needs { std.sys.Fs } {
+    match try std.sys.Fs.stat(path) {
+        .Ok(s) => s.len
+        .Err(_) => 0
+    }
+}
+
+priv fn absolute(d: str) -> bool {
+    if windows() { return d.len() > 2 && (d.byte(1) == ':' || d.starts_with("\\\\")) }
+    d.starts_with("/")
+}
+
+pub fn which(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let file = if windows() && !name.ends_with(".exe") { "$name.exe" } else { name.clone() }
+    if absolute(name) { return if is_file(file) { .Some(file) } else { .None } }
+    let dirs: Vec<str> = []
+    for d in variable("PATH").split(if windows() { ";" } else { ":" }) { if absolute(d) { dirs.push(d.clone()) } }
+    dirs.append_move(tool_dirs())
+    for d in dirs {
+        let path = join(d, file)
+        if is_file(path) { return .Some(path) }
+    }
+    .None
+}
+
+pub fn success(status: std.sys.Exit) -> bool { status == std.sys.Exit.Code { code: 0 } }
+
+pub fn code(status: std.sys.Exit) -> i64 {
+    match status {
+        std.sys.Exit.Code { code } => code.to_i64()
+        _ => -1
+    }
+}
+
+pub fn run(program: str, args: Vec<str>, seconds: u64) -> std.sys.Output needs { std.sys.Process } fails { Bad } {
+    let cmd = std.sys.command(program)
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.timeout_ns = seconds * 1000000000
+    match try std.sys.Process.run_status(cmd) {
+        .Ok(o) => o
+        .Err(e) => fail Bad { why: std.text.show(e) }
+    }
+}
+
+test "links to a program count as the program" {
+    if windows() { return }
+    provide { std.sys.Host } {
+        let .Some(sh) = which("sh") else {
+            assert false
+            return
+        }
+        assert is_file(sh) && which("no-such-program-here") is .None
+    }
+}

@@ -1,0 +1,456 @@
+namespace galoa.claude
+
+const RELEASES: str = "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases"
+const PACKAGES: str = "https://registry.npmjs.org/@anthropic-ai/claude-code-"
+const OLDEST: [u64; 3] = [2, 1, 300]
+
+pub fn setting(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let path = galoa.host.join(galoa.host.data_dir(), "config.json")
+    let read: Option<porism.json.Json> = try porism.json.parse(std.sys.Fs.read_text(path) ?? "")
+    let .Some(j) = move read else { return "" }
+    match j.get(name) { .Some(x) => x.string() ?? "", .None => "" }
+}
+
+pub fn own_path() -> str needs { std.sys.Env } {
+    galoa.host.join(galoa.host.join(galoa.host.data_dir(), "tools"), if galoa.host.windows() { "claude.exe" } else { "claude" })
+}
+
+pub fn find() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let chosen = setting("claude_path")
+    if !chosen.is_empty() { if galoa.host.which(chosen) is .Some(p) { return .Some(p.clone()) } }
+    if galoa.host.which("claude") is .Some(p) { return .Some(p.clone()) }
+    let own = own_path()
+    if galoa.host.is_file(own) { .Some(own) } else { .None }
+}
+
+priv fn numbers(version: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for w in porism.text.words(version)[0].split(".") { out.push(std.num.parse_u64(w) ?? 0) }
+    out
+}
+
+pub fn new_enough(version: str) -> bool {
+    if porism.text.words(version).is_empty() { return false }
+    let v = numbers(version)
+    if v.len() < 3 { return false }
+    for i in 0..3 { if v[i] != OLDEST[i] { return v[i] > OLDEST[i] } }
+    true
+}
+
+pub fn version(exe: str) -> str needs { std.sys.Process } {
+    let got: Option<std.sys.Output> = try galoa.host.run(exe, ["--version"], 30)
+    match got {
+        .Some(o) => if galoa.host.success(o.status) { o.stdout.trim() } else { "" }
+        .None => ""
+    }
+}
+
+priv fn platform() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if galoa.host.windows() {
+        let arch = "${galoa.host.variable("PROCESSOR_ARCHITECTURE")}${galoa.host.variable("PROCESSOR_ARCHITEW6432")}"
+        return if arch.contains("ARM64") { "win32-arm64" } else { "win32-x64" }
+    }
+    let machine: Option<std.sys.Output> = try galoa.host.run("uname", ["-m"], 10)
+    let arm = match machine { .Some(o) => o.stdout.contains("arm64") || o.stdout.contains("aarch64"), .None => false }
+    let cpu = if arm { "arm64" } else { "x64" }
+    if std.os.target_os() == 1 { return "darwin-$cpu" }
+    let musl = galoa.host.is_file("/lib/ld-musl-x86_64.so.1") || galoa.host.is_file("/lib/ld-musl-aarch64.so.1")
+    if musl { "linux-$cpu-musl" } else { "linux-$cpu" }
+}
+
+pub struct Release {
+    pub version: str
+    pub url: str
+    pub size: u64
+    pub sha256: str
+}
+
+priv fn plain(version: str) -> bool {
+    if version.is_empty() || version.len() > 40 { return false }
+    for i in 0..version.len() {
+        let c = version.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '.' && c != '-' { return false }
+    }
+    true
+}
+
+pub fn read_release(version: str, platform: str, manifest: str) -> Option<Release> {
+    let read: Option<porism.json.Json> = try porism.json.parse(manifest)
+    let .Some(j) = move read else { return .None }
+    let .Some(all) = j.get("platforms") else { return .None }
+    let .Some(mine) = all.get(platform) else { return .None }
+    let .Some(binary) = mine.get("binary") else { return .None }
+    let .Some(checksum) = mine.get("checksum") else { return .None }
+    let .Some(size) = mine.get("size") else { return .None }
+    let name = binary.string() ?? ""
+    let sha = checksum.string() ?? ""
+    let bytes = size.int() ?? 0
+    if (name != "claude" && name != "claude.exe") || sha.len() != 64 || bytes <= 0 { return .None }
+    .Some(Release { version: version.clone(), url: "$RELEASES/$version/$platform/$name", size: bytes.to_u64(), sha256: sha })
+}
+
+priv fn release(version: str, platform: str) -> Release needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    if !plain(version) { fail galoa.host.Bad { why: "unreadable version" } }
+    match read_release(version, platform, galoa.net.text("$RELEASES/$version/manifest.json", [], "")?) {
+        .Some(r) => r
+        .None => fail galoa.host.Bad { why: "Claude Code $version has no build for $platform" }
+    }
+}
+
+priv fn release_of_size(size: u64, platform: str, newest: Release) -> Release needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    if newest.size == size { return newest.clone() }
+    let listed = galoa.net.text("$PACKAGES$platform", ["Accept: application/vnd.npm.install-v1+json"], "")?
+    let read: Option<porism.json.Json> = try porism.json.parse(listed)
+    let .Some(j) = move read else { fail galoa.host.Bad { why: "unreadable list of versions" } }
+    if j.get("versions") is .Some(all) && all is .Object(items) {
+        for k in 0..items.len() {
+            let e = items[items.len() - 1 - k]
+            if e.value.get("dist") is .Some(dist) && dist.get("unpackedSize") is .Some(n) {
+                let whole = n.int() ?? 0
+                if whole >= size.to_i64() && whole < size.to_i64() + 65536 {
+                    let r = release(e.key, platform)?
+                    if r.size == size { return r }
+                }
+            }
+        }
+    }
+    fail galoa.host.Bad { why: "the mirror does not hold a build published by Anthropic" }
+}
+
+pub fn sha256(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Read)?
+    defer { std.sys.Fs.close_quiet(file) }
+    let h = std.crypto.Sha256.new()
+    let at: u64 = 0
+    let data = std.bytes.Bytes.new()
+    while true {
+        data.clear()
+        let got = std.sys.Fs.read_at(file, at, 1048576, mut data)?
+        if got == 0 { break }
+        h.update(data)
+        at += got
+    }
+    let out = ""
+    for b in h.finish() { out.push(std.text.fmt_hex_u64(b.to_u64(), 2)) }
+    out
+}
+
+priv fn accept(part: str, r: Release) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let sum = sha256(part) ?? ""
+    if galoa.host.file_size(part) != r.size || sum != r.sha256 {
+        std.sys.Fs.remove(part) ?? ()
+        fail galoa.host.Bad { why: "BAD_FILE" }
+    }
+    if !galoa.host.windows() { let _ = galoa.host.run("chmod", ["755", part.clone()], 10)? }
+    let own = own_path()
+    if galoa.host.windows() && galoa.host.is_file(own) { std.sys.Fs.remove(own) ?? () }
+    match try std.sys.Fs.rename(part, own) {
+        .Ok(_) => own
+        .Err(e) => fail galoa.host.Bad { why: std.text.show(e) }
+    }
+}
+
+priv fn from_mirror(address: str, platform: str, newest: Release, part: str, tell: |u64| -> ()) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let .Some(link) = galoa.mega.parse(address) else { fail galoa.host.Bad { why: "the mirror address is not a mega.nz file link" } }
+    let offer = galoa.mega.offer(link)?
+    let r = release_of_size(offer.size, platform, newest)?
+    let locked = "$part.mega"
+    galoa.net.fetch(offer.url, locked, offer.size, tell)?
+    galoa.mega.decode(link, locked, part)?
+    std.sys.Fs.remove(locked) ?? ()
+    accept(part, r)?
+}
+
+pub fn install(tell: |u64| -> ()) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    let on = platform()
+    let own = own_path()
+    match try std.sys.Fs.make_dir_all(galoa.host.join(galoa.host.data_dir(), "tools")) {
+        .Ok(_) => {}
+        .Err(e) => fail galoa.host.Bad { why: std.text.show(e) }
+    }
+    let r = release(galoa.net.text("$RELEASES/latest", [], "")?.trim(), on)?
+    let mirror = galoa.host.variable("GALOA_CLAUDE_MIRROR")
+    if mirror.is_empty() { mirror = setting("claude_mirror") }
+    if !mirror.is_empty() {
+        let got: Option<str> = try from_mirror(mirror, on, r, "$own.mirror", tell)
+        if got is .Some(path) { return path.clone() }
+    }
+    let part = "$own-${r.version}.part"
+    galoa.net.fetch(r.url, part, r.size, tell)?
+    accept(part, r)?
+}
+
+pub fn ready(tell: |u64| -> ()) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    if find() is .Some(exe) { if new_enough(version(exe)) { return exe.clone() } }
+    let own = own_path()
+    if galoa.host.is_file(own) && new_enough(version(own)) { return own }
+    install(tell)?
+}
+
+pub fn signed_out(said: str) -> bool {
+    std.text.lower(said).contains("not logged in") || said.replace(" ", "").contains("\"loggedIn\":false")
+}
+
+priv fn hidden(name: str) -> bool {
+    (name.starts_with("CLAUDE") && name != "CLAUDE_CONFIG_DIR") || name.starts_with("ANTHROPIC") || name.starts_with("OPENAI")
+}
+
+priv fn environment(more: Vec<str>) -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for e in std.sys.Env.vars_bytes() {
+        let name = std.text.from_utf8_lossy(e.key)
+        if !name.is_empty() && !hidden(name) { out.push("$name=${std.text.from_utf8_lossy(e.value)}") }
+    }
+    for m in more { out.push(m.clone()) }
+    out
+}
+
+pub struct Question {
+    pub system: str
+    pub text: str
+    pub model: str
+    pub effort: str
+    pub key: str
+    pub base: str
+    pub door: str
+    pub seconds: u64
+}
+
+pub struct Reply {
+    pub text: str
+    pub tokens: u64
+}
+
+pub enum Heard {
+    Nothing
+    Thought(str)
+    Said(str)
+    Answer(Reply)
+    Failed(str)
+}
+
+pub fn exact(model: str) -> str {
+    match model {
+        "haiku" => "claude-haiku-5-5"
+        "sonnet" => "claude-sonnet-5-6"
+        "opus" => "claude-opus-5-6"
+        "fable" => "claude-fable-5-2"
+        _ => model.clone()
+    }
+}
+
+pub fn tools(door: str) -> Vec<str> {
+    match door {
+        "" => ["--tools", "", "--safe-mode"]
+        "web" => ["--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch", "--safe-mode"]
+        _ => ["--tools", "", "--mcp-config", "{\"mcpServers\":{\"lean\":{\"type\":\"http\",\"url\":${porism.json.quote(door)}}}}", "--allowedTools", "mcp__lean"]
+    }
+}
+
+priv fn field(j: porism.json.Json, name: str) -> str {
+    match j.get(name) { .Some(x) => x.string() ?? "", .None => "" }
+}
+
+priv fn brief(s: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in s.trim().chars() {
+        if n == 300 { break }
+        out.push_char(c)
+        n += 1
+    }
+    out
+}
+
+pub fn hear(line: str) -> Heard {
+    let read: Option<porism.json.Json> = try porism.json.parse(line)
+    let .Some(j) = move read else { return .Nothing }
+    match field(j, "type") {
+        "result" => {
+            let text = field(j, "result").trim()
+            let bad = j.get("is_error") is .Some(e) && e is .Bool(true)
+            if bad || text.is_empty() { return .Failed(brief(if text.is_empty() { field(j, "subtype") } else { text })) }
+            let tokens: i64 = 0
+            if j.get("usage") is .Some(u) {
+                for name in ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"] {
+                    if u.get(name) is .Some(n) { tokens += std.num.max(n.int() ?? 0, 0) }
+                }
+            }
+            .Answer(Reply { text, tokens: tokens.to_u64() })
+        }
+        "stream_event" => {
+            let .Some(event) = j.get("event") else { return .Nothing }
+            let .Some(delta) = event.get("delta") else { return .Nothing }
+            match field(delta, "type") {
+                "text_delta" => .Said(field(delta, "text"))
+                "thinking_delta" => .Thought(field(delta, "thinking"))
+                _ => .Nothing
+            }
+        }
+        _ => .Nothing
+    }
+}
+
+priv fn command_for(exe: str, q: Question, prompt: str) -> std.sys.Command needs { std.sys.Env } {
+    let cmd = std.sys.command(exe)
+    for a in ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "project", "--effort"] { cmd.args.push(a.clone()) }
+    cmd.args.push(q.effort.clone())
+    cmd.args.push("--system-prompt-file")
+    cmd.args.push(prompt.clone())
+    cmd.args.append_move(tools(q.door))
+    if !q.model.is_empty() {
+        cmd.args.push("--model")
+        cmd.args.push(exact(q.model))
+    }
+    let more: Vec<str> = ["MCP_TOOL_TIMEOUT=900000", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_TELEMETRY=1", "DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_MAX_OUTPUT_TOKENS=64000"]
+    if !q.key.is_empty() { more.push("ANTHROPIC_API_KEY=${q.key}") }
+    if !q.base.is_empty() { more.push("ANTHROPIC_BASE_URL=${q.base}") }
+    cmd.env = .Some(environment(more))
+    cmd
+}
+
+pub fn ask(exe: str, q: Question, watch: |Heard| -> bool) -> Reply needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { galoa.host.Bad } {
+    if !q.base.is_empty() && !galoa.net.safe(q.base) { fail galoa.host.Bad { why: "NO_HTTPS" } }
+    let work = galoa.host.join(galoa.host.data_dir(), "work")
+    std.sys.Fs.make_dir_all(work) ?? ()
+    let prompt = galoa.host.join(work, "ai-${std.sys.Process.pid()}-${std.sys.Clock.now()}.md")
+    std.sys.Fs.write_atomic(prompt, std.bytes.of_str(q.system)) catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
+    defer { std.sys.Fs.remove(prompt) ?? () }
+    let cmd = command_for(exe, q, prompt)
+    cmd.cwd = work
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { e => fail galoa.host.Bad { why: std.text.show(e) } }
+    let message = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":${porism.json.quote(q.text)}}}\n"
+    child.write_all(std.bytes.of_str(message)) ?? ()
+    child.close_stdin()
+    let end = std.sys.Clock.now() + q.seconds * 1000000000
+    let got = std.bytes.Bytes.new()
+    let from: u64 = 0
+    let seen: u64 = 0
+    let why = ""
+    let answer: Option<Reply> = .None
+    let open = true
+    while open && answer is .None && why.is_empty() {
+        if std.sys.Clock.now() > end {
+            why = "TIMEOUT"
+            break
+        }
+        let read = try child.read_stdout_within(mut got, 100000000)
+        match read {
+            .Ok(n) => { if n == 0 { open = false } }
+            .Err(e) => { if e.kind != .TimedOut { open = false } }
+        }
+        if !watch(.Nothing) { why = "STOPPED" }
+        while seen < got.len() && answer is .None && why.is_empty() {
+            if got.byte(seen) == '\n' {
+                match hear(std.text.from_utf8_lossy(got.view_of()[from..seen])) {
+                    .Nothing => {}
+                    .Answer(r) => { answer = .Some(r.clone()) }
+                    .Failed(w) => { why = if w.is_empty() { "no answer" } else { w.clone() } }
+                    .Said(s) => { if !watch(.Said(s.clone())) { why = "STOPPED" } }
+                    .Thought(s) => { if !watch(.Thought(s.clone())) { why = "STOPPED" } }
+                }
+                from = seen + 1
+            }
+            seen += 1
+        }
+    }
+    if answer is .None && why.is_empty() {
+        let said = std.bytes.Bytes.new()
+        let _: Option<u64> = try child.read_stderr_within(mut said, 1000000000)
+        why = brief(std.text.from_utf8_lossy(said))
+        if why.is_empty() { why = "no answer" }
+    }
+    child.abort()
+    let .Some(r) = move answer else { fail galoa.host.Bad { why } }
+    r
+}
+
+priv fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(s) ?? () }
+
+priv fn percent(size: u64) -> str { "\r${size / 1000000} MB" }
+
+pub fn command(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    match args.get_cloned(0) ?? "" {
+        "status" => {
+            let .Some(exe) = find() else {
+                say("Claude Code is not on this computer; run: galoa claude install\n")
+                return 1
+            }
+            let v = version(exe)
+            say("$exe\n$v\n")
+            if !new_enough(v) {
+                say("this version is too old for Galoa\n")
+                return 1
+            }
+            0
+        }
+        "install" => {
+            match try install({ n => std.sys.Stdio.write_err_bytes(percent(n)) ?? () }) {
+                .Ok(path) => {
+                    say("\n$path\n${version(path)}\n")
+                    0
+                }
+                .Err(e) => {
+                    say("\n${e.why}\n")
+                    1
+                }
+            }
+        }
+        _ => {
+            std.sys.Stdio.eprintln("usage: galoa claude status | install")
+            2
+        }
+    }
+}
+
+pub fn asked(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if args.is_empty() { return 2 }
+    let model = setting("claude_model")
+    let q = Question { system: "You are a careful mathematician. Answer briefly and exactly.", text: std.text.join(args, " "), model: if model.is_empty() { "opus" } else { model }, effort: "low", key: galoa.host.variable("GALOA_KEY"), base: galoa.host.variable("GALOA_BASE"), door: "", seconds: 900 }
+    match try answered(q) {
+        .Ok(r) => {
+            say("${r.text}\n")
+            0
+        }
+        .Err(e) => {
+            say("${e.why}\n")
+            1
+        }
+    }
+}
+
+priv fn answered(q: Question) -> Reply needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { galoa.host.Bad } {
+    let exe = ready({ n => std.sys.Stdio.write_err_bytes(percent(n)) ?? () })?
+    ask(exe, q, { _ => true })?
+}
+
+test "versions are compared as numbers" {
+    assert new_enough("2.1.358 (Claude Code)") && new_enough("2.1.300") && new_enough("10.0.0")
+    assert !new_enough("2.1.99 (Claude Code)") && !new_enough("1.9.999") && !new_enough("") && !new_enough("claude")
+}
+
+test "a release needs a full checksum" {
+    let sha = "3aa9da6362ba934b2fd096415918aab8281aa8c9d0fd03341477de9fbfaf5454"
+    let good = "{\"platforms\":{\"win32-x64\":{\"binary\":\"claude.exe\",\"checksum\":\"$sha\",\"size\":328540832}}}"
+    let .Some(r) = read_release("2.1.358", "win32-x64", good) else {
+        assert false
+        return
+    }
+    assert r.size == 328540832 && r.url.ends_with("/2.1.358/win32-x64/claude.exe")
+    assert read_release("2.1.358", "linux-x64", good) is .None
+    assert read_release("2.1.358", "win32-x64", good.replace(sha, "3aa9")) is .None
+    assert read_release("2.1.358", "win32-x64", good.replace("claude.exe", "../evil.exe")) is .None
+}
+
+test "stream lines are understood" {
+    assert hear("{\"type\":\"stream_event\",\"event\":{\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}}") is .Said(s) && s == "hi"
+    assert hear("{\"type\":\"result\",\"result\":\" 5 \",\"is_error\":false,\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}") is .Answer(r) && r.text == "5" && r.tokens == 7
+    assert hear("{\"type\":\"result\",\"result\":\"no key\",\"is_error\":true}") is .Failed(w) && w == "no key"
+    assert hear("noise") is .Nothing
+}
+
+test "tools stay closed unless asked" {
+    assert tools("")[1] == "" && tools("http://h")[1] == "" && tools("web")[1] == "WebSearch,WebFetch"
+    assert signed_out("{\n \"loggedIn\": false}") && !signed_out("{\"loggedIn\": true}")
+    assert hidden("ANTHROPIC_API_KEY") && !hidden("CLAUDE_CONFIG_DIR") && !hidden("PATH")
+}
