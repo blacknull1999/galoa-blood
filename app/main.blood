@@ -19,7 +19,7 @@ fn serve(l: Vec<str>, lang: u64) needs { galoa.host.Vars, std.sys.Clock, std.sys
     let m = std.sync.Shared.new_mutex(galoa.engine.rig.state(at))
     let saw = std.sync.Shared.new_mutex(galoa.cli.Saw {})
     let ch: std.sync.Channel<galoa.engine.events.Event> = std.sync.Channel.new(0)
-    provide { galoa.engine.rig.Rig.Live(m, ch), galoa.cli.Seen.Live(saw) } {
+    provide { galoa.engine.rig.Rig.Live(m, ch), galoa.cli.Seen.Live(saw), galoa.os.sound.Sound.None } {
         let root = galoa.engine.rig.Rig.stop(0)
         galoa.engine.rig.Rig.set_mark("root", root)
         scope {
@@ -47,15 +47,18 @@ fn drain(i: u64) needs { galoa.engine.rig.Rig, std.sys.Fs, std.sys.Process } {
         }
     }
 }
-fn finish(root: u64, code: u8) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+fn rest(root: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Process } {
     galoa.engine.rig.Rig.halt(root)
     let end = std.sys.Clock.now() + 3000000000
     while !galoa.engine.rig.Rig.live().is_empty() && std.sys.Clock.now() < end { std.sys.Clock.sleep(std.time.millis(20)) }
     for id in galoa.engine.rig.Rig.mine() { galoa.engine.desk.rest(id) }
     for i in 0..galoa.engine.rig.SEATS { drain(i) }
+}
+fn finish(root: u64, code: u8) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    rest(root)
     std.sys.Process.exit(code)
 }
-pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Signals, std.sys.Stdio } {
     let l: Vec<str> = []
     for a in std.os.args() { l.push(a.clone()) }
     provide { galoa.host.Vars.Kept(galoa.host.vars()) } {
@@ -66,6 +69,66 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net,
             return 0
         }
         if galoa.os.place.handle(l, lang) { return 0 }
+        if galoa.engine.update.ready() is .Some(p) { if galoa.os.shell.open_pack(p) { return 0 } }
+        if std.os.target() is .Linux {
+            provide { std.Unsafe } { provide { galoa.os.x11.X, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+                let .Some(w) = galoa.os.x11.open() else {
+                    let _ = galoa.os.place.say("Could not open the X11 display.", false, lang)
+                    return 0
+                }
+                let p = galoa.os.x11.wire()
+                let m = std.sync.Shared.new_mutex(w)
+                provide { galoa.os.x11.View(m), galoa.os.x11.Wire(p[1]), galoa.os.sound.Sound.None } { provide { galoa.os.x11.Turn(m, p[0]), std.tasks.PoolTasks } { face() } }
+                m.with_mutex { mut t => galoa.os.x11.shut(t) }
+                std.sync.Shared.release_mutex(move m)
+                std.sys.Process.exit(0)
+            } }
+        }
     }
     0
+}
+fn face() needs { galoa.os.sound.Sound, galoa.os.stage.Host, galoa.os.screen.Bell, galoa.os.screen.Loop, galoa.host.Vars, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+    let cfg = galoa.engine.store.load("config.json")
+    let (code, night) = galoa.os.screen.system()
+    let lang = code
+    for i in 0..4u64 { if galoa.ui.lang.codes_(i) == cfg.s("lang") { lang = i } }
+    let dark = if cfg.has("dark") { cfg.b("dark") } else { night }
+    let s = galoa.os.stage.start(galoa.ui.app.new(move cfg, dark, lang))
+    let ear: Option<std.sys.SignalWatcher> = try std.sys.Signals.open([.Int, .Term, .Usr1])
+    live(mut s)
+    if move ear is .Some(w) { std.sys.Signals.close(move w) ?? () }
+}
+fn live(mut s: galoa.os.stage.Stage) needs { galoa.os.sound.Sound, galoa.os.stage.Host, galoa.os.screen.Bell, galoa.os.screen.Loop, galoa.host.Vars, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+    let at = galoa.engine.rig.Machine { zone: galoa.os.shell.zone(), cpus: galoa.os.shell.cpus(), memory: galoa.os.shell.memory() }
+    let m = std.sync.Shared.new_mutex(galoa.engine.rig.state(at))
+    let ch: std.sync.Channel<galoa.engine.events.Event> = std.sync.Channel.new(0)
+    let inbox: std.sync.Channel<galoa.engine.events.Event> = std.sync.Channel.new(0)
+    let out: std.sync.Channel<galoa.engine.events.Cmd> = std.sync.Channel.new(0)
+    provide { galoa.engine.rig.Rig.Live(m, ch) } {
+        let root = galoa.engine.rig.Rig.stop(0)
+        galoa.engine.rig.Rig.set_mark("root", root)
+        scope {
+            let a = fork { galoa.engine.desk.orders(root) }
+            let b = fork { galoa.engine.desk.jobs(root) }
+            let c = fork { galoa.engine.desk.watch(root) }
+            let d = fork { galoa.os.screen.relay(ch, inbox, root) }
+            let e = fork { galoa.os.screen.obey(out, root) }
+            let f = fork { galoa.os.screen.ears(root) }
+            let _ = out.try_send(.Load)
+            let _ = out.try_send(.Update)
+            let end = s.finish(galoa.os.screen.Loop.run(mut s, inbox, out))
+            galoa.engine.store.save("config.json", end) ?? ()
+            rest(root)
+            std.tasks.Task.join_ok(move a)
+            std.tasks.Task.join_ok(move b)
+            std.tasks.Task.join_ok(move c)
+            std.tasks.Task.join_ok(move d)
+            std.tasks.Task.join_ok(move e)
+            std.tasks.Task.join_ok(move f)
+        }
+    }
+    std.sync.Shared.release_mutex_with(move m) { move v => galoa.engine.rig.close(move v) }
+    std.sync.Channel.release(move ch)
+    std.sync.Channel.release(move inbox)
+    std.sync.Channel.release(move out)
 }

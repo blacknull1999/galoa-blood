@@ -1,0 +1,88 @@
+namespace galoa.os.raw
+
+pub shareable extern service Raw {
+    fn addr(@ptr mut d: [u8], s: u64, n: u64) -> u64 = "memmove";
+    fn peek(@ptr mut d: [u8], s: u64, n: u64) -> u64 = "memcpy";
+    fn poke(d: u64, @ptr s: [u8], n: u64) -> u64 = "memcpy";
+    fn paint(d: u64, @ptr s: [u32], n: u64) -> u64 = "memcpy";
+    fn at32(@ptr d: [u32], s: u64, n: u64) -> u64 = "memmove";
+}
+@target(os: "linux", os: "macos")
+pub shareable extern service Posix {
+    fn pipe(@ptr mut fds: [i32]) -> i32 = "pipe";
+    fn read(fd: i32, @ptr mut b: [u8], n: u64) -> i64 = "read";
+    fn write(fd: i32, @ptr b: [u8], n: u64) -> i64 = "write";
+    fn poll(@ptr mut p: [u8], n: u64, ms: i32) -> i32 = "poll";
+    fn fcntl(fd: i32, cmd: i32, v: i64) -> i32 = "fcntl";
+    fn setlocale(c: i32, l: std.ffi.CStr) -> u64 = "setlocale";
+    fn dlopen(n: std.ffi.CStr, f: i32) -> u64 = "dlopen";
+    fn dlsym(h: u64, @ptr n: [u8]) -> u64 = "dlsym";
+}
+pub fn keep<T>(v: T) {}
+pub fn at(mut b: Vec<u8>) -> u64 needs { Raw } { if b.is_empty() { 0 } else { Raw.addr(mut b, 0, 0) } }
+pub fn load(p: u64, n: u64) -> Vec<u8> needs { Raw } {
+    let b: Vec<u8> = Vec.filled(n, 0)
+    if p != 0 && n > 0 { let _ = Raw.peek(mut b, p, n) }
+    b
+}
+pub fn text(p: u64) -> str needs { Raw } {
+    let b: Vec<u8> = []
+    let i = p
+    while p != 0 {
+        let c = load(i, 1)[0]
+        if c == 0 { break }
+        b.push(c)
+        i += 1
+    }
+    std.text.from_utf8_lossy(b)
+}
+pub fn zero(n: u64) -> Vec<u8> { Vec.filled(n, 0) }
+pub fn cstr(s: str) -> Vec<u8> {
+    let b: Vec<u8> = std.bytes.of_str(s)
+    b.push(0)
+    b
+}
+pub fn put(mut b: Vec<u8>, i: u64, v: u64, n: u64) { for k in 0..n { b[i + k] = (v >> (k * 8) & 255).to_u8() } }
+pub fn get(b: Vec<u8>, i: u64, n: u64) -> u64 {
+    let v: u64 = 0
+    for k in 0..n { v |= b[i + k].to_u64() << (k * 8) }
+    v
+}
+@overflow(wrap)
+pub fn low(v: u64) -> i32 { let x = v & 0xffffffff; if x >= 0x80000000 { (x.to_i64() - 0x100000000).to_i32() } else { x.to_i32() } }
+@overflow(wrap)
+pub fn wrap(v: i32) -> u64 { if v < 0 { 0xffffffffffffffff - ((0 - v.to_i64()).to_u64() - 1) } else { v.to_u64() } }
+pub fn int(b: Vec<u8>, i: u64) -> i32 { low(get(b, i, 4)) }
+pub fn wide(s: str) -> Vec<u8> {
+    let b: Vec<u8> = []
+    for c in galoa.engine.util.chars(s) {
+        if c >= 0x10000 {
+            let d = c - 0x10000
+            for h in [0xd800 + (d >> 10), 0xdc00 + (d & 0x3ff)] { b.push((h & 255).to_u8()); b.push((h >> 8).to_u8()) }
+        } else { b.push((c & 255).to_u8()); b.push((c >> 8).to_u8()) }
+    }
+    b.push(0)
+    b.push(0)
+    b
+}
+pub fn unwide(b: Vec<u8>, from: u64) -> str {
+    let o: Vec<u32> = []
+    let i = from
+    while i + 1 < b.len() {
+        let c = b[i].to_u32() | b[i + 1].to_u32() << 8
+        i += 2
+        if c == 0 { break }
+        if c >= 0xd800 && c < 0xdc00 && i + 1 < b.len() {
+            let d = b[i].to_u32() | b[i + 1].to_u32() << 8
+            i += 2
+            c = 0x10000 + ((c - 0xd800) << 10) + ((d - 0xdc00) & 0x3ff)
+        }
+        o.push(c)
+    }
+    galoa.engine.util.text(o, 0, o.len())
+}
+test "raw words" {
+    let b = zero(8)
+    put(mut b, 0, wrap(-5), 4)
+    assert int(b, 0) == -5 && low(wrap(-1)) == -1 && unwide(wide("Đề 😀"), 0) == "Đề 😀"
+}

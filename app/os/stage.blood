@@ -1,0 +1,224 @@
+namespace galoa.os.stage
+
+const BLINK: u64 = 530000000
+pub const ARROW: u64 = 0
+pub const HAND: u64 = 1
+pub const TEXT: u64 = 2
+pub shareable service Host {
+    fn scale() -> f32;
+    fn room() -> (i32, i32);
+    fn present(px: Vec<u32>, w: i32, h: i32);
+    fn cursor(k: u64);
+    fn small();
+    fn drag();
+    fn copy(s: str);
+    fn paste() -> Option<str>;
+    fn caret(r: galoa.ui.geom.R);
+}
+@derive(Copy, Eq)
+pub enum Key { Enter, Tab, Esc, Space, Back, Delete, Go(galoa.os.edit.Move) }
+pub enum In { Down(f32, f32, bool), Move(f32, f32), Up, Left, Wheel(f32), Key(Key, bool), Erase(galoa.os.edit.Move), Text(str), Mark(str), Short(u32), Active(bool), Frame, Small, Quit }
+pub struct Stage { pub app: galoa.ui.app.App, next: Option<u64> = .None, active: bool = true, beat: u64 = 0, on: bool = true, picking: bool = false, drag: Option<(f32, f32)> = .None, was: u64 = 0, spot: (f32, f32) = far(), times: u32 = 0 }
+fn far() -> (f32, f32) { (-9.0, -9.0) }
+pub fn start(move app: galoa.ui.app.App) -> Stage needs { std.sys.Clock } { Stage { app, beat: std.sys.Clock.now() } }
+pub fn Stage.size(mut t: Stage) -> (i32, i32) needs { Host } {
+    let s = Host.scale()
+    let r = Host.room()
+    let (w, h) = t.app.size(s, (r.0.to_f32() / s, r.1.to_f32() / s))
+    ((w * s).round().to_i32(), (h * s).round().to_i32())
+}
+fn soon(a: Option<u32>, n: u64) -> Option<u32> { .Some(std.num.min((a ?? 9999).to_u64(), n).to_u32()) }
+pub fn Stage.frame(mut t: Stage) needs { galoa.os.stage.Host, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    let (w, h) = t.size()
+    let later: Option<u32> = .None
+    let caret: Option<galoa.ui.geom.R> = .None
+    for i in 0..2u64 {
+        let was = t.app.edit.height(1, 99)
+        t.app.now = std.sys.Clock.now()
+        later = t.app.paint(w, h)
+        let .Some(r) = t.app.place else { break }
+        let tone = t.active && t.app.edit.focused()
+        let at = t.app.edit.draw(mut t.app.ui.c, r, t.on && tone, galoa.ui.lang.asks(t.app.lang, t.app.asked))
+        if tone {
+            caret = .Some(at)
+            later = soon(later, BLINK.saturating_sub(std.sys.Clock.now() - t.beat) / 1000000 + 1)
+        }
+        if t.app.edit.height(1, 99) == was { break }
+    }
+    t.next = if later is .Some(ms) { .Some(std.sys.Clock.now() + ms.to_u64() * 1000000) } else { .None }
+    Host.present(t.app.ui.c.px, w, h)
+    let s = t.app.s
+    if caret is .Some(r) { Host.caret(galoa.ui.geom.R { x: r.x * s, y: r.y * s, r: r.r * s, b: r.b * s }) }
+}
+pub fn Stage.wait(t: Stage) -> Option<u64> needs { std.sys.Clock } { if t.next is .Some(n) { .Some(n.saturating_sub(std.sys.Clock.now())) } else { .None } }
+pub fn Stage.tick(mut t: Stage) needs { galoa.os.stage.Host, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    if t.wait() != .Some(0) { return }
+    let now = std.sys.Clock.now()
+    if now - t.beat >= BLINK {
+        t.on = !t.on
+        t.beat = now
+    }
+    t.frame()
+}
+fn Stage.touched(mut t: Stage) needs { galoa.os.stage.Host, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    t.on = true
+    t.beat = std.sys.Clock.now()
+    t.frame()
+}
+pub fn Stage.drain(mut t: Stage, move l: Vec<galoa.engine.events.Event>) needs { galoa.os.stage.Host, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    t.app.now = std.sys.Clock.now()
+    t.app.drain(move l)
+    if !t.app.quit { t.frame() }
+}
+fn Stage.did(mut t: Stage) needs { Host } {
+    for s in t.app.copies { Host.copy(s) }
+    t.app.copies = []
+}
+fn Stage.act(mut t: Stage, a: galoa.ui.act.Act) needs { galoa.os.stage.Host, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    match a.k {
+        .Nothing => {}
+        .Small => Host.small()
+        .Pan => t.drag = .Some(t.app.mouse)
+        .Text => {
+            t.app.act(a)
+            t.drag = .Some(t.app.mouse)
+            t.frame()
+        }
+        .Grip => Host.drag()
+        _ => {
+            t.app.act(a)
+            t.did()
+            if !t.app.quit { t.frame() }
+        }
+    }
+}
+fn Stage.over(t: Stage, p: (f32, f32)) -> bool { if t.app.place is .Some(r) { r.has(p) } else { false } }
+fn Stage.moved(mut t: Stage, x: f32, y: f32) needs { galoa.os.stage.Host, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    let p = (x / t.app.s, y / t.app.s)
+    if t.drag is .Some(d) {
+        t.drag = .Some(p)
+        t.app.mouse = p
+        t.app.pan(p.0 - d.0, p.1 - d.1)
+        return t.frame()
+    }
+    let was = t.app.hit()
+    t.app.mouse = p
+    if t.picking { if t.app.place is .Some(r) { t.app.edit.press(p.0 - r.x, p.1 - r.y, true, 1) } }
+    let now = t.app.hit()
+    let still = now.k == .Nothing || now.k == .Grip || now.k == .Pan
+    Host.cursor(if t.over(p) || now.k == .Text { TEXT } else if still { ARROW } else { HAND })
+    if t.picking { t.touched() } else if was != now { t.frame() }
+}
+fn Stage.down(mut t: Stage, x: f32, y: f32, keep: bool) needs { galoa.os.stage.Host, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    t.moved(x, y)
+    t.app.calm()
+    let p = t.app.mouse
+    let now = std.sys.Clock.now()
+    let near = (p.0 - t.spot.0).abs() < 4.0 && (p.1 - t.spot.1).abs() < 4.0 && now - t.was < 400000000
+    t.times = if near { t.times % 3 + 1 } else { 1 }
+    t.was = now
+    t.spot = p
+    if t.app.place is .Some(r) {
+        if r.has(p) {
+            t.app.edit.press(p.0 - r.x, p.1 - r.y, keep, t.times)
+            t.picking = true
+            return t.touched()
+        }
+    }
+    t.act(t.app.hit())
+}
+fn Stage.typing(t: Stage) -> bool { t.app.edit.focused() && t.app.place is .Some(_) }
+fn Stage.key(mut t: Stage, k: Key, hold: bool) needs { galoa.os.stage.Host, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    let busy = t.typing()
+    match k {
+        .Enter => {
+            if busy && hold {
+                t.app.edit.insert("\n")
+                t.touched()
+            } else if busy { t.act(galoa.ui.act.go(.Send)) } else { t.act(t.app.press()) }
+        }
+        .Space => { if !busy { t.act(t.app.press()) } }
+        .Esc => {
+            t.app.escape()
+            t.frame()
+        }
+        .Tab => {
+            if t.app.tab_on(hold) { t.app.edit.take() } else { t.app.edit.blur() }
+            t.touched()
+        }
+        .Back => t.erase(.Left)
+        .Delete => t.erase(.Right)
+        .Go(m) => {
+            if busy {
+                t.app.edit.go(m, hold)
+                t.touched()
+            }
+        }
+    }
+}
+fn Stage.erase(mut t: Stage, m: galoa.os.edit.Move) needs { galoa.os.stage.Host, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    if !t.typing() { return }
+    t.app.edit.erase(m)
+    t.touched()
+}
+fn Stage.text(mut t: Stage, s: str) needs { galoa.os.stage.Host, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    if t.typing() {
+        t.app.edit.insert(s)
+        t.touched()
+    } else if s == " " { t.key(.Space, false) }
+}
+fn Stage.short(mut t: Stage, c: u32) needs { galoa.os.stage.Host, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    if t.app.short(galoa.engine.util.char(c)) {
+        t.did()
+        return t.frame()
+    }
+    if !t.typing() { return }
+    if c == 'a' { t.app.edit.all() } else if c == 'c' || c == 'x' {
+        let s = t.app.edit.copied(c == 'x')
+        if !s.is_empty() { Host.copy(s) }
+    } else if c == 'v' { if Host.paste() is .Some(s) { t.app.edit.insert(s) } } else if c == 'z' { t.app.edit.undo() } else { return }
+    t.touched()
+}
+pub fn Stage.take(mut t: Stage, e: In) needs { galoa.os.stage.Host, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    t.app.now = std.sys.Clock.now()
+    match e {
+        .Down(x, y, keep) => t.down(x, y, keep)
+        .Move(x, y) => t.moved(x, y)
+        .Up => {
+            t.picking = false
+            t.drag = .None
+        }
+        .Left => {
+            if !t.picking { t.app.mouse = (-1.0, -1.0) }
+            t.frame()
+        }
+        .Wheel(d) => {
+            if !(t.over(t.app.mouse) && t.app.edit.wheel(d)) { t.app.wheel(d) }
+            t.frame()
+        }
+        .Key(k, hold) => t.key(k, hold)
+        .Erase(m) => t.erase(m)
+        .Text(s) => t.text(s)
+        .Mark(s) => {
+            if t.typing() {
+                t.app.edit.compose(s)
+                t.touched()
+            }
+        }
+        .Short(c) => t.short(c)
+        .Active(on) => {
+            t.active = on
+            t.picking = false
+            t.frame()
+        }
+        .Frame => t.frame()
+        .Small => Host.small()
+        .Quit => t.app.quit = true
+    }
+}
+pub fn Stage.finish(mut t: Stage, at: (i32, i32)) -> galoa.engine.json.V {
+    t.app.stay(at)
+    t.app.config()
+}
+pub fn fit(at: i32, n: i32, a: i32, b: i32) -> i32 { std.num.max(std.num.min(at, b - n), a) }
+test "never leaves the top" { assert fit(-50, 300, 0, 1000) == 0 && fit(900, 300, 0, 1000) == 700 && fit(500, 1200, 0, 1000) == 0 && fit(300, 300, 0, 1000) == 300 }

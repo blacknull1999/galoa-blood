@@ -1,0 +1,165 @@
+namespace galoa.engine.turns
+
+@derive(Eq) pub enum Heard { Ready, Voice, Nothing, Text(str), Turn(str) }
+fn loud(x: [f32]) -> f32 {
+    let s = 0.0f32
+    for v in x { s += v * v }
+    (s / std.num.max(x.len(), 1).to_f32()).sqrt()
+}
+const STEP: u64 = 320
+const OPEN: str = "và thì là của nhưng vì nếu mà để với cho hoặc hay những các một bởi tại do khi ở từ như rằng về trong ừm ờ à kiểu"
+const NODS: str = "ừ ừm ờ à ạ vâng dạ ok okay oke rồi đúng hả uh ồ"
+fn words(t: str) -> Vec<str> {
+    let o: Vec<str> = []
+    let w = ""
+    for c in galoa.engine.util.chars(galoa.engine.util.lowercase(t)) {
+        if galoa.engine.util.alnum(c) { w.push(galoa.engine.util.char(c)) } else if !w.is_empty() {
+            o.push(w)
+            w = ""
+        }
+    }
+    if !w.is_empty() { o.push(w) }
+    o
+}
+fn stops(t: str) -> bool { t.ends_with(".") || t.ends_with("?") || t.ends_with("!") }
+pub fn unfinished(t: str) -> bool {
+    let l = galoa.engine.util.words(t)
+    if stops(t) || l.is_empty() { return false }
+    let c = galoa.engine.util.chars(galoa.engine.util.lowercase(l[l.len() - 1]))
+    let (a, b) = (0u64, c.len())
+    while a < b && !galoa.engine.util.alnum(c[a]) { a += 1 }
+    while b > a && !galoa.engine.util.alnum(c[b - 1]) { b -= 1 }
+    galoa.engine.util.among(galoa.engine.util.text(c, a, b), OPEN)
+}
+pub fn nod(t: str) -> bool {
+    let w = words(t)
+    for x in w { if !galoa.engine.util.among(x, NODS) { return false } }
+    w.len() <= 3
+}
+pub fn echoed(t: str, said: str) -> bool {
+    let (a, b) = (words(t), words(said))
+    let run: u64 = 0
+    for i in 0..a.len() {
+        for j in 0..b.len() {
+            let n: u64 = 0
+            while i + n < a.len() && j + n < b.len() && a[i + n] == b[j + n] { n += 1 }
+            run = std.num.max(run, n)
+        }
+    }
+    a.len() >= 4 && run * 4 >= a.len() * 3
+}
+pub struct Turns { talk: galoa.engine.ear.Talk, floor: f32 = 0.002, run: u64 = 0, lead: Vec<f32> = [], rest: Vec<f32> = [], on: bool = false, told: bool = false, spoke: u64 = 0, quiet: u64 = 0, held: Option<u64> = .None, since: u64 = 1000000000000, slow: f32 = 0.0 }
+pub fn fresh() -> Turns { Turns { talk: galoa.engine.ear.Talk { pause: 9.0 } } }
+fn Turns.hears(mut t: Turns, v: f32) -> bool {
+    let f = if v < t.floor { t.floor * 0.7 + v * 0.3 } else { std.num.min(t.floor * 1.004, v) }
+    t.floor = std.num.max(f, 0.0004)
+    t.run = if v > std.num.max(t.floor * 3.0, 0.002) { t.run + 1 } else { 0 }
+    t.run >= 3
+}
+fn Turns.clear(mut t: Turns) {
+    t.talk = galoa.engine.ear.Talk { pause: 9.0 }
+    t.on = false
+    t.told = false
+    t.spoke = 0
+    t.quiet = 0
+    t.held = .None
+}
+fn secs(n: u64) -> f32 { n.to_f32() / 16000.0 }
+pub fn Turns.push(mut t: Turns, m: galoa.engine.voice.Model, x: Vec<f32>, say: |Heard| -> ()) needs { std.sys.Clock, std.tasks.Tasks } {
+    t.rest.append_cloned(x)
+    let n = t.rest.len() / STEP
+    for i in 0..n {
+        let c = t.rest[i * STEP..(i + 1) * STEP].to_vec()
+        if t.hears(loud(c)) {
+            t.on = true
+            t.quiet = 0
+        } else { t.quiet += STEP }
+        t.lead.append_cloned(c)
+        if t.on { t.spoke += STEP }
+        t.since += STEP
+        if t.held is .Some(h) { t.held = .Some(h + STEP) }
+    }
+    t.rest = t.rest[n * STEP..].to_vec()
+    if t.on {
+        let new = t.lead.clone()
+        t.lead = []
+        let end = secs(t.quiet) >= 0.35
+        if !t.told && secs(t.spoke.saturating_sub(t.quiet)) >= 0.5 {
+            t.told = true
+            t.held = .Some(0)
+            if secs(t.since.saturating_sub(t.spoke)) < 1.5 { t.slow = std.num.min(t.slow + 0.4, 1.2) }
+            say(.Voice)
+        }
+        if t.talk.push(m, new, end) is .Some(s) { say(.Text(s)) }
+        if t.held is .Some(h) {
+            if secs(h) >= 1.0 {
+                t.held = .None
+                if t.talk.text().is_empty() { say(.Nothing) }
+            }
+        }
+        t.on = !end
+        if !end { return }
+        t.spoke = 0
+    } else { t.lead = t.lead[t.lead.len().saturating_sub(8000)..].to_vec() }
+    let s = t.talk.text()
+    let wait = if s.is_empty() { 2.0f32 } else if unfinished(s) { 2.5f32 } else if stops(s) { 0.35 + t.slow } else { 0.8 + t.slow }
+    if secs(t.quiet) < wait { return }
+    if !s.is_empty() {
+        t.clear()
+        t.since = 0
+        t.slow = std.num.max(t.slow - 0.1, 0.0)
+        say(.Turn(s))
+    } else if !t.talk.x.is_empty() {
+        let told = t.told
+        t.clear()
+        if told { say(.Nothing) }
+    }
+}
+pub fn converse(i: u64, stop: u64) needs { galoa.engine.live.Wire, galoa.engine.rig.Rig, galoa.host.Vars, galoa.os.sound.Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let clean = galoa.os.sound.Sound.echo()
+    if !clean && !galoa.os.sound.Sound.mic() { fail galoa.host.bad("NO_MIC") }
+    let r = try heed(i, stop, mut clean)
+    if clean { galoa.os.sound.Sound.echo_close() } else { galoa.os.sound.Sound.mic_close() }
+    r?
+}
+fn heed(i: u64, stop: u64, mut clean: bool) needs { galoa.engine.live.Wire, galoa.engine.rig.Rig, galoa.host.Vars, galoa.os.sound.Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let m = galoa.engine.ear.model(i)?
+    galoa.engine.live.Wire.hear(.Ready)
+    let t = fresh()
+    let last = std.sys.Clock.now()
+    let start = last
+    let some = false
+    while !galoa.engine.rig.Rig.on(stop) && std.sys.Clock.now() < last + 60000000000 {
+        let (busy, think) = galoa.engine.live.Wire.now()
+        let x: Vec<f32> = []
+        if clean {
+            match galoa.os.sound.Sound.echo_read() {
+                .Some(v) => x = v
+                .None => {
+                    galoa.os.sound.Sound.echo_close()
+                    clean = false
+                    if !galoa.os.sound.Sound.mic() { fail galoa.host.bad("NO_MIC") }
+                }
+            }
+        } else {
+            x = galoa.os.sound.Sound.mic_read(false)
+            if busy {
+                t.clear()
+                t.lead = []
+                x = []
+            }
+        }
+        if busy || galoa.engine.ear.any(x) { some = true }
+        if !some && std.sys.Clock.now() >= start + 4000000000 { fail galoa.host.bad("DEAD_MIC") }
+        if !x.is_empty() {
+            galoa.engine.live.Wire.set_level(std.num.min(loud(x) * 90.0, 10.0).to_u32())
+            t.push(m, x, { h => galoa.engine.live.Wire.hear(h) })
+        }
+        if busy || think || !t.talk.text().is_empty() { last = std.sys.Clock.now() }
+        std.sys.Clock.sleep(std.time.millis(30))
+    }
+}
+test "knows a nod from an answer" {
+    assert nod("Vâng ạ.") && nod("ừm") && !nod("không phải") && unfinished("nếu n chẵn thì") && !unfinished("Chứng minh đi.")
+    assert echoed("bài này đã giải xong rồi", "Bài này đã giải xong rồi, bạn xem nhé.") && !echoed("dừng lại đi", "Bài này đã giải xong rồi")
+}

@@ -1,2 +1,279 @@
 namespace galoa.engine.live
-pub fn start(id: Option<str>, lang: u64, stop: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } { galoa.engine.rig.Rig.tell(.Live(.None)) }
+
+pub enum Order { Say(u64, str, f32), End(u64) }
+pub struct Mouth { orders: Vec<Order> = [], turn: u64 = 0, gone: bool = false, busy: bool = false, open: bool = false, ready: bool = false, fault: Option<str> = .None, lines: Vec<(u64, str)> = [], total: u64 = 0, heard: Vec<galoa.engine.turns.Heard> = [], speak: bool = false, think: bool = false, level: u32 = 0 }
+pub shareable service Wire {
+    fn up() -> bool;
+    fn next() -> Option<Order>;
+    fn line(at: u64, s: str) -> bool;
+    fn play(at: u64, x: Vec<f32>) -> bool;
+    fn sweep(at: u64) -> bool;
+    fn fresh(at: u64);
+    fn gone() -> bool;
+    fn ready() -> bool;
+    fn leave();
+    fn fault(s: str);
+    fn faulty() -> Option<str>;
+    fn say(s: str, gap: f32);
+    fn end();
+    fn hush() -> str;
+    fn pause(on: bool);
+    fn talking() -> bool;
+    fn hear(h: galoa.engine.turns.Heard);
+    fn heard() -> Option<galoa.engine.turns.Heard>;
+    fn now() -> (bool, bool);
+    fn set_now(speak: bool, think: bool);
+    fn level() -> u32;
+    fn set_level(n: u32);
+}
+fn quiet(mut v: Mouth) -> str needs { galoa.os.sound.Sound } {
+    if !v.open { return "" }
+    let done = galoa.os.sound.Sound.done()
+    let o: Vec<str> = []
+    if done >= galoa.engine.tts.RATE { for l in v.lines { if l.0 < done { o.push(l.1.clone()) } else { break } } }
+    galoa.os.sound.Sound.stop()
+    v.lines = []
+    v.total = 0
+    galoa.os.sound.Sound.reset()
+    std.text.join(o, "\n")
+}
+pub layer Wire.Live(m: std.sync.Shared<std.sync.Mutex<Mouth>>): Wire needs { galoa.os.sound.Sound } {
+    fn up() -> bool {
+        m.with_mutex { mut v =>
+            v.open = galoa.os.sound.Sound.out(galoa.engine.tts.RATE)
+            v.ready = v.open
+            v.open
+        }
+    }
+    fn next() -> Option<Order> { m.with_mutex { mut v => try v.orders.remove(0) } }
+    fn line(at: u64, s: str) -> bool {
+        m.with_mutex { mut v =>
+            if v.turn == at { v.lines.push((v.total, s.clone())) }
+            v.turn == at
+        }
+    }
+    fn play(at: u64, x: Vec<f32>) -> bool {
+        m.with_mutex { mut v =>
+            if v.turn == at && !x.is_empty() && galoa.os.sound.Sound.play(x) { v.total += x.len() }
+            v.turn == at
+        }
+    }
+    fn sweep(at: u64) -> bool { m.with_mutex { mut v => v.turn == at && galoa.os.sound.Sound.busy() } }
+    fn fresh(at: u64) {
+        m.with_mutex { mut v =>
+            if v.turn == at {
+                v.lines = []
+                v.total = 0
+                galoa.os.sound.Sound.reset()
+                v.busy = false
+            }
+        }
+    }
+    fn gone() -> bool { m.with_mutex { mut v => v.gone } }
+    fn ready() -> bool { m.with_mutex { mut v => v.ready } }
+    fn leave() {
+        m.with_mutex { mut v =>
+            v.gone = true
+            v.turn += 1
+            let _ = quiet(mut v)
+        }
+    }
+    fn fault(s: str) { m.with_mutex { mut v => v.fault = .Some(s.clone()) } }
+    fn faulty() -> Option<str> { m.with_mutex { mut v => v.fault.clone() } }
+    fn say(s: str, gap: f32) {
+        m.with_mutex { mut v =>
+            v.busy = true
+            v.orders.push(.Say(v.turn, s.clone(), gap))
+        }
+    }
+    fn end() { m.with_mutex { mut v => v.orders.push(.End(v.turn)) } }
+    fn hush() -> str {
+        m.with_mutex { mut v =>
+            v.turn += 1
+            v.busy = false
+            quiet(mut v)
+        }
+    }
+    fn pause(on: bool) { m.with_mutex { mut v => if v.open { galoa.os.sound.Sound.pause(on) } } }
+    fn talking() -> bool { m.with_mutex { mut v => v.busy } }
+    fn hear(h: galoa.engine.turns.Heard) { m.with_mutex { mut v => v.heard.push(h.clone()) } }
+    fn heard() -> Option<galoa.engine.turns.Heard> { m.with_mutex { mut v => try v.heard.remove(0) } }
+    fn now() -> (bool, bool) { m.with_mutex { mut v => (v.speak, v.think) } }
+    fn set_now(speak: bool, think: bool) {
+        m.with_mutex { mut v =>
+            v.speak = speak
+            v.think = think
+        }
+    }
+    fn level() -> u32 { m.with_mutex { mut v => v.level } }
+    fn set_level(n: u32) { m.with_mutex { mut v => v.level = n } }
+}
+fn mouth(who: u64) needs { galoa.engine.live.Wire, galoa.engine.rig.Rig, galoa.host.Vars, galoa.os.sound.Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    if (try galoa.engine.say.work(who)) is .Err(e) { Wire.fault(e.why) }
+}
+fn hears(i: u64, stop: u64) needs { galoa.engine.live.Wire, galoa.engine.rig.Rig, galoa.host.Vars, galoa.os.sound.Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    while !Wire.gone() && !Wire.ready() { std.sys.Clock.sleep(std.time.millis(10)) }
+    if Wire.gone() { return }
+    match try galoa.engine.turns.converse(i, stop) {
+        .Ok(_) => Wire.fault("")
+        .Err(e) => Wire.fault(e.why)
+    }
+}
+pub fn start(id: Option<str>, lang: u64, stop: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, galoa.os.sound.Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let who = galoa.engine.say.index(galoa.engine.store.load("voice.json").s("who"))
+    let m = std.sync.Shared.new_mutex(Mouth {})
+    provide { Wire.Live(m) } { run(id, lang, stop, who) }
+    std.sync.Shared.release_mutex(move m)
+    galoa.os.sound.Sound.out_close()
+}
+fn run(id: Option<str>, lang: u64, stop: u64, who: u64) needs { galoa.engine.live.Wire, galoa.engine.rig.Rig, galoa.host.Vars, galoa.os.sound.Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let i = galoa.engine.ear.chosen() ?? 0
+    scope {
+        let a = fork { mouth(who) }
+        let b = fork { hears(i, stop) }
+        let c = Call { id: id.clone(), lang, stop }
+        let fault = c.go()
+        let over = galoa.engine.rig.Rig.on(stop)
+        galoa.engine.rig.Rig.halt(stop)
+        Wire.leave()
+        if !over {
+            if !fault.is_empty() { galoa.engine.rig.Rig.tell(.Note(fault)) }
+            galoa.engine.rig.Rig.tell(.Live(.None))
+        }
+        std.tasks.Task.join_ok(move a)
+        std.tasks.Task.join_ok(move b)
+    }
+}
+struct Call { id: Option<str>, lang: u64, stop: u64, next: str = "", open: bool = false, calm: u64 = 0, last: str = "", mine: Option<(str, bool)> = .None }
+fn Call.room(c: Call) -> Option<galoa.engine.project.Project> needs { galoa.engine.rig.Rig } { if c.id is .Some(k) { galoa.engine.rig.Rig.get(k) } else { .None } }
+fn Call.busy(c: Call) -> bool needs { galoa.engine.rig.Rig } { if c.id is .Some(k) { galoa.engine.rig.Rig.talk(k) > 0 } else { false } }
+fn Call.go(mut c: Call) -> str needs { galoa.engine.live.Wire, galoa.engine.rig.Rig, galoa.host.Vars, galoa.os.sound.Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let was: Option<galoa.engine.events.State> = .None
+    let text = ""
+    let on = false
+    while !galoa.engine.rig.Rig.on(c.stop) {
+        if Wire.faulty() is .Some(e) { return e }
+        let .Some(l) = galoa.engine.rig.Rig.line() else { return "" }
+        for a in galoa.engine.rig.Rig.letters(l.mail) {
+            if !c.open {
+                let k = galoa.engine.say.Cutter {}
+                for x in k.feed("$a\n") { Wire.say(x.0, x.1) }
+                Wire.end()
+            }
+            c.last = a.clone()
+        }
+        let busy = c.busy()
+        while Wire.heard() is .Some(h) {
+            match h {
+                .Ready => on = true
+                .Voice => { if Wire.talking() && c.calm > 0 && std.sys.Clock.now() >= c.calm + 3000000000 { Wire.pause(true) } }
+                .Nothing => {
+                    Wire.pause(false)
+                    c.open = false
+                    c.post()
+                }
+                .Text(t) => {
+                    c.listen(t, busy)
+                    text = t.clone()
+                }
+                .Turn(t) => {
+                    text = ""
+                    if c.idle(t, busy) { Wire.pause(false) } else {
+                        c.quiet(true)
+                        if !c.next.is_empty() { c.next.push(" ") }
+                        c.next.push(t)
+                        c.open = false
+                    }
+                    c.post()
+                }
+            }
+        }
+        if galoa.engine.rig.Rig.on(l.hush) {
+            galoa.engine.rig.Rig.set_line(.Some(galoa.engine.rig.Line { id: l.id.clone(), stop: l.stop, hush: galoa.engine.rig.Rig.stop(0), mail: l.mail }))
+            c.quiet(false)
+            c.open = false
+            c.next = ""
+            text = ""
+        }
+        let speak = Wire.talking()
+        if speak && c.calm == 0 { c.calm = std.sys.Clock.now() }
+        Wire.set_now(speak, busy)
+        let s = galoa.engine.events.State { step: if !on { .Open } else if speak { .Speak } else if busy { .Think } else { .Listen }, level: if on { Wire.level() } else { 0 }, text: text.clone() }
+        if was != .Some(s.clone()) {
+            galoa.engine.rig.Rig.tell(.Live(.Some(s.clone())))
+            was = .Some(s)
+        }
+        std.sys.Clock.sleep(std.time.millis(40))
+    }
+    ""
+}
+fn Call.idle(c: Call, t: str, busy: bool) -> bool needs { Wire } {
+    let speak = Wire.talking()
+    if c.open || !(busy || speak) { return false }
+    let l = galoa.engine.util.chars(galoa.engine.util.trim_end(c.last))
+    let asked = false
+    if !busy { for i in l.len().saturating_sub(40)..l.len() { if l[i] == '?' { asked = true } } }
+    (galoa.engine.turns.nod(t) && !asked) || (speak && galoa.engine.turns.echoed(t, c.last))
+}
+fn Call.listen(mut c: Call, t: str, busy: bool) needs { galoa.engine.live.Wire, galoa.engine.rig.Rig, galoa.host.Vars, galoa.os.sound.Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let n = galoa.engine.util.words(t).len()
+    if c.open || n < 2 || (galoa.engine.turns.unfinished(t) && n < 3) { return }
+    if busy || Wire.talking() { if c.idle(t, busy) { Wire.pause(false) } else { c.quiet(true) } }
+}
+fn Call.quiet(mut c: Call, join: bool) needs { galoa.engine.live.Wire, galoa.engine.rig.Rig, galoa.host.Vars, galoa.os.sound.Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    let busy = c.busy()
+    let on = Wire.talking()
+    let heard = Wire.hush()
+    if !(busy || on) { return }
+    c.open = join
+    let .Some(p) = c.room() else { return }
+    let id = p.id.clone()
+    if busy {
+        galoa.engine.desk.hush(id)
+        for _ in 0..100u64 {
+            if !c.busy() { break }
+            std.sys.Clock.sleep(std.time.millis(30))
+        }
+    }
+    let mine = c.mine.clone()
+    c.mine = .None
+    if !join || !heard.is_empty() { return }
+    let .Some(k) = mine else { return }
+    let back = false
+    let _ = galoa.engine.rig.Rig.edit(id, { mut p =>
+        let n = p.chat.len()
+        let at = if n > 1 && p.chat[n - 1].who == "ai" && p.chat[n - 1].kind.is_empty() { n - 1 } else { n }
+        if p.settled == k.1 && at > 0 {
+            if p.chat[at - 1].who == "user" && p.chat[at - 1].text == k.0 {
+                p.chat.truncate(at - 1)
+                back = true
+            }
+        }
+    })
+    if back { c.next = k.0.clone() }
+}
+fn Call.post(mut c: Call) needs { galoa.engine.live.Wire, galoa.engine.rig.Rig, galoa.host.Vars, galoa.os.sound.Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    if c.open || c.next.is_empty() || c.busy() { return }
+    let s = c.next.clone()
+    c.next = ""
+    let none: Vec<str> = []
+    if c.room() is .Some(p) {
+        let _ = galoa.engine.rig.Rig.edit(p.id, { mut p =>
+            if p.chat.is_empty() { p.title = galoa.engine.util.cut(s, 70) }
+            p.tell("user", "", galoa.engine.project.shown(s, none))
+        })
+    } else {
+        let p: galoa.engine.project.Project = galoa.engine.project.with(s, c.lang, none) catch { e => {
+            galoa.engine.log.add("live", e.why)
+            return
+        } }
+        p.save() ?? ()
+        c.id = .Some(p.id.clone())
+        if galoa.engine.rig.Rig.line() is .Some(l) { galoa.engine.rig.Rig.set_line(.Some(galoa.engine.rig.Line { id: c.id.clone(), stop: l.stop, hush: l.hush, mail: l.mail })) }
+        galoa.engine.rig.Rig.put_room(p)
+        galoa.engine.rig.Rig.tell(.Project(p))
+    }
+    let .Some(p) = c.room() else { return }
+    c.mine = if p.chat.is_empty() { .None } else { .Some((p.chat[p.chat.len() - 1].text.clone(), p.settled)) }
+    galoa.engine.desk.talk(p.id)
+}

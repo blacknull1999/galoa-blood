@@ -115,6 +115,104 @@ fn load(stop: u64, tell: |u64| -> ()) needs { galoa.engine.rig.Rig, galoa.host.V
     std.sys.Fs.rename(part, model()) catch { e => fail galoa.host.bad("$e") }
     for i in ["1", "2"] { galoa.engine.store.drop_file(galoa.host.join(home(), i)) }
 }
+
+pub struct Who { pub name: str, pub who: Vec<f32>, pub codes: Vec<u16> }
+pub fn voices() -> Vec<Who> {
+    let b: Vec<u8> = galoa.engine.ear.gunzip(galoa.assets.voices.gz()) catch { _ => return [] }
+    let o: Vec<Who> = []
+    let p: u64 = 0
+    while p + 3 <= b.len() {
+        let l = b[p].to_u64()
+        let n = (b[p + 1].to_u64() | b[p + 2].to_u64() << 8) * 16
+        let s = std.text.from_utf8_lossy(b[p + 3..p + 3 + l])
+        p += 3 + l
+        let w = Who { name: galoa.engine.util.split(s, "\t")[0].clone(), who: [], codes: [] }
+        for i in 0..192u64 { w.who.push(galoa.engine.voice.real(b, p + i * 4)) }
+        p += 768
+        for i in 0..n { w.codes.push(b[p + i * 2].to_u16() | b[p + i * 2 + 1].to_u16() << 8) }
+        p += n * 2
+        o.push(w)
+    }
+    o
+}
+const WIN: u64 = 480
+fn mute(x: [f32]) -> bool {
+    let s = 0.0f32
+    for v in x { s += v * v }
+    s / x.len().to_f32() <= 0.000032
+}
+fn head(x: [f32]) -> u64 {
+    let n: u64 = 0
+    while n + WIN <= x.len() && mute(x[n..n + WIN]) { n += WIN }
+    n
+}
+fn tail(x: [f32]) -> u64 {
+    let n: u64 = 0
+    while n + WIN <= x.len() && mute(x[x.len() - n - WIN..x.len() - n]) { n += WIN }
+    n
+}
+pub fn read(phones: galoa.engine.phone.Phones, tts: galoa.engine.tts.Tts, b: [u8], v: galoa.engine.tts.Voice, text: str, gap: f32, mut last: u64, pick: galoa.engine.tts.Pick, play: |Vec<f32>| -> bool) needs { std.tasks.Tasks } {
+    let w = phones.words(text)
+    if w.is_empty() { return }
+    galoa.engine.phone.finish(mut w)
+    let p = phones.phones(w)
+    let first = true
+    let hold: Vec<f32> = []
+    let quiet: u64 = 0
+    let go = true
+    let was = last
+    let _ = tts.speak(b, phones.encode(p), v, galoa.engine.phone.longest(p), pick, { x =>
+        if first {
+            first = false
+            hold = galoa.engine.voice.zeros((gap * galoa.engine.tts.RATE.to_f32()).to_u64().saturating_sub(was + head(x)))
+        }
+        let s = tail(x)
+        quiet = if s == x.len() { quiet + s } else { s }
+        galoa.engine.voice.more(mut hold, x)
+        let n = hold.len() - std.num.min(WIN, hold.len())
+        go = play(hold[0..n].to_vec())
+        hold = hold[n..].to_vec()
+        go
+    })
+    last = quiet
+    if go {
+        galoa.engine.tts.dim(mut hold)
+        let _ = play(hold)
+    }
+}
+fn spoil<T>() -> T needs { galoa.host.Vars, std.sys.Fs } fails { galoa.host.Bad } {
+    galoa.engine.store.drop_file(model())
+    fail galoa.host.bad("BAD_FILE")
+}
+pub fn work(who: u64) needs { galoa.engine.live.Wire, galoa.engine.rig.Rig, galoa.host.Vars, galoa.os.sound.Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(model())) catch { _ => return spoil()? }
+    let r = try speaker(map.view_of(), who)
+    std.ReadMap.close(move map) ?? ()
+    r?
+}
+fn speaker(b: [u8], who: u64) needs { galoa.engine.live.Wire, galoa.engine.rig.Rig, galoa.host.Vars, galoa.os.sound.Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let token: str = galoa.engine.tts.tokenizer(b) catch { _ => spoil()? }
+    let phones = galoa.engine.phone.load(token)?
+    let tts: galoa.engine.tts.Tts = galoa.engine.tts.load(b) catch { _ => spoil()? }
+    let l = voices()
+    let v = tts.voice(l[who].who, l[who].codes)
+    if !galoa.engine.live.Wire.up() { fail galoa.host.bad("NO_SPEAKER") }
+    let last: u64 = 0
+    read(phones, tts, b, v, "chào", 0.0, mut last, galoa.engine.tts.Pick {}, { x => false })
+    while !galoa.engine.live.Wire.gone() {
+        match galoa.engine.live.Wire.next() {
+            .None => std.sys.Clock.sleep(std.time.millis(5))
+            .Some(.Say(at, text, gap)) => {
+                if !galoa.engine.live.Wire.line(at, text) { continue }
+                read(phones, tts, b, v, text, gap, mut last, galoa.engine.tts.Pick { seed: std.sys.Clock.now() }, { x => galoa.engine.live.Wire.play(at, x) })
+            }
+            .Some(.End(at)) => {
+                while galoa.engine.live.Wire.sweep(at) { std.sys.Clock.sleep(std.time.millis(20)) }
+                galoa.engine.live.Wire.fresh(at)
+            }
+        }
+    }
+}
 test "say cuts" {
     let c = Cutter {}
     let o: Vec<(str, f32)> = []

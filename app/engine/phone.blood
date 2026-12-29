@@ -1,0 +1,1228 @@
+namespace galoa.engine.phone
+
+fn dig(c: u32) -> str { ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"][((c + 208) % 256 % 10).to_u64()].clone() }
+fn code(s: str, i: u64) -> u32 { s.byte(i).to_u32() }
+fn singly(n: str) -> str {
+    let o: Vec<str> = []
+    for i in 0..n.len() { if galoa.engine.util.digit(code(n, i)) { o.push(dig(code(n, i))) } }
+    std.text.join(o, " ")
+}
+fn after(n: str) -> str {
+    let o: Vec<str> = []
+    for i in 0..n.len() { o.push(if code(n, i) == '5' && i > 0 && i == n.len() - 1 && code(n, i - 1) != '0' { "lăm" } else { dig(code(n, i)) }) }
+    std.text.join(o, " ")
+}
+fn three(g: str) -> str {
+    let full = g.len() == 3
+    let n = "000$g"
+    let k = n.len()
+    let (h, t, u) = (code(n, k - 3), code(n, k - 2), code(n, k - 1))
+    let o: Vec<str> = []
+    if h != '0' || full {
+        o.push(dig(h))
+        o.push("trăm")
+    }
+    if t == '0' { if u != '0' && (h != '0' || full) { o.push("lẻ") } } else if t == '1' { o.push("mười") } else {
+        o.push(dig(t))
+        o.push("mươi")
+    }
+    if u == '0' {} else if t >= '2' && u == '1' { o.push("mốt") } else if t >= '1' && u == '5' { o.push("lăm") } else { o.push(dig(u)) }
+    std.text.join(o, " ")
+}
+fn count(s: str) -> str {
+    let n = ""
+    for i in 0..s.len() { if galoa.engine.util.digit(code(s, i)) { n.push(galoa.engine.util.cut_at(s, i, i + 1)) } }
+    if n.len() == 2 && n.starts_with("0") { return "không ${dig(code(n, 1))}" }
+    n = galoa.engine.util.trim_start_of(n, "0")
+    if n.is_empty() { return "không" }
+    let o: Vec<str> = []
+    let (end, k) = (n.len(), 0u64)
+    while end > 0 {
+        let from = end.saturating_sub(3)
+        let g = galoa.engine.util.cut_at(n, from, end)
+        if g != "000" {
+            let w = three(g)
+            w.push(if k % 3 == 1 { " nghìn" } else if k % 3 == 2 { " triệu" } else { "" })
+            for _ in 0..k / 3 { w.push(" tỷ") }
+            o.push(w)
+        }
+        end = from
+        k += 1
+    }
+    o.reverse()
+    std.text.join(o, " ")
+}
+fn groups(s: str, c: str) -> bool {
+    let l = galoa.engine.util.split(s, c)
+    for i in 1..l.len() { if l[i].len() != 3 { return false } }
+    l[0].len() >= 1 && l[0].len() <= 3
+}
+fn part_of(s: str, c: str, name: str, trim: bool) -> str {
+    let clean = s.replace(if c == "." { "," } else { "." }, "")
+    let (a, b) = galoa.engine.util.split_once(clean, c) ?? (clean.clone(), "")
+    if trim { b = galoa.engine.util.trim_end_of(b, "0") }
+    if b.is_empty() { count(a) } else { "${count(a)} $name ${after(b)}" }
+}
+fn number(s: str, unit: bool) -> str {
+    let (dots, commas) = (galoa.engine.util.hits(s, ".").len(), galoa.engine.util.hits(s, ",").len())
+    if dots == 0 && commas == 0 { return if !unit && (s.len() >= 7 || (s.len() > 1 && s.starts_with("0"))) { singly(s) } else { count(s) } }
+    if dots == 0 && commas == 1 && !(unit && groups(s, ",")) { return part_of(s, ",", "phẩy", true) }
+    if dots == 1 && commas == 0 && !groups(s, ".") { return part_of(s, ".", "chấm", unit) }
+    if (dots == 0 && groups(s, ",")) || (commas == 0 && groups(s, ".")) { return count(s) }
+    let o: Vec<str> = []
+    if dots == 0 {
+        for x in galoa.engine.util.split(s, ",") { o.push(after(x)) }
+        return std.text.join(o, " phẩy ")
+    }
+    if commas == 0 {
+        for x in galoa.engine.util.split(s, ".") { o.push(singly(x)) }
+        return std.text.join(o, " chấm ")
+    }
+    part_of(s, if (galoa.engine.util.rfind(s, ".") ?? 0) > (galoa.engine.util.rfind(s, ",") ?? 0) { "." } else { "," }, "phẩy", true)
+}
+
+@derive(Copy, Eq) enum K { Num, Word, Sym }
+@derive(Copy, Eq) enum L { Vi, En, Both, Mark }
+struct Tok { k: K, s: str, gap: bool, at: u64 }
+struct Text { text: str, t: Vec<Tok>, sums: bool, shout: bool, english: bool }
+
+const EXCLUDE: str = "điều khoản chương mục phần điểm tiết tập quyển hồi kỳ kì quý tháng ngày năm tuần từ khoảng trong bài câu trang dòng khóa khoá"
+const CHOICE: str = "anh chị em ông bà cô chú bác dì cậu nam nữ có không và hoặc cha mẹ bố con cháu thầy trò bạn and or he she his her đúng sai"
+const DAYS: str = "vào ngày hôm mai sinh lễ tết thứ tuần tháng năm phiên mùng mồng"
+const MATH: str = "cộng trừ nhân chia bằng sin cos tan log sqrt suất lệ"
+const WEEK: str = "sáng trưa chiều tối đêm hôm ngày từ đến tới vào mỗi hằng nghỉ"
+const SCORE: str = "thắng thua hòa hoà số cuộc bại"
+const VESSEL: str = "chai bình thùng can xô bồn két lu ấm nồi tích chứa đựng đổ uống"
+const BY_DIGIT: str = "đài hotline đầu mã số"
+const MAGS: str = "tỷ tỉ triệu nghìn ngàn"
+fn within(list: str, w: str) -> bool { galoa.engine.util.among(w, list) }
+fn valid(d: str, m: str) -> bool {
+    let (a, b) = (galoa.engine.util.num(d) ?? 0, galoa.engine.util.num(m) ?? 0)
+    let days: [u64; 12] = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    b >= 1 && b <= 12 && a >= 1 && a <= days[b - 1]
+}
+fn bare(s: str) -> str { galoa.engine.util.trim_start_of(s, "0") }
+fn month(m: str) -> str { if bare(m) == "4" { "tư" } else { count(bare(m)) } }
+fn roman(s: str) -> u64 {
+    let v: Vec<u64> = []
+    for c in galoa.engine.util.chars(s) { v.push(if c == 'I' { 1 } else if c == 'V' { 5 } else if c == 'X' { 10 } else if c == 'L' { 50 } else if c == 'C' { 100 } else if c == 'D' { 500 } else if c == 'M' { 1000 } else { return 0 }) }
+    let (a, b) = (0u64, 0u64)
+    for i in 0..v.len() { if i + 1 < v.len() && v[i + 1] > v[i] { b += v[i] } else { a += v[i] } }
+    a.saturating_sub(b)
+}
+fn big(c: u32) -> bool { galoa.engine.util.low(c) != c }
+fn little(c: u32) -> bool { galoa.engine.util.lower(c) || (c >= 0xaa && galoa.engine.util.alphabetic(c) && !big(c) && (c < 0x2b9 || (c >= 0x370 && c < 0x588) || (c >= 0x1e00 && c < 0x2000))) }
+fn caps(s: str) -> bool {
+    let up = false
+    for c in galoa.engine.util.chars(s) {
+        if little(c) { return false }
+        if big(c) { up = true }
+    }
+    up
+}
+fn ascii(s: str) -> bool {
+    for i in 0..s.len() { if s.byte(i) >= 128 { return false } }
+    true
+}
+fn all_low(s: str) -> bool {
+    for i in 0..s.len() { if !galoa.engine.util.lower(code(s, i)) { return false } }
+    true
+}
+fn is_mark(w: str) -> bool { w == "," || w == "." || w == "!" || w == "?" }
+fn say(mut o: Vec<str>, s: str) { for w in galoa.engine.util.split(s, " ") { if !w.is_empty() { o.push(w.clone()) } } }
+fn hit(m: std.Map<str, str>, k: str) -> Option<str> { if m.get_view(k) is .Some(v) { .Some(v.to_owned()) } else { .None } }
+fn caseless(s: str, at: u64, k: str) -> bool {
+    if at + k.len() > s.len() { return false }
+    for i in 0..k.len() {
+        let (a, b) = (code(s, at + i), code(k, i))
+        if a != b && (a >= 128 || b >= 128 || galoa.engine.util.low(a) != galoa.engine.util.low(b)) { return false }
+    }
+    true
+}
+fn year(s: str) -> bool { s.len() == 4 && (s.starts_with("19") || s.starts_with("20")) }
+
+pub struct Phones {
+    dict: str
+    abbr: std.Map<str, Vec<(str, str)>>
+    brand: Vec<(str, str)>
+    unit: std.Map<str, str>
+    sign: std.Map<str, str>
+    letter: std.Map<str, str>
+    coin: std.Map<str, str>
+    lead: std.Map<str, bool>
+    kings: std.Map<str, bool>
+    atoms: std.Map<str, bool>
+    ids: std.Map<str, u16>
+    merges: std.Map<str, u64>
+}
+fn longer(mut l: Vec<(str, str)>) {
+    let o: Vec<(str, str)> = []
+    let most: u64 = 0
+    for x in l { most = std.num.max(most, x.0.len()) }
+    let n = most + 1
+    while n > 0 {
+        n -= 1
+        for x in l { if x.0.len() == n { o.push(x.clone()) } }
+    }
+    l = o
+}
+const BROKEN: str = "Bảng phiên âm bị hỏng"
+pub fn load(tokenizer: str) -> Phones fails { galoa.host.Bad } {
+    let b: Vec<u8> = galoa.engine.ear.gunzip(galoa.assets.phonemes.gz()) catch { _ => fail galoa.host.bad(BROKEN) }
+    let .Some(v) = galoa.engine.json.parse(tokenizer) else { fail galoa.host.bad(BROKEN) }
+    let vocab = v.at("model.vocab")
+    if vocab.is_ != .Obj { fail galoa.host.bad(BROKEN) }
+    let ids: std.Map<str, u16> = std.Map.new()
+    for i in 0..vocab.keys.len() { if vocab.items[i].num() is .Some(n) { ids.insert(vocab.keys[i].clone(), n.to_u16()) } }
+    let merges: std.Map<str, u64> = std.Map.new()
+    let l = v.at("model.merges")
+    for i in 0..l.items.len() {
+        let m = l.items[i]
+        merges.insert(if m.items.len() == 2 { "${m.items[0].text} ${m.items[1].text}" } else { m.text.clone() }, i)
+    }
+    let p = Phones { dict: std.text.from_utf8_lossy(b), abbr: std.Map.new(), brand: [], unit: std.Map.new(), sign: std.Map.new(), letter: std.Map.new(), coin: std.Map.new(), lead: std.Map.new(), kings: std.Map.new(), atoms: std.Map.new(), ids, merges }
+    let firsts: Vec<str> = []
+    for x in galoa.engine.util.lines(galoa.assets.readings.TEXT) {
+        let f = galoa.engine.util.split(x, "\t")
+        if f.len() < 2 { continue }
+        let (t, k) = (f[0].clone(), f[1].clone())
+        let v = if f.len() > 2 { f[2].clone() } else { "" }
+        let c = if k.is_empty() { " " } else { galoa.engine.util.char(galoa.engine.util.scalar(k, 0)) }
+        if t == "a" {
+            let old = p.abbr.get(c) ?? []
+            if old.is_empty() { firsts.push(c.clone()) }
+            old.push((k, v))
+            p.abbr.insert(c, old)
+        } else if t == "b" { p.brand.push((k, v)) } else if t == "u" { p.unit.insert(k, v) } else if t == "s" { p.sign.insert(c, v) } else if t == "l" { p.letter.insert(c, v) } else if t == "$$" { p.coin.insert(c, v) } else if t == "d" { p.lead.insert(k, true) } else if t == "r" { p.kings.insert(k, true) } else if t == "c" { for w in galoa.engine.util.split(k, " ") { p.atoms.insert(w.clone(), true) } }
+    }
+    for c in firsts {
+        let l = p.abbr.get(c) ?? []
+        longer(mut l)
+        p.abbr.insert(c.clone(), l)
+    }
+    longer(mut p.brand)
+    p
+}
+fn Phones.cut(p: Phones, s: str) -> Vec<Tok> {
+    let c = galoa.engine.util.chars(s)
+    let at: Vec<u64> = []
+    let kind: Vec<K> = []
+    let n: u64 = 0
+    for x in c {
+        at.push(n)
+        n += galoa.engine.util.wide(s.byte(n))
+        kind.push(if galoa.engine.util.digit(x) { .Num } else if galoa.engine.util.alphabetic(x) && !p.sign.contains(galoa.engine.util.char(x)) { .Word } else { .Sym })
+    }
+    at.push(n)
+    for _ in 0..2u64 { kind.push(.Sym) }
+    let o: Vec<Tok> = []
+    let (i, gap) = (0u64, true)
+    while i < c.len() {
+        if galoa.engine.util.space(c[i]) {
+            gap = true
+            i += 1
+            continue
+        }
+        let from = i
+        let k = kind[i]
+        if k == .Num { while kind[i] == .Num || (kind[i + 1] == .Num && (galoa.engine.util.at(c, i) == '.' || galoa.engine.util.at(c, i) == ',')) { i += 1 } } else if k == .Word { while kind[i] == .Word || (kind[i + 1] == .Word && (galoa.engine.util.at(c, i) == '\'' || galoa.engine.util.at(c, i) == '’')) { i += 1 } } else { i += 1 }
+        o.push(Tok { k, s: galoa.engine.util.cut_at(s, at[from], at[i]), gap, at: at[from] })
+        gap = false
+    }
+    o
+}
+fn Phones.name(p: Phones, c: u32) -> str {
+    let s = galoa.engine.util.char(c)
+    p.letter.get(s) ?? s
+}
+fn Phones.spell(p: Phones, w: str) -> str {
+    let o: Vec<str> = []
+    for c in galoa.engine.util.chars(w) { o.push(if galoa.engine.util.digit(c) { dig(c) } else { p.name(galoa.engine.util.low(c)) }) }
+    std.text.join(o, " ")
+}
+fn Phones.formula(p: Phones, w: str) -> bool {
+    let c = galoa.engine.util.chars(w)
+    let (i, n) = (0u64, 0u64)
+    while i < c.len() {
+        if galoa.engine.util.digit(c[i]) {
+            i += 1
+            continue
+        }
+        let k: u64 = if galoa.engine.util.lower(galoa.engine.util.at(c, i + 1)) { 2 } else { 1 }
+        if !p.atoms.contains(galoa.engine.util.text(c, i, i + k)) { return false }
+        i += k
+        n += 1
+    }
+    n > 1
+}
+fn Phones.word(p: Phones, w: str, english: bool, mut o: Vec<str>) {
+    let low = galoa.engine.util.lowercase(w).replace("’", "'")
+    let c = galoa.engine.util.chars(w)
+    if c.len() == 1 {
+        o.push(if english { low } else { p.name(galoa.engine.util.scalar(low, 0)) })
+        return
+    }
+    let up = false
+    for i in 1..c.len() { if big(c[i]) { up = true } }
+    if !up {
+        o.push(low)
+        return
+    }
+    if caps(w) {
+        let hit = p.find(low)
+        let viet = if hit is .Some(x) { !x.0.is_empty() } else { false }
+        if viet && syllable(low) { o.push(low) } else if english { if hit is .Some(_) { o.push(low) } else { for x in galoa.engine.util.chars(low) { o.push("^${galoa.engine.util.char(x)}") } } } else { o.append_cloned(galoa.engine.util.split(p.spell(w), " ")) }
+        return
+    }
+    if p.formula(w) {
+        o.append_cloned(galoa.engine.util.split(p.spell(w), " "))
+        return
+    }
+    let from: u64 = 0
+    for i in 1..c.len() + 1 {
+        if i < c.len() && !(big(c[i]) && (little(c[i - 1]) || little(galoa.engine.util.at(c, i + 1)))) { continue }
+        let x = galoa.engine.util.text(c, from, i)
+        if x != w { p.part(x, english, mut o) } else { o.push(low.clone()) }
+        from = i
+    }
+}
+fn Phones.known(p: Phones, s: str) -> Option<str> {
+    for b in p.brand { if b.0.len() == s.len() && caseless(s, 0, b.0) { return .Some(b.1.clone()) } }
+    .None
+}
+fn Phones.part(p: Phones, s: str, english: bool, mut o: Vec<str>) {
+    if p.known(s) is .Some(v) {
+        o.append_cloned(galoa.engine.util.split(v, " "))
+        return
+    }
+    if p.abbr.get_view(galoa.engine.util.char(galoa.engine.util.scalar(s, 0))) is .Some(l) {
+        for x in l {
+            if x.0 == s {
+                o.append_cloned(galoa.engine.util.split(x.1, " "))
+                return
+            }
+        }
+    }
+    p.word(s, english, mut o)
+}
+
+fn Text.k(c: Text, i: u64) -> K { if i < c.t.len() { c.t[i].k } else { .Sym } }
+fn Text.s(c: Text, i: u64) -> str { if i < c.t.len() { c.t[i].s.clone() } else { "" } }
+fn Text.gap(c: Text, i: u64) -> bool { i >= c.t.len() || c.t[i].gap }
+fn Text.sym(c: Text, i: u64, s: str) -> bool { i < c.t.len() && c.t[i].k == .Sym && c.t[i].s == s }
+fn Text.glued(c: Text, i: u64) -> bool { i < c.t.len() && !c.t[i].gap }
+fn Text.low(c: Text, i: u64) -> str { if c.k(i) == .Word { galoa.engine.util.lowercase(c.t[i].s) } else { "" } }
+fn Text.whole(c: Text, i: u64, most: u64) -> bool {
+    if c.k(i) != .Num || c.t[i].s.len() > most { return false }
+    !(c.t[i].s.contains(".") || c.t[i].s.contains(","))
+}
+fn Text.dash(c: Text, i: u64) -> bool { c.sym(i, "-") || c.sym(i, "–") || c.sym(i, "—") }
+fn Text.back(c: Text, i: u64) -> str { if i > 0 { c.low(i - 1) } else { "" } }
+fn Text.prev(c: Text, i: u64) -> str { if i > 0 { c.s(i - 1) } else { "" } }
+fn Text.skip(c: Text, i0: u64, end: u64) -> u64 {
+    let i = i0
+    while i < c.t.len() && c.t[i].at < end { i += 1 }
+    i
+}
+fn Text.term(c: Text, i: u64) -> bool { c.k(i) == .Num || (c.k(i) == .Word && c.t[i].s.len() == 1) || c.s(i) == "²" || c.s(i) == "³" || c.s(i) == "ⁿ" }
+fn says(o: Vec<str>, w: str) -> bool {
+    for x in o { if x == w { return true } }
+    false
+}
+fn swaps(s0: str, l: Vec<(str, str)>) -> str {
+    let s = s0.clone()
+    for x in l { s = s.replace(x.0, x.1) }
+    s
+}
+
+pub fn Phones.words(p: Phones, raw: str) -> Vec<str> {
+    let text = fold(swaps(plain(raw), [("℃", "°C"), ("℉", "°F"), ("‐", "-"), ("‑", "-"), ("−", "-"), ("...", "."), ("…", "."), ("‥", "."), ("->", "→"), ("=>", "→"), ("<>", "≠"), ("‘", "'"), ("’", "'")]))
+    let c = Text { text, t: [], sums: text.contains(" = "), shout: false, english: false }
+    c.t = p.cut(c.text)
+    let (latin, foreign, shout, common) = (0u64, false, true, 0u64)
+    for x in c.t {
+        if x.k != .Word { continue }
+        latin += 1
+        if !ascii(x.s) { foreign = true }
+        if !caps(x.s) { shout = false }
+        if x.s.len() > 1 && all_low(x.s) && p.common(x.s) { common += 1 }
+    }
+    c.shout = latin > 0 && shout && foreign
+    c.english = !c.sums && !foreign && common >= 2
+    let o: Vec<str> = []
+    let i: u64 = 0
+    if c.t.len() > 2 && caps(c.t[0].s) && c.sym(1, ".") && c.k(2) == .Word {
+        let r = roman(c.t[0].s)
+        let two = galoa.engine.util.chars(c.t[2].s)
+        if r >= 1 && r <= 30 && (c.t[0].s.len() > 1 || (two.len() > 1 && big(two[0]) && big(two[1]))) {
+            say(mut o, count("$r"))
+            i = 1
+        }
+    }
+    while i < c.t.len() {
+        if p.named(c, i, mut o) is .Some(n) {
+            i = n
+            continue
+        }
+        i = match c.t[i].k {
+            .Num => if c.english { english_num(c, i, mut o) } else { p.num(c, i, mut o) }
+            .Word => p.verbal(c, i, mut o)
+            .Sym => p.symbol(c, i, mut o)
+        }
+    }
+    let r: Vec<str> = []
+    for w in o {
+        if is_mark(w) {
+            if r.is_empty() { continue }
+            let k = r.len() - 1
+            if is_mark(r[k]) {
+                if rank(w) > rank(r[k]) { r[k] = w.clone() }
+                continue
+            }
+        }
+        r.push(w.clone())
+    }
+    if !r.is_empty() && r[r.len() - 1] == "," { let _ = try r.pop() }
+    r
+}
+fn rank(s: str) -> u64 { if s == "?" || s == "!" { 2 } else if s == "." { 1 } else { 0 } }
+fn Text.ends(c: Text, at: u64) -> bool { at >= c.text.len() || !galoa.engine.util.alnum(galoa.engine.util.scalar(c.text, at)) }
+fn Phones.brand_at(p: Phones, c: Text, i: u64) -> Option<(str, str)> {
+    let at = c.t[i].at
+    for b in p.brand { if caseless(c.text, at, b.0) && c.ends(at + b.0.len()) { return .Some(b.clone()) } }
+    let .Some(l) = p.abbr.get_view(galoa.engine.util.char(galoa.engine.util.scalar(c.t[i].s, 0))) else { return .None }
+    for x in l { if galoa.engine.util.starts_at(c.text, at, x.0) && c.ends(at + x.0.len()) { return if !c.shout || p.find(c.low(i)) is .None { .Some(x.clone()) } else { .None } } }
+    .None
+}
+fn Phones.named(p: Phones, c: Text, i0: u64, mut o: Vec<str>) -> Option<u64> {
+    let t = c.t[i0]
+    if t.gap && t.k == .Word {
+        let end = t.at
+        while end < c.text.len() && !galoa.engine.util.space(galoa.engine.util.scalar(c.text, end)) { end += galoa.engine.util.wide(c.text.byte(end)) }
+        let chunk = galoa.engine.util.cut_at(c.text, t.at, end)
+        let web = chunk.contains("://") || chunk.starts_with("www.")
+        if web || (chunk.contains("@") && chunk.contains(".")) {
+            let host = if galoa.engine.util.split_once(chunk, "://") is .Some(x) { x.1.clone() } else { chunk.clone() }
+            while galoa.engine.util.strip(host, "www.") is .Some(x) { host = x }
+            if web { host = galoa.engine.util.split(host, "/")[0].clone() }
+            while !host.is_empty() && !galoa.engine.util.alnum(galoa.engine.util.before(host, host.len())) { host = galoa.engine.util.cut_at(host, 0, host.len() - galoa.engine.util.char(galoa.engine.util.before(host, host.len())).len()) }
+            p.address(host, mut o)
+            return .Some(c.skip(i0, t.at + galoa.engine.util.trim_end_of(chunk, ".,!?;:)\"").len()))
+        }
+    }
+    if t.k == .Sym || !(i0 == 0 || t.gap || c.k(i0 - 1) == .Sym) { return .None }
+    if p.brand_at(c, i0) is .Some(x) {
+        if x.0 != "CN" && !(c.english && x.1.contains(" ") && !x.1.contains("^")) {
+            say(mut o, x.1)
+            let i = c.skip(i0, t.at + x.0.len())
+            if within("TS GS BS ThS PGS KS", x.0) && c.sym(i, ".") && c.k(i + 1) == .Word { i += 1 }
+            return .Some(i)
+        }
+    }
+    for a in galoa.engine.util.split("R&D M&A S&P P&G AT&T H&M F&B Q&A", " ") {
+        if !galoa.engine.util.starts_at(c.text, t.at, a) || !c.ends(t.at + a.len()) { continue }
+        let (l, r) = galoa.engine.util.split_once(a, "&") ?? ("", "")
+        for x in galoa.engine.util.chars(l) { o.push("^${galoa.engine.util.char(galoa.engine.util.low(x))}") }
+        o.push("and")
+        o.push("^${galoa.engine.util.lowercase(r)}")
+        return .Some(i0 + 3)
+    }
+    .None
+}
+fn english_num(c: Text, i: u64, mut o: Vec<str>) -> u64 {
+    if c.whole(i, 2) && c.sym(i + 1, ":") && c.glued(i + 1) && c.glued(i + 2) && c.whole(i + 2, 2) {
+        say(mut o, english_number(c.s(i)))
+        if c.s(i + 2) != "00" { say(mut o, english_number(c.s(i + 2))) }
+        return i + 3
+    }
+    say(mut o, english_number(c.s(i)))
+    if c.sym(i + 1, "%") {
+        o.push("percent")
+        return i + 2
+    }
+    i + 1
+}
+fn small(s: str) -> str { count(if s.len() > 1 && s.starts_with("0") { galoa.engine.util.from(s, 1) } else { s.clone() }) }
+fn dated(before: str) -> bool { within("ngày mùng mồng hôm", before) }
+fn Phones.plate(p: Phones, c: Text, i: u64, mut o: Vec<str>) -> Option<u64> {
+    if !(c.whole(i, 2) && c.s(i).len() == 2 && c.glued(i + 1) && c.k(i + 1) == .Word && caps(c.s(i + 1)) && c.s(i + 1).len() <= 2) { return .None }
+    let d = i + 2 + if c.glued(i + 2) && c.whole(i + 2, 1) { 1 } else { 0 }
+    let tail = c.s(d + 1)
+    if !(c.dash(d) && c.k(d + 1) == .Num && ((tail.len() == 6 && galoa.engine.util.find(tail, ".", 0) == .Some(3)) || (c.whole(d + 1, 5) && tail.len() > 1))) { return .None }
+    say(mut o, "${count(c.s(i))} ${p.spell(c.s(i + 1))}")
+    if d > i + 2 { say(mut o, singly(c.s(i + 2))) }
+    let l: Vec<str> = []
+    for x in galoa.engine.util.split(tail, ".") { l.push(singly(x)) }
+    say(mut o, std.text.join(l, " chấm "))
+    .Some(d + 2)
+}
+fn power(c: Text, i0: u64, mut o: Vec<str>) -> Option<u64> {
+    let i = i0
+    if !(c.low(i + 1) == "e" && c.glued(i + 1) && c.glued(i + 2) && (c.whole(i + 2, 3) || (c.dash(i + 2) && c.glued(i + 3) && c.whole(i + 3, 3)))) { return .None }
+    let s = c.s(i)
+    let comma = s.contains(",")
+    let k: u64 = 0
+    while k < s.len() && s.byte(k) != '.' && s.byte(k) != ',' { k += 1 }
+    say(mut o, count(galoa.engine.util.cut_at(s, 0, k)))
+    if k + 1 < s.len() {
+        o.push(if comma { "phẩy" } else { "chấm" })
+        say(mut o, after(galoa.engine.util.from(s, k + 1)))
+    }
+    say(mut o, "nhân mười mũ")
+    i += 2
+    if c.dash(i) {
+        o.push("trừ")
+        i += 1
+    }
+    say(mut o, count(c.s(i)))
+    .Some(i + 1)
+}
+fn phone(c: Text, i: u64, mut o: Vec<str>) -> Option<u64> {
+    let s = c.s(i)
+    let area = c.prev(i) == "+" || c.prev(i) == ")"
+    let sep: u64 = if c.k(i + 1) == .Num { 0 } else if c.dash(i + 1) && c.glued(i + 1) { 1 } else { 2 }
+    let g = galoa.engine.util.split(s, ".")
+    let j = i + 1
+    if c.whole(i, 10) && sep != 2 {
+        while if sep == 0 { c.whole(j, 4) } else { c.dash(j) && c.glued(j) && c.glued(j + 1) && c.whole(j + 1, 10) } {
+            j += sep
+            g.push(c.s(j))
+            j += 1
+        }
+    }
+    let phone = (s.starts_with("0") && s.len() > 1) || area
+    let (threes, sizes, comma) = (true, true, false)
+    for k in 0..g.len() {
+        if g[k].contains(",") { comma = true }
+        if k == 0 { continue }
+        if g[k].len() != 3 { threes = false }
+        if g[k].len() > 4 || g[k].len() < (if area { 2u64 } else { 3u64 }) { sizes = false }
+    }
+    if g.len() >= 3 && sep == 0 && j == i + g.len() && !s.starts_with("0") && s.len() <= 3 && !area && threes {
+        say(mut o, count(galoa.engine.util.concat(g)))
+        return .Some(j)
+    }
+    if (g.len() >= 3 || (area && g.len() == 2)) && !comma {
+        let date = g.len() == 3 && ((valid(g[0], g[1]) && year(g[2])) || (g[0].len() == 4 && valid(g[2], g[1])))
+        if !date && (sep == 1 || (phone && (sep == 0 || g[1].len() != 3 || g[0].len() > 3) && sizes)) {
+            for k in 0..g.len() {
+                if k > 0 { o.push(",") }
+                say(mut o, singly(g[k]))
+            }
+            return .Some(j)
+        }
+    }
+    if (s == "1800" || s == "1900") && (c.whole(i + 1, 6) || (c.dash(i + 1) && c.glued(i + 1) && c.whole(i + 2, 6))) {
+        let k = i + 1 + if c.dash(i + 1) { 1 } else { 0 }
+        if c.s(k).len() >= 3 {
+            say(mut o, singly(s))
+            say(mut o, singly(c.s(k)))
+            return .Some(k + 1)
+        }
+    }
+    .None
+}
+fn Text.two(c: Text, i: u64) -> bool { c.glued(i) && c.glued(i + 1) && c.whole(i + 1, 4) && (c.sym(i, "/") || c.dash(i)) }
+fn Phones.date(p: Phones, c: Text, i: u64, mut o: Vec<str>) -> Option<u64> {
+    let s = c.s(i)
+    let before = c.back(i)
+    let l = galoa.engine.util.split(s, ".")
+    let full: Option<(str, str, str, u64)> = .None
+    if l.len() == 3 && valid(l[0], l[1]) && l[2].len() == 4 { full = .Some((l[0].clone(), l[1].clone(), l[2].clone(), 1)) }
+    if c.whole(i, 4) && c.two(i + 1) && c.two(i + 3) && c.s(i + 1) == c.s(i + 3) && (!c.glued(i + 5) || c.k(i + 5) == .Sym || c.low(i + 5) == "t") {
+        let (b, y) = (c.s(i + 2), c.s(i + 4))
+        if c.sym(i + 1, "/") && y.len() == 4 && s.len() < 3 && !valid(s, b) {
+            say(mut o, "${count(s)} trên ${count(b)} trên ${count(y)}")
+            return .Some(i + 5)
+        }
+        if valid(s, b) && y.len() == 4 { full = .Some((s.clone(), b, y, 5)) } else if s.len() == 4 && valid(y, b) { full = .Some((y, b, s.clone(), 5)) }
+    }
+    if full is .Some(f) {
+        if !dated(before) { o.push("ngày") }
+        say(mut o, "${count(bare(f.0))} tháng ${month(f.1)} năm ${count(f.2)}")
+        return .Some(i + f.3)
+    }
+    if !(c.whole(i, 2) && c.two(i + 1) && c.sym(i + 1, "/")) { return .None }
+    let m = c.s(i + 2)
+    if m.len() == 4 && (before == "quý" || (valid("1", s) && (galoa.engine.util.num(m) ?? 9999) <= 2500)) {
+        if before != "quý" && before != "tháng" { o.push("tháng") }
+        say(mut o, "${if before == "quý" { count(s) } else { month(s) }} năm ${count(m)}")
+        return .Some(i + 3)
+    }
+    if c.whole(i + 2, 2) && !(c.sym(i + 3, "/") && c.glued(i + 3)) {
+        let (maths, day) = (false, false)
+        for k in i.saturating_sub(3)..std.num.min(i + 6, c.t.len()) {
+            if k >= i && k < i + 3 { continue }
+            if within(MATH, c.low(k)) { maths = true }
+            if within(DAYS, c.low(k)) { day = true }
+        }
+        for k in i.saturating_sub(2)..i + 5 { if k != i + 1 && c.k(k) == .Sym && !c.s(k).is_empty() && "+*=<>≥≤≈±".contains(c.s(k)) { maths = true } }
+        let zero = s.starts_with("0") || m.starts_with("0")
+        let to = within("đến tới hết", before) && says(o, "tháng")
+        if valid(s, m) && (zero || to || p.lead.contains(before) || (!maths && day) || within("ngày mùng mồng lễ tết", before)) {
+            if !dated(before) { o.push("ngày") }
+            say(mut o, "${count(bare(s))} tháng ${month(m)}")
+            return .Some(i + 3)
+        }
+    }
+    .None
+}
+fn clock(c: Text, i: u64, mut o: Vec<str>) -> Option<u64> {
+    let s = c.s(i)
+    let hour = c.whole(i, 2) && c.glued(i + 1) && (c.low(i + 1) == "h" || c.low(i + 1) == "g")
+    let clock = c.sym(i + 1, ":") && c.glued(i + 1) && c.glued(i + 2) && c.whole(i + 2, 2) && c.s(i + 2).len() == 2 && c.whole(i, 2)
+    if ((hour && c.glued(i + 2) && c.whole(i + 2, 2) && c.s(i + 2).len() == 2) || clock) && (galoa.engine.util.num(c.s(i + 2)) ?? 99) < 60 {
+        let n: u64 = 3
+        let v = galoa.engine.util.num(s) ?? 0
+        if clock && (if s.len() == 1 { v >= 3 } else { v >= 24 }) { say(mut o, "${count(s)} phút ${small(c.s(i + 2))} giây") } else {
+            say(mut o, "${small(s)} giờ ${small(c.s(i + 2))} phút")
+            let more = c.low(i + 3) == "p" || c.low(i + 3) == "m"
+            if (c.sym(i + 3, ":") || more) && c.whole(i + 4, 2) && c.glued(i + 4) {
+                say(mut o, "${small(c.s(i + 4))} giây")
+                n = 5
+            } else if more { n = 4 }
+        }
+        let k = i + n
+        let w = c.low(k)
+        if (w == "phút" || w == "giây" || w == "s") && !o.is_empty() && o[o.len() - 1] == w.replace("s", "giây") { k += 1 }
+        return .Some(k)
+    }
+    if hour && c.low(i + 1) == "g" && (within("sáng trưa chiều tối khuya", c.low(i + 2)) || c.back(i) == "lúc") {
+        say(mut o, "${count(s)} giờ")
+        return .Some(i + 2)
+    }
+    if c.sym(i + 1, ":") && c.glued(i + 1) && c.glued(i + 2) && c.k(i + 2) == .Num {
+        say(mut o, number(s, false))
+        o.push(if s.len() > 3 || s.contains(".") || c.s(i + 2).contains(".") { "," } else { "trên" })
+        return .Some(i + 2)
+    }
+    .None
+}
+fn Text.proper(c: Text, i: u64) -> bool { c.k(i) == .Word && big(galoa.engine.util.scalar(c.t[i].s, 0)) && galoa.engine.util.count(c.t[i].s) > 1 }
+fn Phones.num(p: Phones, c: Text, i0: u64, mut o: Vec<str>) -> u64 {
+    if p.plate(c, i0, mut o) is .Some(n) { return n }
+    if power(c, i0, mut o) is .Some(n) { return n }
+    if phone(c, i0, mut o) is .Some(n) { return n }
+    if p.date(c, i0, mut o) is .Some(n) { return n }
+    if clock(c, i0, mut o) is .Some(n) { return n }
+    let i = i0
+    let s = c.s(i)
+    let before = c.back(i)
+    if c.glued(i + 1) && c.s(i + 1) == "tr" && c.whole(i, 4) {
+        say(mut o, "${count(s)} triệu")
+        i += 2
+        if c.glued(i) && c.whole(i, 1) {
+            say(mut o, "${count(c.s(i))} trăm nghìn")
+            i += 1
+        }
+        return i
+    }
+    if c.whole(i, 2) && c.glued(i + 1) && c.glued(i + 2) && c.whole(i + 2, 2) && (!c.glued(i + 3) || c.k(i + 3) == .Sym) && (c.s(i + 1) == "kg" || (c.s(i + 1) == "m" && c.s(i + 2) != "2" && c.s(i + 2) != "3")) {
+        say(mut o, "${count(s)} ${p.unit.get(c.s(i + 1)) ?? ""} ${count(c.s(i + 2))}")
+        return i + 3
+    }
+    let mag: u64 = if within(MAGS, c.low(i + 1)) { 1 } else { 0 }
+    let u = i + 1 + mag
+    let coin: Option<str> = if c.s(u).is_empty() { .None } else { hit(p.coin, galoa.engine.util.char(galoa.engine.util.scalar(c.s(u), 0))) }
+    let deg = c.sym(u, "°")
+    let unit: Option<(str, u64)> = if c.k(u) == .Word { p.measure(c, u, s, before) } else { .None }
+    let far = i > 1 && c.dash(i - 1) && c.glued(i) && caps(c.s(i - 2)) && c.k(i - 2) == .Word
+    let code_ = within("đài hotline", before) || (c.whole(i, 20) && s.len() >= 3 && ((within(BY_DIGIT, before) && before != "số" && before != "mã") || c.prev(i) == "#" || far))
+    if code_ { say(mut o, singly(s)) } else if before == "thứ" || before == "hạng" { say(mut o, if s == "1" { "nhất" } else if s == "4" { "tư" } else { count(s) }) } else { say(mut o, number(s, unit is .Some(_) || coin is .Some(_) || deg || c.sym(i + 1, "%") || mag > 0)) }
+    let root = c.sums
+    i += 1
+    if mag > 0 && (unit is .Some(_) || coin is .Some(_)) {
+        o.push(c.low(i))
+        i += 1
+    }
+    if coin is .Some(v) {
+        say(mut o, v)
+        return i + 1
+    }
+    if deg {
+        o.push("độ")
+        i += 1
+        if c.low(i) == "c" {
+            o.push("xê")
+            i += 1
+        } else if c.low(i) == "f" {
+            o.push("ép")
+            i += 1
+        }
+    }
+    if unit is .Some(x) {
+        say(mut o, x.0)
+        i += x.1
+        if c.sym(i, "/") && c.glued(i) && c.glued(i + 1) && c.k(i + 1) == .Word {
+            o.push("trên")
+            i += 1
+            if p.measure(c, i, "1.0", "") is .Some(y) {
+                say(mut o, y.0)
+                i += y.1
+            }
+        }
+    } else if c.glued(i) && c.k(i) == .Word && galoa.engine.util.count(c.s(i)) == 1 && !(c.low(i) == "x" && c.k(i + 1) == .Num) {
+        say(mut o, p.spell(c.s(i)))
+        i += 1
+        root = true
+    }
+    if c.dash(i) && c.k(i + 1) == .Num && c.gap(i) == c.gap(i + 1) {
+        let (a, b) = (digits(s), digits(c.s(i + 1)))
+        let shown = std.num.max(a, b) <= 2 && (within(SCORE, before) || (!before.is_empty() && i >= 2 && c.proper(i - 2) && c.proper(i + 2) && !within(EXCLUDE, before)))
+        let minus = within("bằng tính quả", before) || (root && c.gap(i)) || (i0 > 1 && c.sym(i0 - 1, "/") && c.sym(i + 2, "/")) || c.sym(i + 2, "=") || within("bằng tính", c.low(i + 2))
+        if minus { o.push("trừ") } else if !shown && (if a > b { a - b } else { b - a }) <= 1 { o.push("đến") }
+        i += 1
+    }
+    i
+}
+fn Phones.verbal(p: Phones, c: Text, i0: u64, mut o: Vec<str>) -> u64 {
+    let i = i0
+    let s = c.s(i)
+    let before = c.back(i)
+    let kin = within("và", before) && says(o, "thứ")
+    if (s == "x" || s == "X") && c.k(i + 1) == .Num && i > 0 && (c.k(i - 1) == .Num || (c.k(i - 1) == .Word && !c.gap(i - 1) && i > 1 && c.k(i - 2) == .Num)) {
+        o.push("nhân")
+        return i + 1
+    }
+    let j = i + 1
+    while c.glued(j) && (c.whole(j, 20) || c.k(j) == .Word) { j += 1 }
+    let run = galoa.engine.util.cut_at(c.text, c.t[i].at, c.t[j - 1].at + c.t[j - 1].s.len())
+    if j > i + 1 && !c.english {
+        let day = if s == "T" { galoa.engine.util.from(run, 1) } else { "" }
+        if within("2 3 4 5 6 7", day) && (within(WEEK, before) || (o.len() > 2 && o[o.len() - 3] == "thứ") || kin) {
+            say(mut o, "thứ ${if day == "4" { "tư" } else { count(day) }}")
+            return j
+        }
+        if s.len() == 1 && j == i + 2 {
+            if c.sym(j, ":") && c.glued(j) {
+                say(mut o, p.spell(s))
+                return i + 1
+            }
+            if (s == "Q" || s == "q") && c.s(i + 1).len() == 1 && c.sym(j, "/") && c.whole(j + 1, 4) {
+                say(mut o, "quý ${count(c.s(i + 1))} ${after(c.s(j + 1))}")
+                return j + 2
+            }
+            say(mut o, p.spell(s))
+            say(mut o, count(c.s(i + 1)))
+            return j
+        }
+        let units: u64 = 0
+        for x in galoa.engine.util.chars(run) { if big(x) { units += 1 } }
+        if units >= 2 && (caps(run) || p.formula(run) || (little(galoa.engine.util.before(run, run.len())) && (caps(s) || p.formula(s) || s == "HbA"))) && c.s(i + 1).len() < 3 {
+            say(mut o, p.spell(run))
+            return j
+        }
+    }
+    let one = galoa.engine.util.count(s) == 1
+    if one && c.sym(i + 1, ".") && c.k(i + 2) == .Num {
+        let v = if s == "Q" { "quận" } else if s == "P" { "phường" } else if s == "Đ" { "đường" } else { "" }
+        if !v.is_empty() {
+            o.push(v)
+            return i + 2
+        }
+    }
+    if (s == "P" || s == "Q") && c.sym(i + 1, ".") && c.glued(i + 2) && little(galoa.engine.util.at(galoa.engine.util.chars(c.s(i + 2)), 1)) {
+        o.push(if s == "P" { "phường" } else { "quận" })
+        return i + 2
+    }
+    if s == "CN" {
+        say(mut o, if within(WEEK, before) || kin { "chủ nhật" } else { p.spell("CN") })
+        return i + 1
+    }
+    if p.kings.contains(before) && caps(s) && roman(s) > 0 && ascii(s) {
+        say(mut o, count("${roman(s)}"))
+        i += 1
+        if before == "quý" && c.sym(i, "/") && c.whole(i + 1, 4) {
+            say(mut o, "năm ${count(c.s(i + 1))}")
+            i += 2
+        }
+        return i
+    }
+    if one && !c.english && within("size cỡ", before) {
+        o.push(p.spell(s))
+        return i + 1
+    }
+    if c.shout {
+        o.push(c.low(i))
+        return i + 1
+    }
+    if within("km cm mm kg mg usd vnd ph mmhg", c.low(i)) {
+        say(mut o, p.unit.get(c.low(i)) ?? "")
+        return i + 1
+    }
+    if c.sums && (s.len() == 2 || s.len() == 3) && all_low(s) {
+        let hard = true
+        for k in 0..s.len() { if "aeiouy".contains(galoa.engine.util.cut_at(s, k, k + 1)) { hard = false } }
+        let side = i > 0 && c.k(i - 1) == .Num && !c.gap(i)
+        if (side || c.s(i + 1) == "²" || c.s(i + 1) == "³" || hard) && !within("sin cos tan log lim", s) {
+            say(mut o, p.spell(s))
+            return i + 1
+        }
+    }
+    p.word(s, c.english, mut o)
+    i += 1
+    if one && caps(s) && c.sym(i, ".") && c.glued(i) && i + 1 < c.t.len() { return i + 1 }
+    if c.sym(i, ".") && c.glued(i) && c.glued(i + 1) && c.k(i + 1) == .Word {
+        o.push(if c.english { "dot" } else { "chấm" })
+        i += 1
+        if !c.english {
+            let v = suffix(c.low(i))
+            if !v.is_empty() {
+                say(mut o, v)
+                i += 1
+            }
+        }
+    }
+    i
+}
+fn raised(s: str) -> Option<u64> {
+    let l = galoa.engine.util.chars("⁰¹²³⁴⁵⁶⁷⁸⁹")
+    for i in 0..10u64 { if !s.is_empty() && galoa.engine.util.scalar(s, 0) == l[i] { return .Some(i) } }
+    .None
+}
+fn Phones.symbol(p: Phones, c: Text, i0: u64, mut o: Vec<str>) -> u64 {
+    let s = c.s(i0)
+    let i = i0 + 1
+    let gap = c.gap(i0)
+    let before = c.back(i0)
+    let num = i0 > 0 && c.k(i0 - 1) == .Num
+    if s == "!" && !c.sums && !c.sym(i, ")") {
+        o.push("!")
+        return i
+    }
+    if s == "," || s == "." || s == "?" {
+        o.push(s)
+        return i
+    }
+    if ":;()[]{}".contains(s) {
+        o.push(",")
+        return i
+    }
+    if s == "-" || s == "–" || s == "—" {
+        let alone = c.gap(i)
+        let terms = i0 > 0 && c.term(i0 - 1) && c.term(i)
+        if terms && ((alone && gap && !(c.english && !c.sums)) || (c.sums && !alone && !gap)) {
+            o.push("trừ")
+            return i
+        }
+        if c.sums && !alone && gap && c.k(i) == .Word {
+            o.push("âm")
+            return i
+        }
+        let was = c.prev(i0)
+        let fresh = i < 2 || gap || (c.k(i0 - 1) == .Sym && !(was == ")" || was == "]"))
+        let head = if c.s(i).is_empty() { " " } else { galoa.engine.util.char(galoa.engine.util.scalar(c.s(i), 0)) }
+        if !alone && fresh && (c.k(i) == .Num || p.coin.contains(head)) { if o.is_empty() || o[o.len() - 1] != "âm" { o.push("âm") } } else if alone && gap && i < c.t.len() { o.push(if num && c.k(i) == .Num { "trừ" } else { "," }) }
+        return i
+    }
+    if s == "/" && !c.english {
+        let k = i.saturating_sub(2)
+        while k > 1 && c.sym(k - 1, "/") { k -= 2 }
+        if k > 0 && within("size cỡ", c.low(k - 1)) { return i }
+        if (within(CHOICE, before) && within(CHOICE, c.low(i))) || i < 2 { return i }
+        o.push("trên")
+        return i
+    }
+    if s == "^" && (c.k(i) == .Num || c.dash(i)) {
+        o.push("mũ")
+        if c.dash(i) {
+            o.push("trừ")
+            i += 1
+        }
+        return i
+    }
+    let next = if c.k(i) == .Sym && c.glued(i) { p.sign.get(galoa.engine.util.char(galoa.engine.util.scalar(c.s(i), 0))) ?? "" } else { "" }
+    if s == "⁻" || ((raised(s) is .Some(_) || s == "⁺") && (next.starts_with("mũ") || next.ends_with("phương"))) {
+        let n = if raised(s) is .Some(d) { "$d" } else { "" }
+        while c.glued(i) && raised(c.s(i)) is .Some(d) {
+            n.push("$d")
+            i += 1
+        }
+        say(mut o, "mũ ${if s == "⁻" { "trừ " } else { "" }}${count(n)}")
+        return i
+    }
+    if s == "!" && !gap && i0 > 0 && (num || (c.k(i0 - 1) == .Word && c.prev(i0).len() == 1) || c.prev(i0) == ")") && (c.sums || (c.sym(i, ")") && c.glued(i))) {
+        say(mut o, "giai thừa")
+        return i
+    }
+    if s == "'" && !gap && num {
+        o.push("phẩy")
+        return i
+    }
+    if c.english && (s == "+" || s == "=" || s == "&" || s == "/" || s == "%") {
+        o.push(if s == "+" { "plus" } else if s == "=" { "equals" } else if s == "&" { "and" } else if s == "%" { "percent" } else { "slash" })
+        return i
+    }
+    if (s == "#" && c.k(i) == .Num && c.s(i).len() >= 3) || s == "|" || s == "_" || s == "\\" || s == "'" || s == "\"" || s == "`" { return i }
+    if c.k(i) == .Num {
+        if hit(p.coin, s) is .Some(v) {
+            say(mut o, number(c.s(i), true))
+            i += 1
+            if within(MAGS, c.low(i)) {
+                o.push(c.low(i))
+                i += 1
+            } else if c.glued(i) {
+                let m = if c.s(i) == "M" { "triệu" } else if c.s(i) == "B" { "tỷ" } else if c.s(i) == "K" || c.s(i) == "k" { "nghìn" } else { "" }
+                if !m.is_empty() {
+                    o.push(m)
+                    i += 1
+                }
+            }
+            say(mut o, v)
+            return i
+        }
+    }
+    if hit(p.sign, s) is .Some(v) { for w in galoa.engine.util.split(v, " ") { if w.len() == 1 && !c.english { say(mut o, p.letter.get(w) ?? w.clone()) } else { say(mut o, w) } } }
+    i
+}
+fn Phones.measure(p: Phones, c: Text, i: u64, n: str, lead: str) -> Option<(str, u64)> {
+    if c.k(i) != .Word { return .None }
+    let s = c.s(i)
+    let l = galoa.engine.util.lowercase(s)
+    if c.glued(i + 1) {
+        let x = c.s(i + 1)
+        let q = if x == "2" || x == "²" { "2" } else if x == "3" || x == "³" { "3" } else { "" }
+        if !q.is_empty() { if hit(p.unit, "$l$q") is .Some(v) { return .Some((v, 2)) } }
+        if c.k(i + 1) != .Sym { return .None }
+    }
+    if s.len() == 1 && galoa.engine.util.upper(code(s, 0)) && s != "W" && (within("G M B K", s) || !(n.contains(".") || n.contains(",") || (s == "L" && within(VESSEL, lead)))) { return .None }
+    if galoa.engine.util.count(s) == 1 && c.k(i + 1) == .Word && c.s(i + 1).len() == 1 && c.s(i + 1) != "x" { return .None }
+    if hit(p.unit, l) is .Some(v) { .Some((v, 1)) } else { .None }
+}
+fn Phones.address(p: Phones, s: str, mut o: Vec<str>) {
+    let k: u64 = 0
+    for h in galoa.engine.util.split(s, "@") {
+        if k > 0 {
+            o.push("a")
+            o.push("còng")
+        }
+        k += 1
+        let j: u64 = 0
+        for x in galoa.engine.util.split(h, ".") {
+            j += 1
+            if j > 1 {
+                o.push("chấm")
+                let v = suffix(x)
+                if !v.is_empty() {
+                    o.append_cloned(galoa.engine.util.split(v, " "))
+                    continue
+                }
+            }
+            for t in p.cut(x) {
+                match t.k {
+                    .Num => o.append_cloned(galoa.engine.util.split(singly(t.s), " "))
+                    .Word => if p.known(t.s) is .Some(b) { o.append_cloned(galoa.engine.util.split(b, " ")) } else { p.part(t.s, false, mut o) }
+                    .Sym => {}
+                }
+            }
+        }
+    }
+}
+
+fn Phones.find(p: Phones, w: str) -> Option<(str, str)> { if p.line(w) is .Some(x) { .Some((x.0.clone(), galoa.engine.util.trim_end_of(x.1, "*"))) } else { .None } }
+fn Phones.line(p: Phones, w: str) -> Option<(str, str)> {
+    let (lo, hi) = (0u64, p.dict.len())
+    while lo < hi {
+        let from = (lo + hi) / 2
+        while from > 0 && p.dict.byte(from - 1) != '\n' { from -= 1 }
+        let k = from
+        while k < p.dict.len() && p.dict.byte(k) != '\t' { k += 1 }
+        let end = k
+        while end < p.dict.len() && p.dict.byte(end) != '\n' { end += 1 }
+        if end >= p.dict.len() { return .None }
+        let n = std.num.min(k - from, w.len())
+        let i: u64 = 0
+        while i < n && p.dict.byte(from + i) == w.byte(i) { i += 1 }
+        let less = if i < n { p.dict.byte(from + i) < w.byte(i) } else { k - from < w.len() }
+        if i == n && k - from == w.len() { return galoa.engine.util.split_once(galoa.engine.util.cut_at(p.dict, k + 1, end), "\t") }
+        if less { lo = end + 1 } else { hi = from }
+    }
+    .None
+}
+fn Phones.common(p: Phones, w: str) -> bool { if p.line(w) is .Some(x) { x.1.ends_with("*") } else { false } }
+fn Phones.pick(p: Phones, w: str, english: bool) -> Option<str> {
+    let .Some(x) = p.find(w) else { return .None }
+    .Some(if (english && !x.1.is_empty()) || x.0.is_empty() { x.1.clone() } else { x.0.clone() })
+}
+fn Phones.letters(p: Phones, w: str, english: bool) -> str {
+    let o = ""
+    for c in galoa.engine.util.chars(w) {
+        let s = galoa.engine.util.char(c)
+        o.push(p.pick(s, english) ?? s)
+    }
+    o
+}
+struct Way { on: bool = false, cost: u64 = 0, common: u64 = 0, cuts: Vec<u64> = [], said: Vec<str> = [] }
+fn vowel(c: u32) -> bool { "aeiouyàáâãèéêìíòóôõùúýăđĩũơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ".contains(galoa.engine.util.char(c)) }
+fn fewer(a: Vec<u64>, b: Vec<u64>) -> bool {
+    let (i, j) = (a.len(), b.len())
+    while i > 0 && j > 0 {
+        i -= 1
+        j -= 1
+        if a[i] != b[j] { return a[i] < b[j] }
+    }
+    i == 0 && j > 0
+}
+fn Phones.split(p: Phones, w: str, english: bool) -> str {
+    let c = galoa.engine.util.chars(w)
+    let best: Vec<Way> = []
+    for _ in 0..c.len() + 1 { best.push(Way {}) }
+    best[0].on = true
+    for i in 0..c.len() {
+        if !best[i].on { continue }
+        for j in i + 1..c.len() + 1 {
+            let s = galoa.engine.util.text(c, i, j)
+            let n = j - i
+            let (got, cost): (Option<str>, u64) = (.None, 1)
+            let (some, all) = (false, true)
+            for k in i..j { if vowel(c[k]) { some = true } else { all = false } }
+            if some && !all {
+                got = p.pick(s, english)
+                if got is .Some(x) {
+                    let one = galoa.engine.util.hits(x, "ˈ").len()
+                    if (n <= 4 && one + galoa.engine.util.hits(x, "ˌ").len() >= 2) || one >= 2 { cost = 4 + n }
+                }
+            }
+            if got is .None && n <= 3 {
+                got = .Some(p.letters(s, english))
+                cost = 4 + n
+            }
+            let .Some(x) = got else { continue }
+            let to = best[i].clone()
+            to.cost += cost
+            if p.common(s) { to.common += 1 }
+            to.cuts.push(n)
+            to.said.push(x)
+            let b = best[j]
+            let better = !b.on || to.cost < b.cost || (to.cost == b.cost && (b.common < to.common || (b.common == to.common && fewer(b.cuts, to.cuts))))
+            if better { best[j] = to }
+        }
+    }
+    if best[c.len()].on { std.text.join(best[c.len()].said, " ") } else { p.letters(w, english) }
+}
+fn scan(l: Vec<L>, w: Vec<str>, i0: u64, back: bool) -> Option<(u64, L)> {
+    let (d, i) = (0u64, i0)
+    while if back { i > 0 } else { i < l.len() } {
+        let k = if back { i - 1 } else { i }
+        i = if back { i - 1 } else { i + 1 }
+        if l[k] == .Mark {
+            if w[k] != "," { return .None }
+            continue
+        }
+        d += 1
+        if l[k] != .Both { return .Some((d, l[k])) }
+    }
+    .None
+}
+pub fn Phones.phones(p: Phones, words: Vec<str>) -> str {
+    let lang: Vec<L> = []
+    let base = L.En
+    for w in words {
+        let v = if is_mark(w) { L.Mark } else if w.starts_with("^") { L.En } else {
+            match p.find(w) {
+                .Some(x) => if x.0.is_empty() { L.En } else if x.1.is_empty() { L.Vi } else { L.Both }
+                .None => if ascii(w) { L.En } else { L.Vi }
+            }
+        }
+        if v == .Vi { base = .Vi }
+        lang.push(v)
+    }
+    let i: u64 = 0
+    while i < words.len() {
+        if lang[i] != .Both {
+            i += 1
+            continue
+        }
+        let from = i
+        while i < words.len() && lang[i] == .Both { i += 1 }
+        let to = base
+        let l = scan(lang, words, from, true)
+        let r = scan(lang, words, i, false)
+        if l is .Some(a) {
+            to = a.1
+            if r is .Some(b) {
+                if a.0 == b.0 {
+                    let ones = true
+                    for k in from..i { if galoa.engine.util.count(words[k]) != 1 { ones = false } }
+                    to = if (a.1 == .En || b.1 == .En) && !ones { .En } else { b.1 }
+                } else if b.0 < a.0 { to = b.1 }
+            }
+        } else if r is .Some(b) { to = b.1 }
+        for k in from..i { lang[k] = to }
+    }
+    let o = ""
+    for k in 0..words.len() {
+        if lang[k] == .Mark {
+            o.push(words[k])
+            continue
+        }
+        if !o.is_empty() { o.push(" ") }
+        let en = lang[k] == .En
+        let w = galoa.engine.util.trim_start_of(words[k], "^")
+        if en && words[k] == "a" { o.push("ɐ") } else { o.push(p.pick(w, en) ?? p.split(w, en)) }
+    }
+    o
+}
+fn odd(c: u32) -> bool { !galoa.engine.util.alnum(c) && !galoa.engine.util.space(c) }
+pub fn Phones.encode(p: Phones, s: str) -> Vec<u16> {
+    let c = galoa.engine.util.chars(s)
+    let o: Vec<u16> = []
+    let i: u64 = 0
+    while i < c.len() {
+        let from = i
+        let more = i + 1 < c.len()
+        if galoa.engine.util.alphabetic(c[i]) || (!galoa.engine.util.numeric(c[i]) && more && galoa.engine.util.alphabetic(c[i + 1])) {
+            i += 1
+            while i < c.len() && galoa.engine.util.alphabetic(c[i]) { i += 1 }
+        } else if galoa.engine.util.numeric(c[i]) { i += 1 } else if odd(c[i]) || (c[i] == ' ' && more && odd(c[i + 1])) {
+            i += 1
+            while i < c.len() && odd(c[i]) { i += 1 }
+        } else {
+            while i < c.len() && galoa.engine.util.space(c[i]) { i += 1 }
+            if i < c.len() && i - from > 1 { i -= 1 }
+        }
+        let l: Vec<str> = []
+        let t = galoa.engine.util.text(c, from, i)
+        for k in 0..t.len() { l.push(letter(code(t, k))) }
+        while l.len() > 1 {
+            let (best, at) = (99999999u64, 0u64)
+            for k in 0..l.len() - 1 {
+                let r = p.merges.get("${l[k]} ${l[k + 1]}") ?? 99999999
+                if r < best {
+                    best = r
+                    at = k
+                }
+            }
+            if best == 99999999 { break }
+            l[at] = "${l[at]}${l[at + 1]}"
+            let _ = try l.remove(at + 1)
+        }
+        for x in l { o.push(p.ids.get(x) ?? 43) }
+    }
+    o
+}
+fn seen(b: u32) -> bool { (b >= 33 && b <= 126) || (b >= 161 && b <= 172) || b >= 174 }
+fn letter(b: u32) -> str {
+    if seen(b) { return galoa.engine.util.char(b) }
+    let n: u32 = 256
+    for x in 0..b { if !seen(x) { n += 1 } }
+    galoa.engine.util.char(n)
+}
+fn fold(s: str) -> str {
+    let (from, to) = (galoa.engine.util.chars("äåöøőüűëïçčñšžÄÅÖØÜŠŽ"), galoa.engine.util.chars("aaooouueiccnszAAOOUSZ"))
+    let o = std.text.Builder.new()
+    for c in galoa.engine.util.chars(s) {
+        let x = c
+        if c >= 128 { for i in 0..from.len() { if from[i] == c { x = to[i] } } }
+        o.push_str(galoa.engine.util.char(x))
+    }
+    o.to_str()
+}
+fn with_rest(a: str, b: u64) -> str { if b > 0 { "$a ${english_count(b)}" } else { a.clone() } }
+fn english_count(n: u64) -> str {
+    if n < 20 { return galoa.engine.util.split("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen", " ")[n].clone() }
+    if n < 100 { return with_rest(galoa.engine.util.split("twenty thirty forty fifty sixty seventy eighty ninety", " ")[n / 10 - 2], n % 10) }
+    if n < 1000 { return with_rest("${english_count(n / 100)} hundred", n % 100) }
+    let (k, w) = if n < 1000000 { (1000u64, "thousand") } else if n < 1000000000 { (1000000u64, "million") } else { (1000000000u64, "billion") }
+    with_rest("${english_count(n / k)} $w", n % k)
+}
+fn english_digits(s: str) -> str {
+    let o: Vec<str> = []
+    for i in 0..s.len() { o.push(english_count(((code(s, i) + 208) % 256).to_u64())) }
+    std.text.join(o, " ")
+}
+fn english_number(x: str) -> str {
+    let s = x.replace(",", "")
+    let (a, b) = galoa.engine.util.split_once(s, ".") ?? (s.clone(), "")
+    let head = if galoa.engine.util.num(a) is .Some(n) { english_count(n) } else { english_digits(a) }
+    if b.is_empty() { return head }
+    let o: Vec<str> = []
+    for g in galoa.engine.util.split(b, ".") { o.push(english_digits(g)) }
+    "$head point ${std.text.join(o, " point ")}"
+}
+fn digits(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() { if galoa.engine.util.digit(code(s, i)) { n += 1 } }
+    n
+}
+fn suffix(s: str) -> str { if s == "com" { "com" } else if s == "vn" { "vê nờ" } else if s == "net" { "nét" } else if s == "org" { "o rờ gờ" } else if s == "edu" { "ê đu" } else if s == "gov" { "gờ o vê" } else if s == "io" { "i ô" } else { "" } }
+fn voiced(c: u32) -> bool { "aáàảãạăắằẳẵặâấầẩẫậeéèẻẽẹêếềểễệiíìỉĩịoóòỏõọôốồổỗộơớờởỡợuúùủũụưứừửữựyýỳỷỹỵ".contains(galoa.engine.util.char(c)) }
+fn syllable(s: str) -> bool {
+    let r = s.clone()
+    for h in galoa.engine.util.split("ngh ng nh ch gh gi kh ph th tr qu b c d đ g h k l m n p q r s t v x", " ") {
+        if galoa.engine.util.strip(s, h) is .Some(x) {
+            if !x.is_empty() && voiced(galoa.engine.util.scalar(x, 0)) {
+                r = x
+                break
+            }
+        }
+    }
+    let i: u64 = 0
+    while i < r.len() && voiced(galoa.engine.util.scalar(r, i)) { i += galoa.engine.util.wide(r.byte(i)) }
+    let coda = galoa.engine.util.from(r, i)
+    i > 0 && (coda.is_empty() || within("c ch m n ng nh p t", coda))
+}
+fn plain(t: str) -> str {
+    let l = galoa.engine.util.trim_start(t)
+    let r = galoa.engine.util.trim_start_of(l, "#>")
+    if r.starts_with(" ") { l = galoa.engine.util.trim_start(r) }
+    for b in ["- ", "* ", "+ "] {
+        if galoa.engine.util.strip(l, b) is .Some(x) {
+            l = x
+            break
+        }
+    }
+    let s = swaps(l, [("**", ""), ("__", ""), ("~~", ""), ("`", "")])
+    while galoa.engine.util.find(s, "](", 0) is .Some(m) {
+        let .Some(a) = galoa.engine.util.rfind(galoa.engine.util.cut_at(s, 0, m), "[") else { break }
+        let .Some(b) = galoa.engine.util.find(s, ")", m) else { break }
+        s = "${galoa.engine.util.cut_at(s, 0, a)}${galoa.engine.util.cut_at(s, a + 1, m)}${galoa.engine.util.from(s, b + 1)}"
+    }
+    let o = std.text.Builder.new()
+    let c = galoa.engine.util.chars(s)
+    for i in 0..c.len() {
+        if c[i] == '*' && (i + 1 < c.len() && !galoa.engine.util.space(c[i + 1])) != (i > 0 && !galoa.engine.util.space(c[i - 1])) { continue }
+        o.push_str(galoa.engine.util.char(c[i]))
+    }
+    o.to_str()
+}
+pub fn finish(mut w: Vec<str>) {
+    let (n, real) = (0u64, 0u64)
+    for i in 0..w.len() {
+        if w[i] == "." {
+            if (n == 1 || n == 2) && i + 1 < w.len() { w[i] = "," }
+            n = 0
+        } else if !is_mark(w[i]) {
+            n += 1
+            real += 1
+        }
+    }
+    if real <= 4 { while !w.is_empty() && is_mark(w[w.len() - 1]) { let _ = try w.pop() } }
+    if !w.is_empty() && !is_mark(w[w.len() - 1]) { w.push(".") }
+}
+pub fn longest(p: str) -> u64 {
+    let n = galoa.engine.util.count(p)
+    let cap = 24 + 2 * n
+    let syl: u64 = 0
+    for w in galoa.engine.util.words(p) {
+        let (g, inside, cons, some) = (0u64, false, true, false)
+        for c in galoa.engine.util.chars(w) {
+            if galoa.engine.util.alphabetic(c) { some = true }
+            let x = galoa.engine.util.char(c)
+            if "aeiouyæɐɑɒɔəɘɛɜɤɯɵøœʉʊʌɪɨɚɝᵻᵿ".contains(x) {
+                if !inside && cons { g += 1 }
+                inside = true
+                cons = false
+            } else if "ˈˌ".contains(x) && g > 0 {
+                inside = false
+                cons = true
+            } else if "ːˈˌ".contains(x) || galoa.engine.util.digit(c) { inside = false } else {
+                inside = false
+                cons = true
+            }
+        }
+        if some { syl += std.num.max(g, 1) }
+    }
+    syl = std.num.max(syl, 1)
+    std.num.min(if syl <= 4 && n <= 24 * syl { std.num.min(cap, 13 + 5 * (syl - 1)) } else { cap }, 300)
+}

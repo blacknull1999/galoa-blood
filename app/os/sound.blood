@@ -1,0 +1,34 @@
+namespace galoa.os.sound
+
+pub shareable service Sound {
+    fn mic() -> bool;
+    fn mic_read(last: bool) -> Vec<f32>;
+    fn mic_close();
+    fn echo() -> bool;
+    fn echo_read() -> Option<Vec<f32>>;
+    fn echo_close();
+    fn out(rate: u64) -> bool;
+    fn play(x: Vec<f32>) -> bool;
+    fn busy() -> bool;
+    fn done() -> u64;
+    fn reset();
+    fn stop();
+    fn pause(on: bool);
+    fn out_close();
+}
+pub layer Sound.None: Sound {
+    fn mic() -> bool { false }
+    fn mic_read(last: bool) -> Vec<f32> { [] }
+    fn mic_close() {}
+    fn echo() -> bool { false }
+    fn echo_read() -> Option<Vec<f32>> { .None }
+    fn echo_close() {}
+    fn out(rate: u64) -> bool { false }
+    fn play(x: Vec<f32>) -> bool { false }
+    fn busy() -> bool { false }
+    fn done() -> u64 { 0 }
+    fn reset() {}
+    fn stop() {}
+    fn pause(on: bool) {}
+    fn out_close() {}
+}

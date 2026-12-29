@@ -1,0 +1,582 @@
+namespace galoa.engine.tts
+
+pub const RATE: u64 = 48000
+const H: u64 = 768
+pub const Q: u64 = 16
+const CODES: u64 = 1024
+const TALK: u64 = 5
+const STOP: u64 = 6
+const REF: u64 = 7
+const DAMAGED: str = "The voice file is damaged"
+
+struct Tensor { n: u64, kind: u32, at: u64 }
+pub struct Gguf { t: std.Map<str, Tensor>, base: u64, files: Vec<Vec<u8>> }
+struct Cur { at: u64 }
+fn Cur.take(mut c: Cur, b: [u8], n: u64) -> u64 fails { galoa.host.Bad } {
+    if n > b.len() - c.at { fail galoa.host.bad(DAMAGED) }
+    let a = c.at
+    c.at += n
+    a
+}
+fn Cur.u32(mut c: Cur, b: [u8]) -> u32 fails { galoa.host.Bad } {
+    let i = c.take(b, 4)?
+    b[i].to_u32() | b[i + 1].to_u32() << 8 | b[i + 2].to_u32() << 16 | b[i + 3].to_u32() << 24
+}
+fn Cur.u64(mut c: Cur, b: [u8]) -> u64 fails { galoa.host.Bad } {
+    let lo = c.u32(b)?.to_u64()
+    lo | c.u32(b)?.to_u64() << 32
+}
+fn Cur.text(mut c: Cur, b: [u8]) -> str fails { galoa.host.Bad } {
+    let n = c.u64(b)?
+    let i = c.take(b, n)?
+    std.text.from_utf8_lossy(b[i..i + n])
+}
+fn Cur.skip(mut c: Cur, b: [u8], kind: u32) fails { galoa.host.Bad } {
+    if kind == 8 {
+        let n = c.u64(b)?
+        let _ = c.take(b, n)?
+        return
+    }
+    if kind == 9 || kind > 12 { fail galoa.host.bad("Unknown voice file format") }
+    let _ = c.take(b, if kind == 0 || kind == 1 || kind == 7 { 1 } else if kind < 4 { 2 } else if kind < 7 { 4 } else { 8 })?
+}
+pub fn open(b: [u8]) -> Gguf fails { galoa.host.Bad } {
+    let c = Cur { at: 0 }
+    if b.len() < 24 || b[0] != 'G' || b[1] != 'G' || b[2] != 'U' || b[3] != 'F' { fail galoa.host.bad(DAMAGED) }
+    c.at = 8
+    let tensors = c.u64(b)?
+    let keys = c.u64(b)?
+    let names: Vec<str> = []
+    let ends: Vec<u64> = []
+    let (from, size) = (0u64, 0u64)
+    for _ in 0..keys {
+        let k = c.text(b)?
+        let kind = c.u32(b)?
+        if kind != 9 {
+            c.skip(b, kind)?
+            continue
+        }
+        let of = c.u32(b)?
+        let n = c.u64(b)?
+        if k == "audiocpp.tensor_names" && of == 8 { for _ in 0..n { names.push(c.text(b)?) } } else if k == "audiocpp.embedded_files.data" && of == 0 {
+            from = c.take(b, n)?
+            size = n
+        } else if k == "audiocpp.embedded_files.offsets" && of == 10 { for _ in 0..n { ends.push(c.u64(b)?) } } else { for _ in 0..n { c.skip(b, of)? } }
+    }
+    let t: std.Map<str, Tensor> = std.Map.new()
+    for i in 0..tensors {
+        let short = c.text(b)?
+        let all: u64 = 1
+        for _ in 0..c.u32(b)? { all *= c.u64(b)? }
+        let kind = c.u32(b)?
+        t.insert(if i < names.len() { names[i].clone() } else { short }, Tensor { n: all, kind, at: c.u64(b)? })
+    }
+    let files: Vec<Vec<u8>> = []
+    if ends.len() > 1 { for i in 0..ends.len() - 1 { if ends[i] <= ends[i + 1] && ends[i + 1] <= size { files.push(b[from + ends[i]..from + ends[i + 1]].to_vec()) } } }
+    Gguf { t, base: (c.at + 31) / 32 * 32, files }
+}
+pub fn tokenizer(b: [u8]) -> str fails { galoa.host.Bad } {
+    for f in open(b)?.files {
+        let s = std.text.from_utf8_lossy(f)
+        if s.contains("\"merges\"") { return s }
+    }
+    fail galoa.host.bad(DAMAGED)
+}
+fn Gguf.raw(g: Gguf, b: [u8], k: str, n: u64) -> (u64, u32) fails { galoa.host.Bad } {
+    let .Some(t) = g.t.get_view(k) else { fail galoa.host.bad("voice file has no $k") }
+    if t.n != n { fail galoa.host.bad("voice file has no $k") }
+    let size = if t.kind == 0 { n * 4 } else if t.kind == 1 || t.kind == 30 { n * 2 } else if t.kind == 8 { n / 32 * 34 } else { fail galoa.host.bad("voice file: unknown number type in $k") }
+    if g.base + t.at + size > b.len() { fail galoa.host.bad(DAMAGED) }
+    (g.base + t.at, t.kind)
+}
+fn Gguf.vec(g: Gguf, b: [u8], k: str, n: u64) -> Vec<f32> fails { galoa.host.Bad } {
+    let (at, kind) = g.raw(b, k, n)?
+    let o = galoa.engine.voice.zeros(n)
+    if kind == 0 { for i in 0..n { o[i] = galoa.engine.voice.real(b, at + i * 4) } } else if kind == 1 { for i in 0..n { o[i] = galoa.engine.voice.half(b, at + i * 2) } } else if kind == 30 { for i in 0..n { o[i] = std.f32.from_bits((b[at + i * 2].to_u32() | b[at + i * 2 + 1].to_u32() << 8) << 16) } } else {
+        for c in 0..n / 32 {
+            let q = at + c * 34
+            let s = galoa.engine.voice.half(b, q)
+            for i in 0..32u64 { o[c * 32 + i] = galoa.engine.voice.signed(b[q + 2 + i]).to_f32() * s }
+        }
+    }
+    o
+}
+fn Gguf.mat(g: Gguf, b: [u8], k: str, n: u64, w: u64) -> galoa.engine.voice.Mat fails { galoa.host.Bad } {
+    let v = g.vec(b, k, n * w)?
+    let none: Vec<f32> = []
+    galoa.engine.voice.small(n, w, none, { o, i => v[o * w + i] })
+}
+struct Q8 { n: u64, w: u64, at: u64 }
+const ROWS: u64 = 32
+fn Gguf.q8(g: Gguf, b: [u8], k: str, n: u64, w: u64) -> Q8 fails { galoa.host.Bad } {
+    let (at, kind) = g.raw(b, k, n * w)?
+    if kind != 8 || w % 32 != 0 { fail galoa.host.bad("voice file: $k is not 8-bit") }
+    Q8 { n, w, at }
+}
+fn dot8(x: [i16], from: u64, sx: [f32], s0: u64, b: [u8], at: u64, g: u64) -> f32 {
+    let a = std.simd.f32x8.splat(0.0)
+    for c in 0..g {
+        let q = at + c * 34
+        let p = from + c * 32
+        let u = std.simd.i16x16.madd(std.simd.i16x16.load_slice(x, p), std.simd.i16x16.widen_i8(std.simd.i8x16.load(b, q + 2)))
+        let v = std.simd.i16x16.madd(std.simd.i16x16.load_slice(x, p + 16), std.simd.i16x16.widen_i8(std.simd.i8x16.load(b, q + 18)))
+        a = std.simd.f32x8.fma(std.simd.f32x8.splat(sx[s0 + c] * galoa.engine.voice.half(b, q)), std.simd.i32x8.to_f32(std.simd.i32x8.wrapping_add(u, v)), a)
+    }
+    std.simd.f32x8.reduce_add(a)
+}
+fn Q8.mul(z: Q8, b: [u8], x: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
+    let (n, w, g) = (z.n, z.w, z.w / 32)
+    let m = x.len() / w
+    let qx: Vec<i16> = std.Vec.filled(m * w, 0i16)
+    let sx = galoa.engine.voice.zeros(m * g)
+    for c in 0..m * g {
+        let top = 0.0f32
+        for i in c * 32..c * 32 + 32 { if x[i].abs() > top { top = x[i].abs() } }
+        if top == 0.0 { continue }
+        sx[c] = top / 32767.0
+        let k = 32767.0 / top
+        for i in c * 32..c * 32 + 32 {
+            let r = x[i] * k
+            qx[i] = (if r < 0.0 { r - 0.5 } else { r + 0.5 }).to_i32().to_i16()
+        }
+    }
+    let t = galoa.engine.voice.zeros(m * n)
+    if m * n * w > 60000 { std.tasks.par_for_chunks_mut(mut t, ROWS * m, { j, mut o => for r in 0..o.len() / m { for i in 0..m { o[r * m + i] = dot8(qx, i * w, sx, i * g, b, z.at + (j * ROWS + r) * g * 34, g) } } }) } else { for r in 0..n { for i in 0..m { t[r * m + i] = dot8(qx, i * w, sx, i * g, b, z.at + r * g * 34, g) } } }
+    if m == 1 { return t }
+    let y = galoa.engine.voice.zeros(m * n)
+    for i in 0..m { for r in 0..n { y[i * n + r] = t[r * m + i] } }
+    y
+}
+fn half_row(b: [u8], at: u64, i: u64, mut o: [f32]) {
+    let k: u64 = 0
+    while k < H {
+        std.simd.f32x8.store_slice(std.simd.f16x8.to_f32(std.simd.f16x8.load(b, at + (i * H + k) * 2)), mut o, k)
+        k += 8
+    }
+}
+fn half_heads(b: [u8], at: u64, v: [f32]) -> Vec<f32> {
+    let o = galoa.engine.voice.zeros(CODES)
+    for i in 0..CODES {
+        let x = std.simd.f32x8.splat(0.0)
+        let y = std.simd.f32x8.splat(0.0)
+        let k: u64 = 0
+        let q = at + i * H * 2
+        while k < H {
+            x = std.simd.f32x8.fma(std.simd.f16x8.to_f32(std.simd.f16x8.load(b, q + k * 2)), std.simd.f32x8.load_slice(v, k), x)
+            y = std.simd.f32x8.fma(std.simd.f16x8.to_f32(std.simd.f16x8.load(b, q + k * 2 + 16)), std.simd.f32x8.load_slice(v, k + 8), y)
+            k += 16
+        }
+        o[i] = std.simd.f32x8.reduce_add(x + y)
+    }
+    o
+}
+fn rms(mut x: [f32], g: [f32]) {
+    let n = g.len()
+    for r in 0..x.len() / n {
+        let k = 1.0 / (galoa.engine.voice.dot(x[r * n..(r + 1) * n], x[r * n..(r + 1) * n]) / n.to_f32() + 0.000001).sqrt()
+        for i in 0..n { x[r * n + i] = x[r * n + i] * k * g[i] }
+    }
+}
+fn level(mut x: [f32], g: [f32], b: [f32]) {
+    let n = g.len()
+    for r in 0..x.len() / n {
+        let (mid, v) = (0.0f32, 0.0f32)
+        for i in r * n..(r + 1) * n { mid += x[i] }
+        mid = mid / n.to_f32()
+        for i in r * n..(r + 1) * n { v += (x[i] - mid) * (x[i] - mid) }
+        let k = 1.0 / (v / n.to_f32() + 0.00001).sqrt()
+        for i in 0..n { x[r * n + i] = (x[r * n + i] - mid) * k * g[i] + b[i] }
+    }
+}
+fn gelu(mut x: [f32]) {
+    for i in 0..x.len() {
+        let a = x[i].abs()
+        let z = a * 0.70710677
+        let t = 1.0 / (1.0 + 0.3275911 * z)
+        let e = 1.0 - t * (0.2548296 + t * (-0.28449672 + t * (1.4214138 + t * (-1.4531521 + t * 1.0614054)))) * galoa.engine.voice.exp(-z * z)
+        x[i] = 0.5 * (x[i] + a * e)
+    }
+}
+struct Past { k: Vec<Vec<f32>> = [], v: Vec<Vec<f32>> = [] }
+fn Past.push(mut p: Past, head: u64, k: [f32], v: [f32]) {
+    while p.k.len() <= head {
+        p.k.push([])
+        p.v.push([])
+    }
+    galoa.engine.voice.more(mut p.k[head], k)
+    galoa.engine.voice.more(mut p.v[head], v)
+}
+fn tail(x: Vec<f32>, n: u64) -> Vec<f32> { x[x.len() - n..].to_vec() }
+fn Past.trim(mut p: Past, d: u64, keep: u64) {
+    for h in 0..p.k.len() {
+        if p.k[h].len() / d <= keep * 5 / 4 { continue }
+        p.k[h] = tail(p.k[h], keep * d)
+        p.v[h] = tail(p.v[h], keep * d)
+    }
+}
+fn lone(q: [f32], w: u64, d: u64, h: u64, k: [f32], v: [f32], window: u64, mut y: [f32]) {
+    let t = q.len() / w
+    let all = k.len() / d
+    let s = 1.0 / d.to_f32().sqrt()
+    let a = galoa.engine.voice.zeros(all)
+    for i in 0..t {
+        let end = all - t + i + 1
+        let from = end.saturating_sub(window)
+        let at = i * w + h * d
+        for c in from..end { a[c] = galoa.engine.voice.dot(q[at..at + d], k[c * d..(c + 1) * d]) * s }
+        galoa.engine.voice.softmax(mut a[from..end])
+        for c in from..end { galoa.engine.voice.axpy(mut y[i * d..(i + 1) * d], a[c], v[c * d..(c + 1) * d]) }
+    }
+}
+fn attend(q: [f32], heads: u64, d: u64, past: Past, window: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    let w = heads * d
+    let share = heads / past.k.len()
+    let t = q.len() / w
+    let z = galoa.engine.voice.zeros(q.len())
+    if t * (past.k[0].len() / d) * w > 60000 { std.tasks.par_for_chunks_mut(mut z, t * d, { h, mut y => lone(q, w, d, h, past.k[h / share], past.v[h / share], window, mut y) }) } else { for h in 0..heads { lone(q, w, d, h, past.k[h / share], past.v[h / share], window, mut z[h * t * d..(h + 1) * t * d]) } }
+    if t == 1 { return z }
+    let y = galoa.engine.voice.zeros(q.len())
+    for h in 0..heads { for i in 0..t { galoa.engine.voice.put(mut y[i * w + h * d..i * w + (h + 1) * d], z[(h * t + i) * d..(h * t + i + 1) * d]) } }
+    y
+}
+fn turn(mut x: [f32], d: u64, heads: u64, at: u64, pairs: bool) {
+    let f: Vec<f64> = []
+    for i in 0..d / 2 { f.push(10000.0f64.pow((-2.0 * i.to_f32() / d.to_f32()).to_f64()).to_f32().to_f64()) }
+    let (s, c) = (galoa.engine.voice.zeros(d / 2), galoa.engine.voice.zeros(d / 2))
+    for t in 0..x.len() / (d * heads) {
+        for i in 0..d / 2 {
+            let r = ((at + t).to_f64() * f[i]).to_f32().to_f64().sin_cos()
+            s[i] = r.0.to_f32()
+            c[i] = r.1.to_f32()
+        }
+        for h in 0..heads {
+            let o = (t * heads + h) * d
+            for i in 0..d / 2 {
+                let (p, q) = if pairs { (o + 2 * i, o + 2 * i + 1) } else { (o + i, o + i + d / 2) }
+                let (a, b) = (x[p], x[q])
+                x[p] = a * c[i] - b * s[i]
+                x[q] = a * s[i] + b * c[i]
+            }
+        }
+    }
+}
+struct Gate { gate: Q8, up: Q8, down: Q8 }
+fn Gate.run(g: Gate, b: [u8], x: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
+    let a = g.gate.mul(b, x)
+    let u = g.up.mul(b, x)
+    galoa.engine.voice.silu(mut a)
+    for i in 0..a.len() { a[i] = a[i] * u[i] }
+    g.down.mul(b, a)
+}
+struct Layer { n1: Vec<f32>, n2: Vec<f32>, q: Q8, k: Q8, v: Q8, o: Q8, qn: Vec<f32>, kn: Vec<f32>, ff: Gate }
+struct Small { n1: Vec<f32>, n2: Vec<f32>, qkv: Q8, o: Q8, qn: Vec<f32>, kn: Vec<f32>, ff: Gate }
+pub struct Voice { anchor: Vec<f32>, codes: Vec<u16> }
+pub struct Tts { layers: Vec<Layer>, norm: Vec<f32>, small: Small, slot: Vec<f32>, small_norm: Vec<f32>, text: Vec<f32>, audio: Vec<u64>, xw: Vec<f32>, xb: Vec<f32>, xg: Vec<f32>, xo: Vec<f32>, codec: Codec }
+@derive(Copy) pub struct Pick { pub heat: f32 = 0.8, pub seed: u64 = 1 }
+
+pub fn load(b: [u8]) -> Tts fails { galoa.host.Bad } {
+    let g = open(b)?
+    let m = "model_weights/"
+    let layers: Vec<Layer> = []
+    for i in 0..12u64 {
+        let k = "${m}semantic_backbone.layers.$i."
+        layers.push(Layer {
+            n1: g.vec(b, "${k}input_layernorm.weight", H)?, n2: g.vec(b, "${k}post_attention_layernorm.weight", H)?
+            q: g.q8(b, "${k}self_attn.q_proj.weight", H, H)?, k: g.q8(b, "${k}self_attn.k_proj.weight", 256, H)?, v: g.q8(b, "${k}self_attn.v_proj.weight", 256, H)?, o: g.q8(b, "${k}self_attn.o_proj.weight", H, H)?
+            qn: g.vec(b, "${k}self_attn.q_norm.weight", 64)?, kn: g.vec(b, "${k}self_attn.k_norm.weight", 64)?
+            ff: Gate { gate: g.q8(b, "${k}mlp.gate_proj.weight", 3072, H)?, up: g.q8(b, "${k}mlp.up_proj.weight", 3072, H)?, down: g.q8(b, "${k}mlp.down_proj.weight", H, 3072)? }
+        })
+    }
+    let k = "${m}acoustic_decoder.layers.0."
+    let small = Small {
+        n1: g.vec(b, "${k}norm1.weight", H)?, n2: g.vec(b, "${k}norm2.weight", H)?, qkv: g.q8(b, "${k}attn.qkv.weight", 3 * H, H)?, o: g.q8(b, "${k}attn.o_proj.weight", H, H)?
+        qn: g.vec(b, "${k}attn.q_norm.weight", 96)?, kn: g.vec(b, "${k}attn.k_norm.weight", 96)?
+        ff: Gate { gate: g.q8(b, "${k}ff_gate.weight", 2048, H)?, up: g.q8(b, "${k}ff_up.weight", 2048, H)?, down: g.q8(b, "${k}ff_down.weight", H, 2048)? }
+    }
+    let audio: Vec<u64> = []
+    for i in 0..Q {
+        let k = "${m}audio_embeddings.$i.weight"
+        let (at, kind) = g.raw(b, k, CODES * H)?
+        if kind != 1 { fail galoa.host.bad("voice file: $k is not 16-bit") }
+        audio.push(at)
+    }
+    Tts {
+        layers, small, audio, norm: g.vec(b, "${m}semantic_backbone.norm.weight", H)?, slot: g.vec(b, "${m}acoustic_decoder.slot_pos_emb.weight", 17 * H)?, small_norm: g.vec(b, "${m}acoustic_decoder.norm.weight", H)?
+        text: g.vec(b, "${m}text_embeddings.weight", 419 * H)?, xw: g.vec(b, "${m}xvec_proj.0.weight", H * 192)?, xb: g.vec(b, "${m}xvec_proj.0.bias", H)?, xg: g.vec(b, "${m}xvec_proj.1.weight", H)?, xo: g.vec(b, "${m}xvec_proj.1.bias", H)?
+        codec: codec(g, b)?
+    }
+}
+pub fn Tts.voice(t: Tts, who: [f32], codes: Vec<u16>) -> Voice {
+    let a = galoa.engine.voice.zeros(H)
+    for i in 0..H { a[i] = galoa.engine.voice.dot(t.xw[i * 192..(i + 1) * 192], who) + t.xb[i] }
+    level(mut a, t.xg, t.xo)
+    Voice { anchor: a, codes: codes.clone() }
+}
+fn Tts.row(t: Tts, b: [u8], text: u64, codes: [u16], anchor: [f32]) -> Vec<f32> {
+    let x = t.text[text * H..(text + 1) * H].to_vec()
+    let r = galoa.engine.voice.zeros(H)
+    for i in 0..codes.len() {
+        half_row(b, t.audio[i], codes[i].to_u64(), mut r)
+        galoa.engine.voice.add(mut x, r)
+    }
+    galoa.engine.voice.add(mut x, anchor)
+    x
+}
+fn Tts.step(t: Tts, b: [u8], x0: Vec<f32>, mut past: Vec<Past>, at: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    let x = x0.clone()
+    for i in 0..t.layers.len() {
+        let l = t.layers[i]
+        let a = x.clone()
+        rms(mut a, l.n1)
+        let q = l.q.mul(b, a)
+        let k = l.k.mul(b, a)
+        let v = l.v.mul(b, a)
+        rms(mut q, l.qn)
+        rms(mut k, l.kn)
+        turn(mut q, 64, 12, at, false)
+        turn(mut k, 64, 4, at, false)
+        for r in 0..k.len() / 256 { for h in 0..4u64 { past[i].push(h, k[r * 256 + h * 64..r * 256 + (h + 1) * 64], v[r * 256 + h * 64..r * 256 + (h + 1) * 64]) } }
+        let y = l.o.mul(b, attend(q, 12, 64, past[i], 1000000000))
+        galoa.engine.voice.add(mut x, y)
+        a = x.clone()
+        rms(mut a, l.n2)
+        let f = l.ff.run(b, a)
+        galoa.engine.voice.add(mut x, f)
+    }
+    let h = tail(x, H)
+    rms(mut h, t.norm)
+    h
+}
+fn Tts.inner(t: Tts, b: [u8], x0: Vec<f32>, mut p: Past, at: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    let l = t.small
+    let x = x0.clone()
+    galoa.engine.voice.add(mut x, t.slot[at * H..])
+    let a = x.clone()
+    rms(mut a, l.n1)
+    let y = l.qkv.mul(b, a)
+    let q: Vec<f32> = []
+    for r in 0..y.len() / (3 * H) {
+        let o = r * 3 * H
+        galoa.engine.voice.more(mut q, y[o..o + H])
+        let k = y[o + H..o + 2 * H].to_vec()
+        rms(mut k, l.kn)
+        for h in 0..8u64 { p.push(h, k[h * 96..(h + 1) * 96], y[o + 2 * H + h * 96..o + 2 * H + (h + 1) * 96]) }
+    }
+    rms(mut q, l.qn)
+    let z = l.o.mul(b, attend(q, 8, 96, p, 1000000000))
+    galoa.engine.voice.add(mut x, z)
+    a = x.clone()
+    rms(mut a, l.n2)
+    let f = l.ff.run(b, a)
+    galoa.engine.voice.add(mut x, f)
+    rms(mut x, t.small_norm)
+    x
+}
+pub fn Tts.speak(t: Tts, b: [u8], ids: Vec<u16>, voice: Voice, cap: u64, pick: Pick, play: |[f32]| -> bool) -> u64 needs { std.tasks.Tasks } {
+    let x: Vec<f32> = []
+    let none: Vec<u16> = []
+    let all: Vec<u16> = [16, 3]
+    all.append_cloned(ids)
+    all.push(4)
+    for id in all { x.append_cloned(t.row(b, id.to_u64(), none, voice.anchor)) }
+    for c in 0..voice.codes.len() / Q { x.append_cloned(t.row(b, REF, voice.codes[c * Q..(c + 1) * Q], voice.anchor)) }
+    let past: Vec<Past> = []
+    for _ in 0..12u64 { past.push(Past {}) }
+    let at = x.len() / H
+    let h = t.step(b, x, mut past, 0)
+    let old: Vec<Vec<u16>> = []
+    for _ in 0..Q { old.push([]) }
+    let dice = pick.seed | 1
+    let wave = t.codec.start()
+    let (made, sent) = (0u64, 0u64)
+    let out: Vec<u16> = []
+    let r = galoa.engine.voice.zeros(H)
+    while true {
+        let p = Past {}
+        let two = h.clone()
+        galoa.engine.voice.more(mut two, t.text[TALK * H..(TALK + 1) * H])
+        let i2 = t.inner(b, two, mut p, 0)
+        let (top, best) = (0u64, 0.0f32)
+        for i in 0..419u64 {
+            let y = galoa.engine.voice.dot(t.text[i * H..(i + 1) * H], i2[0..H])
+            if i == 0 || y >= best {
+                top = i
+                best = y
+            }
+        }
+        let v = i2[H..].to_vec()
+        let f: Vec<u16> = []
+        for i in 0..Q {
+            let c = choose(half_heads(b, t.audio[i], v), old[i], pick.heat, mut dice)
+            f.push(c)
+            old[i].push(c)
+            if old[i].len() > 64 { let _ = try old[i].remove(0) }
+            if i + 1 < Q {
+                half_row(b, t.audio[i], c.to_u64(), mut r)
+                v = t.inner(b, r, mut p, i + 2)
+            }
+        }
+        out.append_cloned(f)
+        made += 1
+        let end = top == STOP || made >= cap
+        if end || made - sent >= (if sent < 12 { 4u64 } else { 8u64 }) {
+            if !play(t.codec.wave(out[sent * Q..], mut wave)) || end { return made }
+            sent = made
+        }
+        h = t.step(b, t.row(b, TALK, f, voice.anchor), mut past, at)
+        at += 1
+    }
+    made
+}
+@overflow(wrap)
+fn roll(mut dice: u64) -> f32 {
+    dice = dice ^ (dice << 13)
+    dice = dice ^ (dice >> 7)
+    dice = dice ^ (dice << 17)
+    (dice >> 40).to_f32() / 16777216.0
+}
+fn choose(y0: Vec<f32>, old: Vec<u16>, heat: f32, mut dice: u64) -> u16 {
+    let y = y0.clone()
+    for i in 0..old.len() {
+        let again = false
+        for j in 0..i { if old[j] == old[i] { again = true } }
+        if again { continue }
+        let c = old[i].to_u64()
+        y[c] = if y[c] < 0.0 { y[c] * 1.2 } else { y[c] / 1.2 }
+    }
+    let l: Vec<u64> = []
+    for i in 0..y.len() {
+        if l.len() == 25 && y[i] <= y[l[24]] { continue }
+        let k = l.len()
+        while k > 0 && y[l[k - 1]] < y[i] { k -= 1 }
+        let _ = try l.insert(k, i)
+        l.truncate(25)
+    }
+    if heat <= 0.0 { return l[0].to_u16() }
+    let p: Vec<f32> = []
+    for c in l { p.push(y[c] / heat) }
+    galoa.engine.voice.softmax(mut p)
+    let (sum, n) = (0.0f32, 0u64)
+    while n < p.len() && sum < 0.95 {
+        sum += p[n]
+        n += 1
+    }
+    let r = roll(mut dice) * sum
+    for i in 0..n {
+        r -= p[i]
+        if r < 0.0 { return l[i].to_u16() }
+    }
+    l[0].to_u16()
+}
+
+const D: u64 = 256
+struct Block { g1: Vec<f32>, b1: Vec<f32>, g2: Vec<f32>, b2: Vec<f32>, s1: Vec<f32>, s2: Vec<f32>, qkv: galoa.engine.voice.Mat, o: galoa.engine.voice.Mat, up: galoa.engine.voice.Mat, down: galoa.engine.voice.Mat }
+struct Stage { patch: u64, window: u64, input: galoa.engine.voice.Mat, output: galoa.engine.voice.Mat, blocks: Vec<Block> }
+struct Codec { books: Vec<(Vec<f32>, galoa.engine.voice.Mat)>, bias: Vec<f32>, out: galoa.engine.voice.Mat, stages: Vec<Stage> }
+struct Wave { past: Vec<Vec<Past>>, at: u64 }
+fn aimed(g: Gguf, b: [u8], k: str, n: u64, w: u64) -> galoa.engine.voice.Mat fails { galoa.host.Bad } {
+    let s = g.vec(b, "$k.parametrizations.weight.original0", n)?
+    let v = g.vec(b, "$k.parametrizations.weight.original1", n * w)?
+    let c = g.vec(b, "$k.bias", n)?
+    for i in 0..n { s[i] = s[i] / galoa.engine.voice.dot(v[i * w..(i + 1) * w], v[i * w..(i + 1) * w]).sqrt() }
+    galoa.engine.voice.mat(n, w, c, { o, i => v[o * w + i] * s[o] })
+}
+fn codec(g: Gguf, b: [u8]) -> Codec fails { galoa.host.Bad } {
+    let m = "speech_tokenizer_weights/"
+    let books: Vec<(Vec<f32>, galoa.engine.voice.Mat)> = []
+    let bias = galoa.engine.voice.zeros(512)
+    for i in 0..Q {
+        let k = "${m}quantizer.quantizers.$i."
+        let o = aimed(g, b, "${k}out_proj", 512, 8)?
+        galoa.engine.voice.add(mut bias, o.b)
+        o.b.clear()
+        books.push((g.vec(b, "${k}codebook.weight", CODES * 8)?, o))
+    }
+    let stages: Vec<Stage> = []
+    let plan: Vec<(u64, u64, u64, u64, u64, u64)> = [(1, 4, 192, 768, 4, 500), (3, 2, 384, 768, 2, 800), (5, 2, 384, 768, 2, 1200), (7, 2, 384, 240, 4, 1600)]
+    for (i, patch, from, to, n, window) in plan {
+        let k = "${m}decoder.$i."
+        let blocks: Vec<Block> = []
+        for j in 0..n {
+            let k = "${m}decoder.$i.transformer.layers.$j."
+            blocks.push(Block {
+                g1: g.vec(b, "${k}norm1.weight", D)?, b1: g.vec(b, "${k}norm1.bias", D)?, g2: g.vec(b, "${k}norm2.weight", D)?, b2: g.vec(b, "${k}norm2.bias", D)?
+                s1: g.vec(b, "${k}layer_scale_1.scale", D)?, s2: g.vec(b, "${k}layer_scale_2.scale", D)?
+                qkv: g.mat(b, "${k}self_attn.in_proj.weight", 3 * D, D)?, o: g.mat(b, "${k}self_attn.out_proj.weight", D, D)?, up: g.mat(b, "${k}ffn.0.weight", 4 * D, D)?, down: g.mat(b, "${k}ffn.2.weight", D, 4 * D)?
+            })
+        }
+        stages.push(Stage { patch, window, input: g.mat(b, "${k}input_proj.weight", D, from)?, output: g.mat(b, "${k}output_proj.weight", to, D)?, blocks })
+    }
+    Codec { books, bias, out: aimed(g, b, "${m}quantizer.output_proj", H, 512)?, stages }
+}
+fn Codec.start(c: Codec) -> Wave {
+    let w = Wave { past: [], at: 0 }
+    for s in c.stages {
+        let l: Vec<Past> = []
+        for _ in 0..s.blocks.len() { l.push(Past {}) }
+        w.past.push(l)
+    }
+    w
+}
+fn Block.run(k: Block, mut y: Vec<f32>, t: u64, at: u64, mut p: Past, window: u64) needs { std.tasks.Tasks } {
+    let a = y.clone()
+    level(mut a, k.g1, k.b1)
+    let z = k.qkv.mul(a, t)
+    let (q, c) = (galoa.engine.voice.zeros(t * D), galoa.engine.voice.zeros(t * D))
+    for r in 0..t {
+        galoa.engine.voice.put(mut q[r * D..(r + 1) * D], z[r * 3 * D..r * 3 * D + D])
+        galoa.engine.voice.put(mut c[r * D..(r + 1) * D], z[r * 3 * D + D..r * 3 * D + 2 * D])
+    }
+    turn(mut q, 64, 4, at, true)
+    turn(mut c, 64, 4, at, true)
+    for r in 0..t {
+        let o = (r * 3 + 2) * D
+        for h in 0..4u64 { p.push(h, c[r * D + h * 64..r * D + (h + 1) * 64], z[o + h * 64..o + (h + 1) * 64]) }
+    }
+    let u = k.o.mul(attend(q, 4, 64, p, window), t)
+    p.trim(64, window)
+    for r in 0..t { galoa.engine.voice.madd(mut y[r * D..(r + 1) * D], u[r * D..(r + 1) * D], k.s1) }
+    a = y.clone()
+    level(mut a, k.g2, k.b2)
+    let f = k.up.mul(a, t)
+    gelu(mut f)
+    let e = k.down.mul(f, t)
+    for r in 0..t { galoa.engine.voice.madd(mut y[r * D..(r + 1) * D], e[r * D..(r + 1) * D], k.s2) }
+}
+fn Codec.wave(c: Codec, codes: [u16], mut s: Wave) -> Vec<f32> needs { std.tasks.Tasks } {
+    let n = codes.len() / Q
+    let z: Vec<f32> = []
+    for _ in 0..n { z.append_cloned(c.bias) }
+    for i in 0..Q {
+        let x: Vec<f32> = []
+        for j in 0..n {
+            let q = codes[j * Q + i].to_u64()
+            galoa.engine.voice.more(mut x, c.books[i].0[q * 8..(q + 1) * 8])
+        }
+        let u = c.books[i].1.mul(x, n)
+        galoa.engine.voice.add(mut z, u)
+    }
+    let x = c.out.mul(z, n)
+    let (wide, at) = (H, s.at)
+    s.at += n
+    for g in 0..c.stages.len() {
+        let st = c.stages[g]
+        let d = wide / st.patch
+        let y: Vec<f32> = []
+        for r in 0..x.len() / wide { for h in 0..st.patch { for q in 0..d { y.push(x[r * wide + q * st.patch + h]) } } }
+        let t = y.len() / d
+        at *= st.patch
+        y = st.input.mul(y, t)
+        for j in 0..st.blocks.len() { st.blocks[j].run(mut y, t, at, mut s.past[g][j], st.window) }
+        x = st.output.mul(y, t)
+        wide = st.output.n
+    }
+    let o = galoa.engine.voice.zeros(x.len() / 2)
+    for i in 0..o.len() { o[i] = (x[i * 2] + x[i * 2 + 1]) / 2.0 }
+    o
+}
+pub fn dim(mut x: [f32]) {
+    let n = std.num.min(x.len(), RATE / 100)
+    let from = x.len() - n
+    for i in 0..n { x[from + i] = x[from + i] * (0.5 + 0.5 * (3.141592653589793 * i.to_f64() / n.to_f64()).cos().to_f32()) }
+}

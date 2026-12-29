@@ -4,5 +4,6 @@ Package {
     src: "."
     entry: "galoa.main.main"
     caps: [Clock, Env, Fs, Net, Process, Random, Scheduler, Stdio]
+    ffi: Ffi { symbols: ["@indirect", "memmove", "memcpy", "pipe", "read", "write", "poll", "fcntl", "setlocale", "dlopen", "dlsym", "galoa_x11_ignore"] }
     deps: [Dep { name: "porism", source: .Path { path: "../porism" }, caps: [Clock, Env, Fs, Scheduler, Stdio] }]
 }

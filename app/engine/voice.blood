@@ -1,0 +1,827 @@
+namespace galoa.engine.voice
+
+pub const RATE: u64 = 16000
+pub const MAX_T: u64 = 1100
+const NR: u64 = 16
+pub const DD: u64 = 512
+
+pub fn zeros(n: u64) -> Vec<f32> { std.Vec.filled(n, 0.0f32) }
+@inline @overflow(wrap)
+pub fn exp(x: f32) -> f32 {
+    let t0 = x * 1.442695f32
+    let t1 = if t0 < -126.0 { -126.0f32 } else { t0 }
+    let t = if t1 > 126.0 { 126.0f32 } else { t1 }
+    let r = t + 12582912.0
+    let f = t - (r - 12582912.0)
+    let p = 1.0 + f * (0.6931472f32 + f * (0.2402265 + f * (0.0555041 + f * (0.0096181 + f * 0.0013334))))
+    p * std.f32.from_bits((r.to_bits() << 23) + 0x3f800000u32)
+}
+@inline pub fn ln1(u: f32) -> f32 {
+    let s = u / (2.0 + u)
+    let z = s * s
+    2.0 * s * (1.0 + z * (0.33333334 + z * (0.2 + z * (0.14285715 + z * (0.11111111 + z / 11.0)))))
+}
+@inline pub fn sigmoid(x: f32) -> f32 { 1.0 / (1.0 + exp(-x)) }
+@inline pub fn tanh(x: f32) -> f32 { 1.0 - 2.0 / (exp(2.0 * x) + 1.0) }
+@inline pub fn soft(y: f32) -> f32 { (if y > 0.0 { y } else { 0.0f32 }) + ln1(exp(-(y.abs()))) }
+pub fn silu(mut x: [f32]) { for i in 0..x.len() { x[i] = x[i] * sigmoid(x[i]) } }
+@derive(Copy, Eq) pub enum Act { Swash, Left, Right }
+pub fn act(a: Act, mut x: [f32]) {
+    match a {
+        .Swash => for i in 0..x.len() { x[i] = 0.25 * soft(4.0 * x[i] - 1.0) - 0.08 * x[i] - 0.07831542 }
+        .Left => for i in 0..x.len() { x[i] = soft(x[i] - 4.0) - 0.08 * x[i] - 0.035 }
+        .Right => for i in 0..x.len() { x[i] = soft(x[i] - 1.0) - 0.08 * x[i] - 0.3132617 }
+    }
+}
+@inline pub fn add(mut x: [f32], y: [f32]) { for i in 0..std.num.min(x.len(), y.len()) { x[i] = x[i] + y[i] } }
+@inline pub fn axpy(mut x: [f32], s: f32, y: [f32]) { for i in 0..std.num.min(x.len(), y.len()) { x[i] = x[i] + s * y[i] } }
+@inline pub fn madd(mut x: [f32], w: [f32], y: [f32]) { for i in 0..std.num.min(x.len(), std.num.min(w.len(), y.len())) { x[i] = x[i] + w[i] * y[i] } }
+@inline pub fn scale(mut x: [f32], s: f32) { for i in 0..x.len() { x[i] = x[i] * s } }
+pub fn dot(x: [f32], y: [f32]) -> f32 {
+    let a = std.simd.f32x8.splat(0.0)
+    let b = std.simd.f32x8.splat(0.0)
+    let n = std.num.min(x.len(), y.len())
+    let i: u64 = 0
+    while i + 16 <= n {
+        a = std.simd.f32x8.fma(std.simd.f32x8.load_slice(x, i), std.simd.f32x8.load_slice(y, i), a)
+        b = std.simd.f32x8.fma(std.simd.f32x8.load_slice(x, i + 8), std.simd.f32x8.load_slice(y, i + 8), b)
+        i += 16
+    }
+    let s = std.simd.f32x8.reduce_add(a + b)
+    while i < n {
+        s += x[i] * y[i]
+        i += 1
+    }
+    s
+}
+pub fn softmax(mut x: [f32]) {
+    if x.len() == 0 { return }
+    let m = x[0]
+    for i in 0..x.len() { if x[i] > m { m = x[i] } }
+    for i in 0..x.len() { x[i] = exp(x[i] - m) }
+    let s = std.simd.f32x8.splat(0.0)
+    let i: u64 = 0
+    while i + 8 <= x.len() {
+        s = s + std.simd.f32x8.load_slice(x, i)
+        i += 8
+    }
+    let t = std.simd.f32x8.reduce_add(s)
+    while i < x.len() {
+        t += x[i]
+        i += 1
+    }
+    scale(mut x, 1.0 / t)
+}
+pub fn more(mut v: Vec<f32>, x: [f32]) {
+    v.append_copy(x.to_vec())
+}
+pub fn put(mut to: [f32], from_: [f32]) { let _ = std.slice.copy_from(mut to, from_) }
+
+pub struct Mat { pub n: u64, pub k: u64, w: Vec<f32> = [], h: Vec<f16> = [], code: Vec<u8> = [], scale: Vec<f32> = [], group: u64 = 1, pub b: Vec<f32> = [] }
+pub fn mat(n: u64, k: u64, b: Vec<f32>, f: |u64, u64| -> f32) -> Mat {
+    let w = zeros((n + 15) / 16 * 16 * k)
+    for j in 0..(n + 15) / 16 {
+        let c = std.num.min(16u64, n - j * 16)
+        let at = j * 16 * k
+        for q in 0..k { for o in 0..c { w[at + q * 16 + o] = f(j * 16 + o, q) } }
+    }
+    Mat { n, k, w, b: b.clone() }
+}
+pub fn small(n: u64, k: u64, b: Vec<f32>, f: |u64, u64| -> f32) -> Mat {
+    let h: Vec<f16> = std.Vec.filled((n + 15) / 16 * 16 * k, std.f16.from_bits(0))
+    for j in 0..(n + 15) / 16 {
+        let c = std.num.min(16u64, n - j * 16)
+        let at = j * 16 * k
+        for q in 0..k { for o in 0..c { h[at + q * 16 + o] = f(j * 16 + o, q).to_f16() } }
+    }
+    Mat { n, k, h, b: b.clone() }
+}
+pub fn unhalf(h: [f16], mut o: [f32]) {
+    let i: u64 = 0
+    while i + 8 <= h.len() {
+        std.simd.f32x8.store_slice(std.simd.f16x8.to_f32(std.simd.f16x8.load_slice(h, i)), mut o, i)
+        i += 8
+    }
+}
+fn widen(code: [u8], scale: [f32], group: u64, mut out: [f32]) {
+    let k = code.len() / 8
+    for q in 0..k {
+        let s = q / group * 16
+        for i in 0..8u64 {
+            let c = code[q * 8 + i].to_i32()
+            out[q * 16 + i] = ((c & 15) - 8).to_f32() * scale[s + i]
+            out[q * 16 + i + 8] = ((c >> 4) - 8).to_f32() * scale[s + i + 8]
+        }
+    }
+}
+fn six(x: [f32], at: u64, k: u64, w: [f32], b: [f32; 16], mut o: [f32], to: u64) {
+    let b0 = std.simd.f32x8.load_slice(b, 0)
+    let b1 = std.simd.f32x8.load_slice(b, 8)
+    let (a0, a1, c0, c1, d0, d1) = (b0, b1, b0, b1, b0, b1)
+    let (e0, e1, f0, f1, g0, g1) = (b0, b1, b0, b1, b0, b1)
+    let r0 = x[at..at + k]
+    let r1 = x[at + k..at + 2 * k]
+    let r2 = x[at + 2 * k..at + 3 * k]
+    let r3 = x[at + 3 * k..at + 4 * k]
+    let r4 = x[at + 4 * k..at + 5 * k]
+    let r5 = x[at + 5 * k..at + 6 * k]
+    for q in 0..k {
+        let u = std.simd.f32x8.load_slice(w, q * 16)
+        let v = std.simd.f32x8.load_slice(w, q * 16 + 8)
+        let y0 = std.simd.f32x8.splat(r0[q])
+        a0 = std.simd.f32x8.fma(y0, u, a0)
+        a1 = std.simd.f32x8.fma(y0, v, a1)
+        let y1 = std.simd.f32x8.splat(r1[q])
+        c0 = std.simd.f32x8.fma(y1, u, c0)
+        c1 = std.simd.f32x8.fma(y1, v, c1)
+        let y2 = std.simd.f32x8.splat(r2[q])
+        d0 = std.simd.f32x8.fma(y2, u, d0)
+        d1 = std.simd.f32x8.fma(y2, v, d1)
+        let y3 = std.simd.f32x8.splat(r3[q])
+        e0 = std.simd.f32x8.fma(y3, u, e0)
+        e1 = std.simd.f32x8.fma(y3, v, e1)
+        let y4 = std.simd.f32x8.splat(r4[q])
+        f0 = std.simd.f32x8.fma(y4, u, f0)
+        f1 = std.simd.f32x8.fma(y4, v, f1)
+        let y5 = std.simd.f32x8.splat(r5[q])
+        g0 = std.simd.f32x8.fma(y5, u, g0)
+        g1 = std.simd.f32x8.fma(y5, v, g1)
+    }
+    std.simd.f32x8.store_slice(a0, mut o, to)
+    std.simd.f32x8.store_slice(a1, mut o, to + 8)
+    std.simd.f32x8.store_slice(c0, mut o, to + 16)
+    std.simd.f32x8.store_slice(c1, mut o, to + 24)
+    std.simd.f32x8.store_slice(d0, mut o, to + 32)
+    std.simd.f32x8.store_slice(d1, mut o, to + 40)
+    std.simd.f32x8.store_slice(e0, mut o, to + 48)
+    std.simd.f32x8.store_slice(e1, mut o, to + 56)
+    std.simd.f32x8.store_slice(f0, mut o, to + 64)
+    std.simd.f32x8.store_slice(f1, mut o, to + 72)
+    std.simd.f32x8.store_slice(g0, mut o, to + 80)
+    std.simd.f32x8.store_slice(g1, mut o, to + 88)
+}
+fn lone(x: [f32], at: u64, k: u64, w: [f32], b: [f32; 16], mut o: [f32], to: u64) {
+    let a0 = std.simd.f32x8.load_slice(b, 0)
+    let a1 = std.simd.f32x8.load_slice(b, 8)
+    let r = x[at..at + k]
+    for q in 0..k {
+        let y = std.simd.f32x8.splat(r[q])
+        a0 = std.simd.f32x8.fma(y, std.simd.f32x8.load_slice(w, q * 16), a0)
+        a1 = std.simd.f32x8.fma(y, std.simd.f32x8.load_slice(w, q * 16 + 8), a1)
+    }
+    std.simd.f32x8.store_slice(a0, mut o, to)
+    std.simd.f32x8.store_slice(a1, mut o, to + 8)
+}
+fn tiles(x: [f32], m: u64, k: u64, w: [f32], b: [f32; 16], mut o: [f32]) {
+    let i: u64 = 0
+    while i + 6 <= m {
+        six(x, i * k, k, w, b, mut o, i * 16)
+        i += 6
+    }
+    while i < m {
+        lone(x, i * k, k, w, b, mut o, i * 16)
+        i += 1
+    }
+}
+fn Mat.panel(a: Mat, j: u64, x: [f32], m: u64, mut o: [f32]) {
+    let k = a.k
+    let b: [f32; 16] = [0.0; 16]
+    if a.b.len() > 0 { for i in 0..std.num.min(16u64, a.n - j * 16) { b[i] = a.b[j * 16 + i] } }
+    if a.w.len() > 0 { return tiles(x, m, k, a.w[j * 16 * k..(j + 1) * 16 * k], b, mut o) }
+    let t = zeros(16 * k)
+    if a.h.len() > 0 { unhalf(a.h[j * 16 * k..(j + 1) * 16 * k], mut t) } else {
+        let g = k / a.group
+        widen(a.code[j * k * 8..(j + 1) * k * 8], a.scale[j * g * 16..(j + 1) * g * 16], a.group, mut t)
+    }
+    tiles(x, m, k, t, b, mut o)
+}
+pub fn Mat.mul(a: Mat, x: [f32], m: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    let n = a.n
+    if m == 0 { return [] }
+    let p = (n + 15) / 16
+    let t = zeros(p * m * 16)
+    if p > 1 && m * n * a.k > 60000 { std.tasks.par_for_chunks_mut(mut t, m * 16, { j, mut o => a.panel(j, x, m, mut o) }) } else { for j in 0..p { a.panel(j, x, m, mut t[j * m * 16..(j + 1) * m * 16]) } }
+    if p == 1 && n == 16 { return t }
+    let y = zeros(m * n)
+    for j in 0..p {
+        let c = std.num.min(16u64, n - j * 16)
+        for i in 0..m {
+            let (to, at) = (i * n + j * 16, (j * m + i) * 16)
+            if c == 16 {
+                std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(t, at), mut y, to)
+                std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(t, at + 8), mut y, to + 8)
+            } else { for q in 0..c { y[to + q] = t[at + q] } }
+        }
+    }
+    y
+}
+
+pub struct Raw { pub dims: Vec<u64>, wide: u64, bits: u8, group: u64, at: u64, scale: Vec<f32> }
+pub struct Bin { b: Vec<u8>, pub t: std.Map<str, Raw> }
+pub struct Meta { nums: std.Map<str, u64>, texts: std.Map<str, str> }
+fn bad<T>() -> T fails { galoa.host.Bad } { fail galoa.host.bad("BAD_FILE") }
+pub fn real(b: [u8], i: u64) -> f32 { std.f32.from_bits(b[i].to_u32() | b[i + 1].to_u32() << 8 | b[i + 2].to_u32() << 16 | b[i + 3].to_u32() << 24) }
+pub fn half(b: [u8], i: u64) -> f32 { std.f16.from_bits(b[i].to_u16() | b[i + 1].to_u16() << 8).to_f32() }
+pub fn signed(b: u8) -> i32 { if b < 128 { b.to_i32() } else { b.to_i32() - 256 } }
+fn Raw.of(r: Raw, b: [u8], row: u64, c: u64) -> f32 {
+    let i = row * r.wide + c
+    if r.bits == 0 { return real(b, r.at + i * 4) }
+    let q = if r.bits == 8 { signed(b[r.at + i]) } else { (b[r.at + i / 2] >> (i % 2 * 4).to_u8() & 15).to_i32() - 8 }
+    q.to_f32() * r.scale[i / r.group]
+}
+fn Raw.len(r: Raw) -> u64 {
+    let n: u64 = 1
+    for d in r.dims { n *= d }
+    n
+}
+fn Raw.rows(r: Raw) -> u64 { if r.dims.is_empty() { 1 } else { r.dims[0] } }
+pub fn Bin.has(b: Bin, k: str) -> bool { b.t.get_view(k) is .Some(_) }
+pub fn Bin.first(b: Bin, k: str) -> u64 { if b.t.get_view(k) is .Some(r) { r.dims[0] } else { 0 } }
+fn Bin.raw(b: Bin, k: str, n: u64) -> Raw fails { galoa.host.Bad } {
+    if b.t.get_view(k) is .Some(r) { if r.len() == n { return r.to_owned() } }
+    fail galoa.host.bad("speech model has no $k")
+}
+pub fn Bin.vec(b: Bin, k: str, n: u64) -> Vec<f32> fails { galoa.host.Bad } {
+    let r = b.raw(k, n)?
+    let w = n / r.rows()
+    let o = zeros(n)
+    for i in 0..n { o[i] = r.of(b.b, i / w, i % w) }
+    o
+}
+pub fn Bin.row(b: Bin, k: str, at: u64, n: u64) -> Vec<f32> fails { galoa.host.Bad } {
+    let .Some(r) = b.t.get_view(k) else { fail galoa.host.bad("BAD_FILE") }
+    if r.rows() <= at || r.len() != r.rows() * n { fail galoa.host.bad("BAD_FILE") }
+    let o = zeros(n)
+    for i in 0..n { o[i] = r.of(b.b, at, i) }
+    o
+}
+pub fn Bin.one(b: Bin, k: str) -> f32 fails { galoa.host.Bad } { b.vec(k, 1)?[0] }
+pub fn Bin.gate(b: Bin, k: str) -> Mat fails { galoa.host.Bad } {
+    let r = b.raw("decoder.lstm.weight_${k}_l0", 4 * DD * DD)?
+    small(4 * DD, DD, b.vec("decoder.lstm.bias_${k}_l0", 4 * DD)?, { o, i => r.of(b.b, o, i) })
+}
+pub fn Bin.mat_by(b: Bin, k: str, n: u64, w: u64, bias: bool, perm: |u64| -> u64) -> Mat fails { galoa.host.Bad } {
+    let r = b.raw("$k.weight", n * w)?
+    let c: Vec<f32> = []
+    if bias { c = b.vec("$k.bias", n)? }
+    small(n, w, c, { o, i => r.of(b.b, o, perm(i)) })
+}
+pub fn Bin.mat(b: Bin, k: str, n: u64, w: u64) -> Mat fails { galoa.host.Bad } {
+    let r = b.raw("$k.weight", n * w)?
+    if r.bits != 4 || w % r.group != 0 || n % 16 != 0 { return b.mat_by(k, n, w, true, { i => i })? }
+    let c = b.vec("$k.bias", n)?
+    let code: Vec<u8> = std.Vec.filled(n * w / 2, 0u8)
+    for j in 0..n / 16 {
+        for o in 0..16u64 {
+            let s: u8 = if o < 8 { 0 } else { 4 }
+            let from = r.at + (j * 16 + o) * w / 2
+            let to = j * w * 8 + o % 8
+            for q in 0..w / 2 {
+                let v = b.b[from + q]
+                code[to + q * 16] = code[to + q * 16] | (v & 15) << s
+                code[to + q * 16 + 8] = code[to + q * 16 + 8] | (v >> 4) << s
+            }
+        }
+    }
+    let g = w / r.group
+    let scale = zeros(n * g)
+    for i in 0..r.scale.len() { scale[(i / g / 16 * g + i % g) * 16 + i / g % 16] = r.scale[i] }
+    Mat { n, k: w, code, scale, group: r.group, b: c }
+}
+struct Src { at: u64 }
+fn Src.take(mut s: Src, b: [u8], n: u64) -> u64 fails { galoa.host.Bad } {
+    if n > b.len() - s.at { fail galoa.host.bad("BAD_FILE") }
+    let a = s.at
+    s.at += n
+    a
+}
+fn Src.byte(mut s: Src, b: [u8]) -> u8 fails { galoa.host.Bad } { b[s.take(b, 1)?] }
+fn Src.word(mut s: Src, b: [u8]) -> u64 fails { galoa.host.Bad } {
+    let i = s.take(b, 4)?
+    b[i].to_u64() | b[i + 1].to_u64() << 8 | b[i + 2].to_u64() << 16 | b[i + 3].to_u64() << 24
+}
+fn Src.text(mut s: Src, b: [u8]) -> str fails { galoa.host.Bad } {
+    let i = s.take(b, 2)?
+    let n = b[i].to_u64() | b[i + 1].to_u64() << 8
+    let j = s.take(b, n)?
+    std.text.from_utf8_lossy(b[j..j + n])
+}
+fn Src.align(mut s: Src, b: [u8]) fails { galoa.host.Bad } { let _ = s.take(b, (4 - s.at % 4) % 4)? }
+pub fn Meta.num(m: Meta, k: str) -> u64 { m.nums.get(k) ?? 0 }
+pub fn Meta.text(m: Meta, k: str) -> str { m.texts.get(k) ?? "" }
+fn read(path: str) -> (Bin, Meta, Vec<str>) needs { std.sys.Fs } fails { galoa.host.Bad } {
+    let b: Vec<u8> = std.sys.Fs.read(path) catch { _ => fail galoa.host.bad("BAD_FILE") }
+    let s = Src { at: 0 }
+    let i = s.take(b, 4)?
+    if b[i] != 'T' || b[i + 1] != 'Z' || b[i + 2] != 'F' || b[i + 3] < '3' || b[i + 3] > '7' { fail galoa.host.bad("BAD_FILE") }
+    let m = Meta { nums: std.Map.new(), texts: std.Map.new() }
+    for _ in 0..s.word(b)? {
+        let k = s.text(b)?
+        m.nums.insert(k, s.word(b)?)
+    }
+    for _ in 0..s.word(b)? {
+        let k = s.text(b)?
+        m.texts.insert(k, s.text(b)?)
+    }
+    let t: std.Map<str, Raw> = std.Map.new()
+    for _ in 0..s.word(b)? {
+        let name = s.text(b)?
+        let int = s.byte(b)? == 1
+        let nd = s.byte(b)?
+        let dims: Vec<u64> = []
+        let len: u64 = 1
+        for _ in 0..nd {
+            let d = s.word(b)?
+            dims.push(d)
+            if d == 0 || len * d >= 268435456 { fail galoa.host.bad("BAD_FILE") }
+            len *= d
+        }
+        let rows: u64 = if dims.is_empty() { 1 } else { dims[0] }
+        let w = len / rows
+        let r = Raw { dims, wide: w, bits: 0, group: 1, at: 0, scale: [] }
+        if int {
+            r.bits = s.byte(b)?
+            r.group = s.word(b)?
+            let short = s.byte(b)? == 1
+            if !(r.bits == 4 || r.bits == 8) || r.group == 0 || r.group > 1048576 { fail galoa.host.bad("BAD_FILE") }
+            s.align(b)?
+            r.wide = (w + r.group - 1) / r.group * r.group
+            let n = rows * r.wide
+            r.at = s.take(b, n * r.bits.to_u64() / 8)?
+            s.align(b)?
+            let c = n / r.group
+            let from = s.take(b, c * if short { 2 } else { 4 })?
+            r.scale = zeros(c)
+            for i in 0..c { r.scale[i] = if short { half(b, from + i * 2) } else { real(b, from + i * 4) } }
+        } else {
+            s.align(b)?
+            r.at = s.take(b, len * 4)?
+        }
+        t.insert(name, r)
+    }
+    let pieces: Vec<str> = []
+    for _ in 0..s.word(b)? { pieces.push(s.text(b)?) }
+    (Bin { b, t }, m, pieces)
+}
+
+const MEL: u64 = 80
+struct Bank { at: u64, w: Vec<f32> }
+struct Ears { win: Vec<f32>, mel: Vec<Bank>, turn: Vec<(f32, f32)> }
+fn hz(f: f64) -> f64 { 1127.0 * (1.0 + f / 700.0).ln() }
+fn ears() -> Ears {
+    let pi: f64 = 3.141592653589793
+    let lo = hz(20.0)
+    let step = (hz(7600.0) - lo) / 81.0
+    let mel: Vec<Bank> = []
+    for b in 0..MEL {
+        let k = Bank { at: 0, w: [] }
+        for i in 0..256u64 {
+            let v = (hz(i.to_f64() * 31.25) - lo) / step - b.to_f64()
+            if v > 0.0 && v < 2.0 {
+                if k.w.is_empty() { k.at = i }
+                k.w.push((if v < 2.0 - v { v } else { 2.0 - v }).to_f32())
+            }
+        }
+        mel.push(k)
+    }
+    let e = Ears { win: [], mel, turn: [] }
+    for i in 0..400u64 { let c: f64 = (2.0f64 * pi * i.to_f64() / 399.0f64).cos()
+        let v: f64 = 0.5 - 0.5 * c
+        e.win.push(v.pow(0.85).to_f32()) }
+    for k in 0..256u64 {
+        let a = -2.0 * pi * k.to_f64() / 512.0
+        e.turn.push((a.cos().to_f32(), a.sin().to_f32()))
+    }
+    e
+}
+fn flip(j: u64) -> u64 {
+    let (r, v) = (0u64, j)
+    for _ in 0..9u64 {
+        r = r << 1 | v & 1
+        v = v >> 1
+    }
+    r
+}
+fn Ears.frame(e: Ears, x: [f32], i: u64, mut out: [f32]) {
+    let n = x.len().to_i64()
+    let from = i.to_i64() * 160 - 120
+    let w = zeros(400)
+    let sum = 0.0f32
+    for j in 0..400u64 {
+        let s = from + j.to_i64()
+        while s < 0 || s >= n { s = if s < 0 { -s - 1 } else { 2 * n - 1 - s } }
+        w[j] = x[s.to_u64()]
+        sum += w[j]
+    }
+    let mean = sum / 400.0
+    let (re, im) = (zeros(512), zeros(512))
+    for j in 0..400u64 { re[flip(j)] = (w[j] - mean - 0.97 * (w[if j == 0 { 0 } else { j - 1 }] - mean)) * e.win[j] }
+    let len: u64 = 1
+    while len < 512 {
+        let s: u64 = 0
+        while s < 512 {
+            for k in 0..len {
+                let (c, d) = e.turn[k * (256 / len)]
+                let (a, b) = (s + k, s + k + len)
+                let (tr, ti) = (re[b] * c - im[b] * d, re[b] * d + im[b] * c)
+                re[b] = re[a] - tr
+                im[b] = im[a] - ti
+                re[a] = re[a] + tr
+                im[a] = im[a] + ti
+            }
+            s += len * 2
+        }
+        len *= 2
+    }
+    for b in 0..MEL {
+        let k = e.mel[b]
+        let t = 0.0f32
+        for q in 0..k.w.len() { t += k.w[q] * (re[k.at + q] * re[k.at + q] + im[k.at + q] * im[k.at + q]) }
+        out[b] = (if t > 0.00000011920929 { t } else { 0.00000011920929f32 }).to_f64().ln().to_f32()
+    }
+}
+
+const HEADS: u64 = 4
+const Q: u64 = 48
+const V: u64 = 64
+const POS: u64 = 4
+const VD: u64 = 256
+const LAGS: u64 = 2199
+const D0: u64 = 256
+const FW: u64 = 19
+pub const C3: u64 = 128
+const KERNEL: u64 = 31
+pub struct Pair { pub a: Mat, pub b: Mat }
+struct Conv { inp: Mat, taps: Vec<f32>, mean: Vec<f32>, out: Mat, ff: Pair }
+struct Layer { ff1: Pair, scale: f32, eps: f32, qkp: Mat, rel: Vec<f32>, vg: Mat, mean: Vec<f32>, out: Mat, conv: Option<Conv>, norm: [f32; 4] }
+struct Stack { every: u64, dim: u64, down: Mat, up: Mat, gain: f32, keep: Vec<f32>, layers: Vec<Layer> }
+pub struct Front { act: Act, last: Act, c: Vec<Mat>, dw: Vec<f32>, dwb: Vec<f32>, pw1: Mat, pw2: Mat, out: Mat }
+struct Writer { emb: Vec<f32>, c1: Vec<f32>, c2: Vec<f32>, c2b: Vec<f32>, inp: Mat, out: Mat, gate: f32, lang: Vec<f32>, proj: Mat }
+struct Zap { front: Front, lang: Vec<f32>, stacks: Vec<Stack>, scale: f32, eps: f32, writer: Writer }
+enum Net { Zap(Zap), Zip(galoa.engine.zipformer.Net) }
+pub struct Model { ears: Ears, net: Net, enc: Mat, pick: Mat, jump: Option<Mat>, own: Vec<u64>, pieces: Vec<str> }
+pub struct Word { pub text: str, pub start: f32, pub end: f32 }
+
+fn rms(mut x: [f32], d: u64, s: f32, eps: f32) {
+    let e = if eps * eps > 0.000000000001 { eps * eps } else { 0.000000000001f32 }
+    for i in 0..x.len() / d {
+        let m = s / (dot(x[i * d..(i + 1) * d], x[i * d..(i + 1) * d]) / d.to_f32() + e).sqrt()
+        scale(mut x[i * d..(i + 1) * d], m)
+    }
+}
+fn part(a: f64, b: f64, c: f64, l: f64, r: f64, t: f64) -> f32 { (((a - b) / r + (a - c) / l) / (t * t * 0.5 * (l + r))).to_f32() }
+fn places() -> Mat needs { std.tasks.Tasks } {
+    let (lo, hi) = (0.001f64.ln(), 1.001f64.ln())
+    let f: Vec<f64> = [0.0]
+    for k in 1..64u64 { f.push(3.141592653589793 * ((lo + (hi - lo) * k.to_f64() / 63.0).exp() - 0.001)) }
+    let p = zeros(MAX_T * 128)
+    std.tasks.par_for_chunks_mut(mut p, 128, { d, mut o =>
+        for k in 0..64u64 {
+            if d == 0 { o[k] = 1.0 } else {
+                let l = if k == 0 { f[1] } else { f[k] - f[k - 1] }
+                let r = if k == 63 { f[63] - f[62] } else { f[k + 1] - f[k] }
+                let t = d.to_f64()
+                let (s0, c0) = (f[k] * t).sin_cos()
+                let (s1, c1) = ((f[k] - r) * t).sin_cos()
+                let (s2, c2) = ((f[k] + l) * t).sin_cos()
+                o[k] = part(c0, c1, c2, l, r, t)
+                o[64 + k] = part(s0, s1, s2, l, r, t)
+            }
+        }
+    })
+    let none: Vec<f32> = []
+    mat(LAGS, 128, none, { o, i => if o + 1 >= MAX_T { p[(o + 1 - MAX_T) * 128 + i] } else if i < 64 { p[(MAX_T - 1 - o) * 128 + i] } else { -p[(MAX_T - 1 - o) * 128 + i] } })
+}
+fn pair(b: Bin, p: str, d: u64) -> Pair fails { galoa.host.Bad } {
+    let h = b.first("$p.in_proj.weight")
+    Pair { a: b.mat("$p.in_proj", h, d)?, b: b.mat("$p.out_proj", d, h)? }
+}
+pub fn turned(w: Vec<f32>, d: u64, k: u64) -> Vec<f32> {
+    let o = zeros(d * k)
+    for i in 0..d * k { o[i] = w[i % d * k + i / d] }
+    o
+}
+fn zap(b: Bin, at: u64, words: u64) -> Zap needs { std.tasks.Tasks } fails { galoa.host.Bad } {
+    let basis = places()
+    let stacks: Vec<Stack> = []
+    let plan: Vec<(u64, u64, u64, bool)> = [(1, 256, 3, true), (2, 384, 4, true), (4, 512, 12, false), (2, 384, 4, true)]
+    for s in 0..4u64 {
+        let (every, dim, n, conv) = plan[s]
+        let k = "encoder.encoders.$s"
+        let full = D0 * every
+        let w = b.vec("$k.proj.weight", dim * full)?
+        let layers: Vec<Layer> = []
+        for l in 0..n {
+            let p = "$k.layers.$l"
+            let a = "$p.self_attn"
+            let c = "$p.conv_module"
+            let g = b.one("$p.norm.ballast_frames")?.abs() * 100.0
+            let extra: Option<Conv> = .None
+            if conv { extra = .Some(Conv { inp: b.mat("$c.in_proj", 2 * dim, dim)?, taps: turned(b.vec("$c.depthwise_conv.weight", dim * KERNEL)?, dim, KERNEL), mean: b.vec("$c.weighted_mean.weights", dim)?, out: b.mat("$c.out_proj", dim, dim)?, ff: pair(b, "$p.feed_forward2", dim)? }) }
+            let r = b.one("$p.norm.ballast_rms")?
+            layers.push(Layer {
+                ff1: pair(b, "$p.feed_forward1", dim)?, scale: b.one("$a.in_norm.scale")?, eps: b.one("$a.in_norm.eps")?
+                qkp: b.mat("$a.qkp_in_proj", HEADS * (2 * Q + POS), dim)?, rel: basis.mul(b.vec("$a.rel_pos.weight", HEADS * POS * 128)?, HEADS * POS)
+                vg: b.mat("$a.vg_in_proj", 3 * VD, dim)?, mean: b.vec("$a.weighted_mean.weights", VD)?, out: b.mat("$a.out_proj", dim, VD)?
+                conv: extra, norm: [b.one("$p.norm.scale")?, b.one("$p.norm.offset")?, g, g * r * r]
+            })
+        }
+        let none: Vec<f32> = []
+        stacks.push(Stack { every, dim, down: mat(dim, full, none, { o, i => w[o * full + i] }), up: mat(full, dim, none, { o, i => w[i * full + o] }), gain: b.one("$k.input_scale")?, keep: b.vec("$k.residual_scales", n + 1)?, layers })
+    }
+    let w = Writer {
+        emb: b.vec("decoder.embedding.weight", words * DD)?, c1: b.vec("decoder.conv.weight", DD * 12)?, c2: b.vec("decoder.conv2_dw.weight", DD * 4)?, c2b: b.vec("decoder.conv2_dw.bias", DD)?
+        inp: b.mat("decoder.conv2_in", DD, DD)?, out: b.mat_by("decoder.conv2_out", DD, DD / 2, false, { i => i })?, gate: b.one("decoder.conv2_gate.g")?, lang: b.row("lang_dec.weight", at, DD)?, proj: b.mat("joiner.decoder_proj", DD, DD)?
+    }
+    Zap { front: front(b, [("conv.0", 16), ("conv.3", 64), ("conv.5", C3)], D0, .Swash, .Swash)?, lang: b.row("lang_embed.weight", at, D0)?, stacks, scale: b.one("encoder.out_norm.scale")?, eps: b.one("encoder.out_norm.eps")?, writer: w }
+}
+pub fn front(b: Bin, c: Vec<(str, u64)>, d: u64, a: Act, z: Act) -> Front fails { galoa.host.Bad } {
+    let l: Vec<Mat> = []
+    for n in 0..3u64 {
+        let i: u64 = if n == 0 { 1 } else { c[n - 1].1 }
+        l.push(b.mat_by("encoder_embed.${c[n].0}", c[n].1, 9 * i, true, { p => p % i * 9 + p / i })?)
+    }
+    let e = "encoder_embed.convnext"
+    Front {
+        act: a, last: z, c: l, dw: turned(b.vec("$e.depthwise_conv.weight", C3 * 49)?, C3, 49), dwb: b.vec("$e.depthwise_conv.bias", C3)?
+        pw1: b.mat("$e.pointwise_conv1", 384, C3)?, pw2: b.mat("$e.pointwise_conv2", C3, 384)?, out: b.mat_by("encoder_embed.out", d, FW * C3, true, { p => p % C3 * FW + p / C3 })?
+    }
+}
+struct Plane { x: Vec<f32>, t: u64, f: u64 }
+fn conv(x: [f32], t: u64, f: u64, m: Mat, st: u64, sf: u64, pad: u64, a: Act) -> Plane needs { std.tasks.Tasks } {
+    let c = m.k / 9
+    let to = (t - 3) / st + 1
+    let fo = (f + 2 * pad - 3) / sf + 1
+    let y = zeros(to * fo * m.n)
+    std.tasks.par_for_chunks_mut(mut y, 8 * fo * m.n, { b, mut o =>
+        let nb = std.num.min(8u64, to - b * 8)
+        let z = zeros(nb * fo * 9 * c)
+        for r in 0..nb * fo {
+            let (i, j) = (b * 8 + r / fo, r % fo)
+            for p in 0..9u64 {
+                let g = j * sf + p % 3
+                if g >= pad && g - pad < f {
+                    let s = ((i * st + p / 3) * f + g - pad) * c
+                    put(mut z[(r * 9 + p) * c..(r * 9 + p + 1) * c], x[s..s + c])
+                }
+            }
+        }
+        let r = m.mul(z, nb * fo)
+        act(a, mut r)
+        put(mut o, r)
+    })
+    Plane { x: y, t: to, f: fo }
+}
+pub fn Front.run(v: Front, x: [f32], t0: u64) -> (Vec<f32>, u64) needs { std.tasks.Tasks } {
+    let p0 = conv(x, t0, MEL, v.c[0], 1, 1, 1, v.act)
+    let p1 = conv(p0.x, p0.t, p0.f, v.c[1], 2, 2, 0, v.act)
+    let p2 = conv(p1.x, p1.t, p1.f, v.c[2], 1, 2, 0, v.act)
+    let (a, t) = (p2.x, p2.t)
+    let row = FW * C3
+    let z = zeros(t * row)
+    std.tasks.par_for_chunks_mut(mut z, 8 * row, { b, mut o =>
+        let i0 = b * 8
+        let nb = std.num.min(8u64, t - i0)
+        let y = zeros(nb * row)
+        for r in 0..nb * FW {
+            let (i, f) = (i0 + r / FW, r % FW)
+            put(mut y[r * C3..(r + 1) * C3], v.dwb)
+            for p in 0..49u64 {
+                let (ti, fi) = (i + p / 7, f + p % 7)
+                if ti >= 3 && ti < t + 3 && fi >= 3 && fi < FW + 3 {
+                    let s = (ti - 3) * row + (fi - 3) * C3
+                    madd(mut y[r * C3..(r + 1) * C3], v.dw[p * C3..(p + 1) * C3], a[s..s + C3])
+                }
+            }
+        }
+        let h = v.pw1.mul(y, nb * FW)
+        act(v.last, mut h)
+        let r = v.pw2.mul(h, nb * FW)
+        add(mut r, a[i0 * row..(i0 + nb) * row])
+        put(mut o, r)
+    })
+    (v.out.mul(z, t), t)
+}
+fn Pair.feed(p: Pair, x: [f32], t: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    let h = p.a.mul(x, t)
+    silu(mut h)
+    p.b.mul(h, t)
+}
+fn Conv.run(c: Conv, x: [f32], t: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    let d = c.mean.len()
+    let y = x.to_vec()
+    scale(mut y, 3.0)
+    let z = c.inp.mul(y, t)
+    let h = zeros(t * d)
+    let sum = zeros(d)
+    for i in 0..t {
+        for j in 0..std.num.min(KERNEL, i + 1) { madd(mut h[i * d..(i + 1) * d], c.taps[(KERNEL - 1 - j) * d..(KERNEL - j) * d], z[(i - j) * 2 * d..(i - j) * 2 * d + d]) }
+        add(mut sum, z[i * 2 * d..i * 2 * d + d])
+        let n = 1.0 / (i + 1).to_f32()
+        for q in 0..d { h[i * d + q] = (h[i * d + q] + sum[q] * n * c.mean[q]) * sigmoid(z[(i * 2 + 1) * d + q]) }
+    }
+    silu(mut h)
+    c.out.mul(h, t)
+}
+pub fn look(qkp: [f32], w: u64, heads: u64, h: u64, q: u64, split: f32, rel: [f32], t: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    let a = zeros(t * q)
+    for i in 0..t { for c in 0..q { a[i * q + c] = qkp[i * w + h * q + c] / split } }
+    let none: Vec<f32> = []
+    let s = mat(t, q, none, { o, i => qkp[o * w + (heads + h) * q + i] }).mul(a, t)
+    for i in 0..t {
+        for p in 0..POS {
+            let l = (h * POS + p) * LAGS + MAX_T - 1 - i
+            axpy(mut s[i * t..(i + 1) * t], qkp[i * w + 2 * heads * q + h * POS + p], rel[l..l + t])
+        }
+        softmax(mut s[i * t..(i + 1) * t])
+    }
+    s
+}
+pub fn mix(s: [f32], v: [f32], t: u64, heads: u64, h: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    let d = v.len() / t
+    let n = d / heads
+    let none: Vec<f32> = []
+    mat(n, t, none, { o, i => v[i * d + h * n + o] }).mul(s, t)
+}
+pub fn count(n: u64) -> Vec<u64> {
+    let o: Vec<u64> = []
+    for i in 0..n { o.push(i) }
+    o
+}
+pub fn braid(l: Vec<Vec<f32>>, t: u64) -> Vec<f32> {
+    let n = l[0].len() / t
+    let y = zeros(l.len() * n * t)
+    for h in 0..l.len() { for i in 0..t { put(mut y[(i * l.len() + h) * n..(i * l.len() + h + 1) * n], l[h][i * n..(i + 1) * n]) } }
+    y
+}
+fn Layer.attend(l: Layer, old: [f32], x: [f32], t: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    let a = old.to_vec()
+    rms(mut a, x.len() / t, l.scale, l.eps)
+    let qkp = l.qkp.mul(a, t)
+    let w = l.qkp.n
+    let vg = l.vg.mul(x, t)
+    let v = zeros(t * VD)
+    for i in 0..t { for c in 0..VD { v[i * VD + c] = vg[i * 3 * VD + c] * sigmoid(vg[(i * 3 + 1) * VD + c]) } }
+    let y = braid(std.tasks.par_map(count(HEADS), { h => mix(look(qkp, w, HEADS, h, Q, Q.to_f32().sqrt(), l.rel, t), v, t, HEADS, h) }), t)
+    let sum = zeros(VD)
+    for i in 0..t {
+        let n = 1.0 / (i + 1).to_f32()
+        for c in 0..VD {
+            sum[c] = sum[c] + v[i * VD + c]
+            y[i * VD + c] = (y[i * VD + c] + sum[c] * n * l.mean[c]) * sigmoid(vg[(i * 3 + 2) * VD + c])
+        }
+    }
+    l.out.mul(y, t)
+}
+fn Layer.run(l: Layer, mut x: [f32], t: u64) needs { std.tasks.Tasks } {
+    let old = x.to_vec()
+    let d = x.len() / t
+    let a = l.ff1.feed(x, t)
+    add(mut x, a)
+    let b = l.attend(old, x, t)
+    add(mut x, b)
+    if l.conv is .Some(c) {
+        let e = c.run(x, t)
+        add(mut x, e)
+        let f = c.ff.feed(x, t)
+        add(mut x, f)
+    }
+    let sum = l.norm[3]
+    for i in 0..t {
+        for q in i * d..(i + 1) * d { x[q] = old[q] + 0.25 * (x[q] - old[q]) }
+        sum += dot(x[i * d..(i + 1) * d], x[i * d..(i + 1) * d]) / d.to_f32()
+        let m = l.norm[0] * ((l.norm[2] + (i + 1).to_f32()) / (if sum > 0.000000000001 { sum } else { 0.000000000001f32 })).sqrt() + l.norm[1]
+        for q in i * d..(i + 1) * d {
+            let v = x[q] * m
+            x[q] = if v < -5.0 { -5.0f32 } else if v > 5.0 { 5.0f32 } else { v }
+        }
+    }
+}
+fn Stack.run(s: Stack, mut x: Vec<f32>) needs { std.tasks.Tasks } {
+    let t = x.len() / (D0 * s.every)
+    let a = s.down.mul(x, t)
+    let sum = a.clone()
+    scale(mut sum, s.keep[0])
+    scale(mut a, s.gain)
+    for i in 0..s.layers.len() {
+        s.layers[i].run(mut a, t)
+        axpy(mut sum, s.keep[i + 1], a)
+    }
+    let u = s.up.mul(sum, t)
+    add(mut x, u)
+}
+fn Zap.encode(z: Zap, f: [f32], t: u64) -> (Vec<f32>, u64) needs { std.tasks.Tasks } {
+    let (e0, tc) = z.front.run(f, t)
+    let e = e0.clone()
+    scale(mut e, 0.15)
+    for i in 0..tc { add(mut e[i * D0..(i + 1) * D0], z.lang) }
+    while e.len() / D0 % 4 != 0 { for i in e.len() - D0..e.len() { e.push(e[i]) } }
+    for s in z.stacks { s.run(mut e) }
+    let n = (tc + 1) / 2
+    e.truncate(n * DD)
+    rms(mut e, DD, z.scale, z.eps)
+    (e, n)
+}
+fn Writer.run(w: Writer, past: [u64]) -> Vec<f32> needs { std.tasks.Tasks } {
+    let h = zeros(4 * DD)
+    for t in 0..4u64 {
+        for k in 0..3u64 {
+            let e = past[t + k] * DD
+            for o in 0..DD { for i in 0..4u64 { h[t * DD + o] = h[t * DD + o] + w.c1[(o * 4 + i) * 3 + k] * w.emb[e + o / 4 * 4 + i] } }
+        }
+        for o in 0..DD { if h[t * DD + o] < 0.0 { h[t * DD + o] = 0.0 } }
+    }
+    let a = w.c2b.clone()
+    for o in 0..DD { for t in 0..4u64 { a[o] = a[o] + w.c2[o * 4 + t] * h[t * DD + o] } }
+    let b = w.inp.mul(a, 1)
+    let g = zeros(DD / 2)
+    for j in 0..DD / 2 {
+        let s = b[DD / 2 + j]
+        g[j] = b[j] * s * sigmoid(s)
+    }
+    let r = w.out.mul(g, 1)
+    for o in 0..DD { r[o] = h[3 * DD + o] + w.gate * r[o] + w.lang[o] }
+    w.proj.mul(r, 1)
+}
+pub fn load(path: str, lang: str) -> Model needs { std.sys.Fs, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let (b, m, pieces) = read(path)?
+    let n = m.num("n_langs")
+    let at = n
+    for i in 0..n { if at == n && m.text("lang.$i") == lang { at = i } }
+    if at == n { fail galoa.host.bad("BAD_FILE") }
+    let (words, base, size) = (pieces.len(), m.num("shared"), m.num("lang_size"))
+    let own: Vec<u64> = []
+    for j in 0..std.num.min(base, words) { own.push(j) }
+    for j in std.num.min(base + at * size, words)..std.num.min(base + (at + 1) * size, words) { own.push(j) }
+    if m.num("first_block_all") > 0 && at > 0 { for j in std.num.min(base, words)..std.num.min(base + size, words) { own.push(j) } }
+    let net = if m.text("arch") == "zapformer" { Net.Zap(zap(b, at, words)?) } else { Net.Zip(galoa.engine.zipformer.load(b, m, at)?) }
+    let jump: Option<Mat> = .None
+    if b.has("joiner.duration_linear.weight") { jump = .Some(b.mat("joiner.duration_linear", 5, DD)?) }
+    Model { ears: ears(), net, enc: b.mat("joiner.encoder_proj", DD, DD)?, pick: b.mat("joiner.output_linear", words, DD)?, jump, own, pieces }
+}
+pub fn Model.hear(m: Model, x0: [f32]) -> Vec<Word> needs { std.tasks.Tasks } {
+    let x = x0[0..std.num.min(x0.len(), (MAX_T - 8) * 320)]
+    let t = (x.len() + 80) / 160
+    if t < 16 { return [] }
+    let f = zeros(t * MEL)
+    std.tasks.par_for_chunks_mut(mut f, MEL * 32, { j, mut o => for i in 0..o.len() / MEL { m.ears.frame(x, j * 32 + i, mut o[i * MEL..(i + 1) * MEL]) } })
+    let (e, n) = match m.net {
+        .Zap(z) => z.encode(f, t)
+        .Zip(z) => z.encode(f, t)
+    }
+    m.write(e, n)
+}
+fn best(v: [f32], from: u64) -> u64 {
+    let a = from
+    for j in from..v.len() { if v[j] > v[a] { a = j } }
+    a
+}
+fn Model.next(m: Model, past: [u64], mut mem: Vec<f32>) -> Vec<f32> needs { std.tasks.Tasks } {
+    match m.net {
+        .Zap(z) => z.writer.run(past[past.len() - 6..])
+        .Zip(z) => z.step(past, mut mem)
+    }
+}
+fn Model.write(m: Model, e0: [f32], n: u64) -> Vec<Word> needs { std.tasks.Tasks } {
+    let e = m.enc.mul(e0, n)
+    let past: Vec<u64> = [0, 0, 0, 0, 0, 0]
+    let mem: Vec<f32> = []
+    let w = m.next(past, mut mem)
+    let (i, stuck) = (0u64, 0u64)
+    let out: Vec<Word> = []
+    while i < n {
+        let h = w.clone()
+        for q in 0..DD { h[q] = tanh(h[q] + e[i * DD + q]) }
+        let v = m.pick.mul(h, 1)
+        let id: u64 = 0
+        for j in m.own { if v[j] > v[id] { id = j } }
+        let d: Vec<f32> = []
+        if m.jump is .Some(j) { d = j.mul(h, 1) }
+        if id == 0 {
+            i += if d.is_empty() { 1 } else { best(d, 1) }
+            stuck = 0
+            continue
+        }
+        past.push(id)
+        w = m.next(past, mut mem)
+        if id != 12 && !m.pieces[id].starts_with("<") {
+            let p = m.pieces[id].clone()
+            let at = i.to_f32() * 0.04
+            let s = galoa.engine.util.strip(p, "▁")
+            if s is .None && !out.is_empty() {
+                let k = out.len() - 1
+                out[k].text.push(p)
+                out[k].end = at
+            } else { out.push(Word { text: if s is .Some(x) { x.clone() } else { p.clone() }, start: at, end: at }) }
+        }
+        let j: u64 = if d.is_empty() { 0 } else { best(d, 0) }
+        stuck = if j == 0 { stuck + 1 } else { 0 }
+        if stuck >= 5 {
+            stuck = 0
+            i += 1
+        }
+        i += j
+    }
+    out.retain({ w => !w.text.is_empty() })
+    out
+}

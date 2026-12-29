@@ -1,0 +1,41 @@
+namespace galoa.os.screen
+
+pub const WAKE: u8 = 1
+pub const QUIT: u8 = 2
+pub const FRONT: u8 = 3
+pub shareable service Bell { fn ring(k: u8); }
+pub shareable service Loop { fn run(mut s: galoa.os.stage.Stage, inbox: std.sync.Channel<galoa.engine.events.Event>, out: std.sync.Channel<galoa.engine.events.Cmd>) -> (i32, i32); }
+pub fn send(mut s: galoa.os.stage.Stage, out: std.sync.Channel<galoa.engine.events.Cmd>) {
+    let l = std.mem.replace(mut s.app.out, [])
+    for c in move l { let _ = out.try_send(move c) }
+}
+pub fn news(inbox: std.sync.Channel<galoa.engine.events.Event>) -> Vec<galoa.engine.events.Event> {
+    let l: Vec<galoa.engine.events.Event> = []
+    let _ = inbox.drain(mut l)
+    l
+}
+pub fn relay(ch: std.sync.Channel<galoa.engine.events.Event>, inbox: std.sync.Channel<galoa.engine.events.Event>, root: u64) needs { Bell, galoa.engine.rig.Rig } {
+    while !galoa.engine.rig.Rig.on(root) {
+        if ch.recv_timeout(50000000) is .Ok(e) {
+            let _ = inbox.try_send(move e)
+            Bell.ring(WAKE)
+        }
+    }
+}
+pub fn system() -> (u64, bool) needs { galoa.host.Vars, std.sys.Process } {
+    let l = ""
+    for v in ["LC_ALL", "LC_MESSAGES", "LANG"] { if l.is_empty() { l = galoa.host.variable(v) } }
+    let c = std.sys.command("gsettings")
+    c.args = ["get", "org.gnome.desktop.interface", "color-scheme"]
+    c.stderr = .Null
+    let o: Option<std.sys.Output> = try std.sys.Process.run_status(c)
+    let dark = if o is .Some(x) { x.stdout.contains("dark") } else { false }
+    (galoa.os.screen.code(l), dark || galoa.host.variable("GTK_THEME").ends_with("dark"))
+}
+pub fn code(l: str) -> u64 { if l.starts_with("zh") { 1 } else if l.starts_with("ru") { 2 } else if l.starts_with("vi") { 3 } else { 0 } }
+pub fn obey(out: std.sync.Channel<galoa.engine.events.Cmd>, root: u64) needs { galoa.engine.rig.Rig } { while !galoa.engine.rig.Rig.on(root) { if out.recv_timeout(50000000) is .Ok(c) { let _ = galoa.engine.rig.Rig.order(c) } } }
+pub fn ears(root: u64) needs { Bell, galoa.engine.rig.Rig, std.sys.Signals } {
+    let w: std.sys.SignalWatcher = std.sys.Signals.open([.Int, .Term, .Usr1]) catch { _ => return }
+    while !galoa.engine.rig.Rig.on(root) { if (std.sys.Signals.wait(w, .Some(100000000)) ?? Option<std.sys.Signal>.None) is .Some(s) { Bell.ring(if s == .Usr1 { FRONT } else { QUIT }) } }
+    std.sys.Signals.close(move w) ?? ()
+}

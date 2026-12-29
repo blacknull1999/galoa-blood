@@ -297,7 +297,7 @@ fn hear(talk: bool) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock
     if alive("mic") { return }
     galoa.engine.rig.Rig.later(.Hear(begin("mic"), i, talk))
 }
-fn run_hear(stop: u64, i: u64, talk: bool) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+fn run_hear(stop: u64, i: u64, talk: bool) needs { galoa.engine.rig.Rig, galoa.host.Vars, galoa.os.sound.Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
     let last: u64 = 999
     let r = try galoa.engine.ear.fetch(i, stop, { n =>
         if n != last {
@@ -536,7 +536,7 @@ pub fn run(c: galoa.engine.events.Cmd) needs { galoa.engine.rig.Rig, galoa.host.
         }
     }
 }
-pub fn work(j: galoa.engine.rig.Job) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+pub fn work(j: galoa.engine.rig.Job) needs { galoa.engine.rig.Rig, galoa.host.Vars, galoa.os.sound.Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
     match j {
         .Snap => galoa.engine.lean.save_snap() ?? ()
         .Open(side, stop) => galoa.engine.lean.open(side, stop) ?? ()
@@ -573,7 +573,7 @@ pub fn orders(root: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.
         } else { std.sys.Clock.sleep(std.time.millis(4)) }
     }
 }
-pub fn jobs(root: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+pub fn jobs(root: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, galoa.os.sound.Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
     scope {
         let l = std.Vec.new<std.tasks.Task<(), std.tasks.NoError>>()
         while !galoa.engine.rig.Rig.on(root) {

@@ -49,4 +49,137 @@ test "every tongue has a pack" {
     }
     for p in l { assert p.2.len() == 64 }
 }
-pub fn listen(i: u64, stop: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } { fail galoa.host.bad("NO_MIC") }
+
+const BUF: u64 = 1600
+const QUIET: u64 = 20
+pub fn model(i: u64) -> galoa.engine.voice.Model needs { galoa.host.Vars, std.sys.Fs, std.tasks.Tasks } fails { galoa.host.Bad } {
+    galoa.engine.voice.load(file(i), galoa.engine.tongues.all()[i].1) catch { _ => {
+        galoa.engine.store.drop_file(file(i))
+        fail galoa.host.bad("BAD_FILE")
+    } }
+}
+pub fn any(x: Vec<f32>) -> bool {
+    for v in x { if v != 0.0 { return true } }
+    false
+}
+pub fn listen(i: u64, stop: u64) needs { galoa.engine.rig.Rig, galoa.host.Vars, galoa.os.sound.Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    if !galoa.os.sound.Sound.mic() { fail galoa.host.bad("NO_MIC") }
+    let r = try heed(i, stop)
+    galoa.os.sound.Sound.mic_close()
+    if r? is .Some(t) { galoa.engine.rig.Rig.tell(.Heard(t)) }
+}
+fn heed(i: u64, stop: u64) -> Option<str> needs { galoa.engine.rig.Rig, galoa.host.Vars, galoa.os.sound.Sound, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { galoa.host.Bad } {
+    let m = model(i)?
+    let talk = Talk {}
+    let last = std.sys.Clock.now()
+    let start = last
+    let some = false
+    while true {
+        let now = std.sys.Clock.now()
+        let end = galoa.engine.rig.Rig.on(stop) || now >= last + QUIET * 1000000000
+        let x = galoa.os.sound.Sound.mic_read(end)
+        if any(x) { some = true }
+        if !x.is_empty() {
+            if talk.push(m, x, false) is .Some(t) {
+                last = std.sys.Clock.now()
+                galoa.engine.rig.Rig.tell(.Heard(t))
+            }
+        }
+        if !some && std.sys.Clock.now() >= start + 4000000000 { fail galoa.host.bad("DEAD_MIC") }
+        if end { break }
+        std.sys.Clock.sleep(std.time.millis(30))
+    }
+    let none: Vec<f32> = []
+    talk.push(m, none, true)
+}
+fn upper(t: str) -> str {
+    let c = galoa.engine.util.chars(t)
+    if c.is_empty() { return "" }
+    "${galoa.engine.util.char(tall(c[0]))}${galoa.engine.util.text(c, 1, c.len())}"
+}
+pub fn tall(c: u32) -> u32 {
+    if galoa.engine.util.lower(c) { return c - 32 }
+    if c < 0xb5 || galoa.engine.util.low(c) != c { return c }
+    for d in [1u32, 32, 80] { if c > d && galoa.engine.util.low(c - d) == c { return c - d } }
+    if c == 0xff { 0x178 } else if c == 0x3c2 { 0x3a3 } else { c }
+}
+pub struct Talk { pub x: Vec<f32> = [], pub done: str = "", pub open: Vec<galoa.engine.voice.Word> = [], pub heard: u64 = 0, pub wait: u64 = 8000, pub pause: f32 = 1.5 }
+const ENDS: str = ".?!…。？！।։።។။"
+fn closes(t: str, set: str) -> bool { !t.is_empty() && set.contains(galoa.engine.util.char(galoa.engine.util.before(t, t.len()))) }
+fn dot(t: str) -> str {
+    let c = galoa.engine.util.before(t, t.len())
+    if c >= 0x3040 && c <= 0x9fff { return "。" }
+    if c >= 0x900 && c <= 0x9ff { return "।" }
+    if c >= 0x530 && c <= 0x58f { return "։" }
+    if c >= 0x1200 && c <= 0x137f { return "።" }
+    if c >= 0x1780 && c <= 0x17ff { return "។" }
+    if c >= 0x1000 && c <= 0x109f { return "။" }
+    if c >= 0xe00 && c <= 0xeff { "" } else { "." }
+}
+fn glue(a: str, b: str) -> str {
+    let c = galoa.engine.util.before(a, a.len())
+    if a.is_empty() || b.is_empty() || (c >= 0x3000 && c <= 0x9fff) || (c >= 0xff00 && c <= 0xffef) { "$a$b" } else { "$a $b" }
+}
+fn joined(w: Vec<galoa.engine.voice.Word>, n: u64) -> str {
+    let o: Vec<str> = []
+    for i in 0..n { o.push(w[i].text.clone()) }
+    std.text.join(o, " ")
+}
+fn Talk.cap(k: Talk, t: str) -> str { if !k.done.is_empty() && !closes(k.done, ENDS) { t.clone() } else { upper(t) } }
+pub fn Talk.text(k: Talk) -> str { glue(k.done, k.cap(joined(k.open, k.open.len()))) }
+fn Talk.close(mut k: Talk, n: u64, stop: bool) {
+    let t = k.cap(joined(k.open, n))
+    if t.is_empty() { return }
+    k.done = glue(k.done, t)
+    if stop && !closes(t, ENDS) && !closes(t, ",:，、") { k.done.push(dot(t)) }
+    k.open = k.open[n..].to_vec()
+}
+fn new(now: str, was: str) -> Option<str> { if now != was { .Some(now.clone()) } else { .None } }
+pub fn Talk.push(mut k: Talk, m: galoa.engine.voice.Model, x: Vec<f32>, end: bool) -> Option<str> needs { std.sys.Clock, std.tasks.Tasks } {
+    k.x.append_cloned(x)
+    let was = k.text()
+    let start = std.sys.Clock.now()
+    if k.x.len() == k.heard { return .None }
+    if k.x.len() - k.heard < k.wait && !end { return .None }
+    let loud = false
+    let i: u64 = 0
+    while i < k.x.len() {
+        let e = std.num.min(i + BUF, k.x.len())
+        let s = 0.0f32
+        for q in i..e { s += k.x[q] * k.x[q] }
+        if s / (e - i).to_f32() > 0.000001 { loud = true }
+        i = e
+    }
+    k.open = if loud { m.hear(k.x) } else { [] }
+    k.heard = k.x.len()
+    let rate = galoa.engine.voice.RATE.to_f32()
+    k.wait = std.num.max(((std.sys.Clock.now() - start).to_f64() / 1000000000.0 * 3.0 * 16000.0).to_u64(), galoa.engine.voice.RATE / 2)
+    let long = k.x.len().to_f32() / rate
+    let n = k.open.len()
+    let cut: u64 = 0
+    if n == 0 { cut = k.x.len().saturating_sub(galoa.engine.voice.RATE) } else if long - k.open[n - 1].end > k.pause {
+        cut = ((k.open[n - 1].end + 1.0) * rate).to_u64()
+        k.close(n, true)
+    } else if k.x.len() > 15 * galoa.engine.voice.RATE {
+        let (at, wide) = (0u64, 0.0f32)
+        for i in 1..n {
+            let g = k.open[i].start - k.open[i - 1].end
+            if k.open[i].start > long * 0.5 && (at == 0 || g >= wide) {
+                at = i
+                wide = g
+            }
+        }
+        if at > 0 {
+            cut = std.num.max((k.open[at].start - std.num.min(wide, 0.4) / 2.0) * rate, 0.0).to_u64()
+            k.close(at, false)
+        } else {
+            k.close(n, false)
+            cut = k.x.len()
+        }
+    }
+    k.x = k.x[std.num.min(cut, k.x.len())..].to_vec()
+    k.heard = std.num.min(k.heard, k.x.len())
+    new(k.text(), was)
+}
+test "ear glues" { assert glue("你好。", "再见") == "你好。再见" && dot("再见") == "。" && glue("a.", "B") == "a. B" && dot("B") == "." && upper("được") == "Được" && upper("ạ ơ") == "Ạ ơ" }
+test "ear unpacks" { assert (try gunzip(std.bytes.of_str("not a gzip"))) is .Err(_) }

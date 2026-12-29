@@ -1,0 +1,437 @@
+namespace galoa.os.x11
+
+const F_OPEN_DISPLAY: u64 = 0
+const F_CLOSE_DISPLAY: u64 = 1
+const F_DEFAULT_SCREEN: u64 = 2
+const F_DEFAULT_ROOT_WINDOW: u64 = 3
+const F_DEFAULT_VISUAL: u64 = 4
+const F_DEFAULT_DEPTH: u64 = 5
+const F_DISPLAY_WIDTH: u64 = 6
+const F_DISPLAY_HEIGHT: u64 = 7
+const F_CONNECTION_NUMBER: u64 = 8
+const F_MATCH_VISUAL_INFO: u64 = 9
+const F_CREATE_COLORMAP: u64 = 10
+const F_CREATE_WINDOW: u64 = 11
+const F_DESTROY_WINDOW: u64 = 12
+const F_MAP_RAISED: u64 = 13
+const F_MOVE_WINDOW: u64 = 14
+const F_RESIZE_WINDOW: u64 = 15
+const F_ICONIFY_WINDOW: u64 = 16
+const F_TRANSLATE_COORDINATES: u64 = 17
+const F_CREATE_GC: u64 = 18
+const F_CREATE_IMAGE: u64 = 19
+const F_PUT_IMAGE: u64 = 20
+const F_FREE: u64 = 21
+const F_FLUSH: u64 = 22
+const F_PENDING: u64 = 23
+const F_NEXT_EVENT: u64 = 24
+const F_FILTER_EVENT: u64 = 25
+const F_SEND_EVENT: u64 = 26
+const F_INTERN_ATOM: u64 = 27
+const F_CHANGE_PROPERTY: u64 = 28
+const F_GET_WINDOW_PROPERTY: u64 = 29
+const F_DELETE_PROPERTY: u64 = 30
+const F_SET_WM_PROTOCOLS: u64 = 31
+const F_SET_WM_NORMAL_HINTS: u64 = 32
+const F_SET_CLASS_HINT: u64 = 33
+const F_STORE_NAME: u64 = 34
+const F_CREATE_FONT_CURSOR: u64 = 35
+const F_DEFINE_CURSOR: u64 = 36
+const F_UNGRAB_POINTER: u64 = 37
+const F_RESOURCE_MANAGER_STRING: u64 = 38
+const F_SET_SELECTION_OWNER: u64 = 39
+const F_GET_SELECTION_OWNER: u64 = 40
+const F_CONVERT_SELECTION: u64 = 41
+const F_SET_LOCALE_MODIFIERS: u64 = 42
+const F_OPEN_IM: u64 = 43
+const F_SET_IC_FOCUS: u64 = 44
+const F_UNSET_IC_FOCUS: u64 = 45
+const F_UTF8_LOOKUP_STRING: u64 = 46
+const F_LOOKUP_STRING: u64 = 47
+const F_SET_ERROR_HANDLER: u64 = 48
+const F_CREATE_IC: u64 = 49
+const NAMES: [str; 50] = ["XOpenDisplay", "XCloseDisplay", "XDefaultScreen", "XDefaultRootWindow", "XDefaultVisual", "XDefaultDepth", "XDisplayWidth", "XDisplayHeight", "XConnectionNumber", "XMatchVisualInfo", "XCreateColormap", "XCreateWindow", "XDestroyWindow", "XMapRaised", "XMoveWindow", "XResizeWindow", "XIconifyWindow", "XTranslateCoordinates", "XCreateGC", "XCreateImage", "XPutImage", "XFree", "XFlush", "XPending", "XNextEvent", "XFilterEvent", "XSendEvent", "XInternAtom", "XChangeProperty", "XGetWindowProperty", "XDeleteProperty", "XSetWMProtocols", "XSetWMNormalHints", "XSetClassHint", "XStoreName", "XCreateFontCursor", "XDefineCursor", "XUngrabPointer", "XResourceManagerString", "XSetSelectionOwner", "XGetSelectionOwner", "XConvertSelection", "XSetLocaleModifiers", "XOpenIM", "XSetICFocus", "XUnsetICFocus", "Xutf8LookupString", "XLookupString", "XSetErrorHandler", "XCreateIC"]
+const ATOMS: [str; 17] = ["WM_PROTOCOLS", "WM_DELETE_WINDOW", "_MOTIF_WM_HINTS", "_NET_WM_NAME", "UTF8_STRING", "CLIPBOARD", "TARGETS", "_NET_WM_MOVERESIZE", "_NET_SUPPORTING_WM_CHECK", "_NET_WORKAREA", "_NET_ACTIVE_WINDOW", "_GTK_FRAME_EXTENTS", "DAN", "ATOM", "CARDINAL", "WINDOW", "STRING"]
+const PROTOCOLS: u64 = 0
+const DELETE: u64 = 1
+const MOTIF: u64 = 2
+const TITLE: u64 = 3
+const UTF8: u64 = 4
+const CLIP: u64 = 5
+const TARGETS: u64 = 6
+const MOVE: u64 = 7
+const WORK: u64 = 9
+const ACTIVE: u64 = 10
+const EDGES: u64 = 11
+const DROP: u64 = 12
+const ATOM: u64 = 13
+const CARD: u64 = 14
+const STR: u64 = 16
+
+@target(os: "linux")
+pub shareable extern service X {
+    @indirect fn go(fp: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64, k: u64, l: u64) -> u64;
+    @c_symbol("galoa_x11_ignore") fn ignore() -> std.ffi.CFn<fn(u64, u64) -> i32>;
+}
+@target(os: "linux")
+@c_fn("galoa_x11_ignore")
+fn on_error(d: u64, e: u64) -> i32 { 0 }
+
+pub struct Win { fp: Vec<u64>, d: u64, w: u64 = 0, root: u64 = 0, screen: u64 = 0, visual: u64 = 0, depth: u64 = 0, gc: u64 = 0, ic: u64 = 0, atoms: Vec<u64> = [], size: (i32, i32) = none(), scale: f32 = 1.0, cursors: Vec<u64> = [], cursor: u64 = 9, clip: str = "", press: (u64, u64) = zero(), at: (i32, i32) = none() }
+fn none() -> (i32, i32) { (0, 0) }
+fn zero() -> (u64, u64) { (0, 0) }
+fn Win.go(t: Win, n: u64, a: u64 = 0, b: u64 = 0, c: u64 = 0, d: u64 = 0, e: u64 = 0, f: u64 = 0, g: u64 = 0, h: u64 = 0, i: u64 = 0, j: u64 = 0, k: u64 = 0) -> u64 needs { X } { X.go(t.fp[n], t.d, a, b, c, d, e, f, g, h, i, j, k) }
+fn Win.prop(t: Win, w: u64, a: u64, kind: u64) -> Vec<u8> needs { X, galoa.os.raw.Raw } {
+    let o = galoa.os.raw.zero(40)
+    let p = galoa.os.raw.at(mut o)
+    let bad = galoa.os.raw.low(t.go(F_GET_WINDOW_PROPERTY, w, t.atoms[a], 0, 4194304, 0, kind, p, p + 8, p + 16, p + 24, p + 32)) != 0
+    let q = galoa.os.raw.get(o, 32, 8)
+    if bad || q == 0 { return [] }
+    let bits = galoa.os.raw.get(o, 8, 4)
+    let b = galoa.os.raw.load(q, galoa.os.raw.get(o, 16, 8) * (if bits == 32 { 8 } else if bits == 16 { 2 } else { 1 }))
+    let _ = X.go(t.fp[F_FREE], q, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    galoa.os.raw.keep(o)
+    b
+}
+fn Win.put(t: Win, a: u64, kind: u64, v: Vec<u64>) needs { X, galoa.os.raw.Raw } {
+    let b = galoa.os.raw.zero(v.len() * 8)
+    for i in 0..v.len() { galoa.os.raw.put(mut b, i * 8, v[i], 8) }
+    let _ = t.go(F_CHANGE_PROPERTY, t.w, t.atoms[a], kind, 32, 0, galoa.os.raw.at(mut b), v.len())
+    galoa.os.raw.keep(b)
+}
+fn Win.ask(t: Win, what: u64, v: [u64; 5]) needs { X, galoa.os.raw.Raw } {
+    let e = galoa.os.raw.zero(192)
+    galoa.os.raw.put(mut e, 0, 33, 4)
+    galoa.os.raw.put(mut e, 32, t.w, 8)
+    galoa.os.raw.put(mut e, 40, t.atoms[what], 8)
+    galoa.os.raw.put(mut e, 48, 32, 4)
+    for i in 0..5u64 { galoa.os.raw.put(mut e, 56 + i * 8, v[i], 8) }
+    let _ = t.go(F_SEND_EVENT, t.root, 0, 0x180000, galoa.os.raw.at(mut e))
+    galoa.os.raw.keep(e)
+}
+fn Win.work(t: Win) -> (i32, i32, i32, i32) needs { X, galoa.os.raw.Raw } {
+    let v = t.prop(t.root, WORK, t.atoms[CARD])
+    if v.len() >= 32 { if galoa.os.raw.int(v, 24) > 0 { return (galoa.os.raw.int(v, 0), galoa.os.raw.int(v, 8), galoa.os.raw.int(v, 16), galoa.os.raw.int(v, 24)) } }
+    (0, 0, galoa.os.raw.low(t.go(F_DISPLAY_WIDTH, t.screen)), galoa.os.raw.low(t.go(F_DISPLAY_HEIGHT, t.screen)))
+}
+fn Win.resize(mut t: Win, w: i32, h: i32) needs { X, galoa.os.raw.Raw } {
+    t.size = (w, h)
+    let b = galoa.os.raw.zero(80)
+    galoa.os.raw.put(mut b, 0, 49, 8)
+    let l: [i32; 4] = [w, h, w, h]
+    for i in 0..4u64 { galoa.os.raw.put(mut b, 24 + i * 4, l[i].to_u64(), 4) }
+    let _ = t.go(F_SET_WM_NORMAL_HINTS, t.w, galoa.os.raw.at(mut b))
+    let _ = t.go(F_RESIZE_WINDOW, t.w, w.to_u64(), h.to_u64())
+    galoa.os.raw.keep(b)
+}
+fn Win.move_to(t: Win, x: i32, y: i32) needs { X } { let _ = t.go(F_MOVE_WINDOW, t.w, galoa.os.raw.wrap(x), galoa.os.raw.wrap(y)) }
+pub layer View(m: std.sync.Shared<std.sync.Mutex<Win>>): galoa.os.stage.Host needs { X, galoa.os.raw.Raw } {
+    fn scale() -> f32 { m.with_mutex { mut t => t.scale } }
+    fn room() -> (i32, i32) {
+        m.with_mutex { mut t =>
+            let a = t.work()
+            let n = (galoa.ui.app.M * 2.0 * t.scale).to_i32()
+            (a.2 + n, a.3 + n)
+        }
+    }
+    fn present(px: Vec<u32>, w: i32, h: i32) {
+        m.with_mutex { mut t =>
+            if t.size != (w, h) { t.resize(w, h) }
+            let img = t.go(F_CREATE_IMAGE, t.visual, t.depth, 2, 0, galoa.os.raw.Raw.at32(px, 0, 0), w.to_u64(), h.to_u64(), 32, 0)
+            if img != 0 {
+                let _ = t.go(F_PUT_IMAGE, t.w, t.gc, img, 0, 0, 0, 0, w.to_u64(), h.to_u64())
+                let _ = X.go(t.fp[F_FREE], img, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+            }
+            let _ = t.go(F_FLUSH)
+        }
+    }
+    fn cursor(k: u64) {
+        m.with_mutex { mut t =>
+            if t.cursor != k {
+                t.cursor = k
+                let _ = t.go(F_DEFINE_CURSOR, t.w, t.cursors[k])
+            }
+        }
+    }
+    fn small() { m.with_mutex { mut t => { let _ = t.go(F_ICONIFY_WINDOW, t.w, t.screen) } } }
+    fn drag() {
+        m.with_mutex { mut t =>
+            let _ = t.go(F_UNGRAB_POINTER, 0)
+            t.ask(MOVE, [t.press.0, t.press.1, 8, 1, 1])
+            let _ = t.go(F_FLUSH)
+        }
+    }
+    fn copy(s: str) {
+        m.with_mutex { mut t =>
+            t.clip = s.clone()
+            let _ = t.go(F_SET_SELECTION_OWNER, t.atoms[CLIP], t.w, 0)
+        }
+    }
+    fn paste() -> Option<str> {
+        m.with_mutex { mut t =>
+            if t.go(F_GET_SELECTION_OWNER, t.atoms[CLIP]) == t.w { .Some(t.clip.clone()) } else {
+                let _ = t.go(F_CONVERT_SELECTION, t.atoms[CLIP], t.atoms[UTF8], t.atoms[DROP], t.w, 0)
+                Option<str>.None
+            }
+        }
+    }
+    fn caret(r: galoa.ui.geom.R) {}
+}
+fn dpi(s: str) -> Option<f32> {
+    for l in galoa.engine.util.lines(s) { if l.starts_with("Xft.dpi:") { if galoa.engine.json.parse(galoa.engine.util.trim(l[8..])) is .Some(v) { if v.num() is .Some(n) { return .Some(n.to_f32()) } } } }
+    .None
+}
+pub fn open() -> Option<Win> needs { X, galoa.os.raw.Posix, galoa.os.raw.Raw } {
+    let _ = galoa.os.raw.Posix.setlocale(6, c"")
+    let lib = galoa.os.raw.Posix.dlopen(c"libX11.so.6", 2)
+    if lib == 0 { return .None }
+    let fp: Vec<u64> = []
+    for n in NAMES {
+        let f = galoa.os.raw.Posix.dlsym(lib, galoa.os.raw.cstr(n))
+        if f == 0 { return .None }
+        fp.push(f)
+    }
+    let d = X.go(fp[F_OPEN_DISPLAY], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    if d == 0 { return .None }
+    let _ = X.go(fp[F_SET_ERROR_HANDLER], X.ignore().raw(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    let t = Win { fp, d }
+    t.screen = t.go(F_DEFAULT_SCREEN) & 0xffffffff
+    t.root = t.go(F_DEFAULT_ROOT_WINDOW)
+    let v = galoa.os.raw.zero(64)
+    if galoa.os.raw.low(t.go(F_MATCH_VISUAL_INFO, t.screen, 32, 4, galoa.os.raw.at(mut v))) != 0 {
+        t.visual = galoa.os.raw.get(v, 0, 8)
+        t.depth = 32
+    } else {
+        t.visual = t.go(F_DEFAULT_VISUAL, t.screen)
+        t.depth = t.go(F_DEFAULT_DEPTH, t.screen) & 0xffffffff
+    }
+    let a = galoa.os.raw.zero(112)
+    galoa.os.raw.put(mut a, 72, 0x23807d, 8)
+    galoa.os.raw.put(mut a, 96, t.go(F_CREATE_COLORMAP, t.root, t.visual, 0), 8)
+    t.w = t.go(F_CREATE_WINDOW, t.root, 0, 0, 10, 10, 0, t.depth, 1, t.visual, 0x280a, galoa.os.raw.at(mut a))
+    for n in ATOMS {
+        let s = galoa.os.raw.cstr(n)
+        t.atoms.push(t.go(F_INTERN_ATOM, galoa.os.raw.at(mut s), 0))
+        galoa.os.raw.keep(s)
+    }
+    for c in [68u64, 60, 152] { t.cursors.push(t.go(F_CREATE_FONT_CURSOR, c)) }
+    if dpi(galoa.os.raw.text(t.go(F_RESOURCE_MANAGER_STRING))) is .Some(n) { t.scale = (n / 96.0).clamp(1.0, 4.0) }
+    t.gc = t.go(F_CREATE_GC, t.w, 0, 0)
+    let name = galoa.os.raw.cstr("Galoa")
+    let id = galoa.os.raw.cstr("galoa-app")
+    let _ = t.go(F_STORE_NAME, t.w, galoa.os.raw.at(mut name))
+    let hint = galoa.os.raw.zero(16)
+    galoa.os.raw.put(mut hint, 0, galoa.os.raw.at(mut id), 8)
+    galoa.os.raw.put(mut hint, 8, galoa.os.raw.at(mut id), 8)
+    let _ = t.go(F_SET_CLASS_HINT, t.w, galoa.os.raw.at(mut hint))
+    let one = galoa.os.raw.zero(8)
+    galoa.os.raw.put(mut one, 0, t.atoms[DELETE], 8)
+    let _ = t.go(F_SET_WM_PROTOCOLS, t.w, galoa.os.raw.at(mut one), 1)
+    t.ic = t.input()
+    let _ = t.go(F_CHANGE_PROPERTY, t.w, t.atoms[TITLE], t.atoms[UTF8], 8, 0, galoa.os.raw.at(mut name), 5)
+    t.put(MOTIF, t.atoms[MOTIF], [2, 0, 0, 0, 0])
+    let m = (galoa.ui.app.M * t.scale).round().to_u64()
+    t.put(EDGES, t.atoms[CARD], [m, m, m, m])
+    galoa.os.raw.keep((v, a, name, id, hint, one))
+    .Some(t)
+}
+fn Win.input(t: Win) -> u64 needs { X, galoa.os.raw.Raw } {
+    let im: u64 = 0
+    for s in ["", "@im=none"] {
+        let b = galoa.os.raw.cstr(s)
+        let _ = X.go(t.fp[F_SET_LOCALE_MODIFIERS], galoa.os.raw.at(mut b), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        im = t.go(F_OPEN_IM)
+        galoa.os.raw.keep(b)
+        if im != 0 { break }
+    }
+    if im == 0 { return 0 }
+    let (a, b, c) = (galoa.os.raw.cstr("inputStyle"), galoa.os.raw.cstr("clientWindow"), galoa.os.raw.cstr("focusWindow"))
+    let ic = X.go(t.fp[F_CREATE_IC], im, galoa.os.raw.at(mut a), 0x408, galoa.os.raw.at(mut b), t.w, galoa.os.raw.at(mut c), t.w, 0, 0, 0, 0, 0)
+    galoa.os.raw.keep((a, b, c))
+    ic
+}
+fn special(s: u64, word: bool) -> Option<galoa.os.stage.Key> {
+    if s == 0xff0d || s == 0xff8d { return .Some(.Enter) }
+    if s == 0xff09 || s == 0xfe20 { return .Some(.Tab) }
+    if s == 0xff1b { return .Some(.Esc) }
+    if s == 0xff08 { return .Some(.Back) }
+    if s == 0xffff || s == 0xff9f { return .Some(.Delete) }
+    let m: galoa.os.edit.Move = if s == 0xff51 || s == 0xff96 { if word { .WordLeft } else { .Left } } else if s == 0xff53 || s == 0xff98 { if word { .WordRight } else { .Right } } else if s == 0xff52 || s == 0xff97 { .Up } else if s == 0xff54 || s == 0xff99 { .Down } else if s == 0xff50 || s == 0xff95 { if word { .Top } else { .Home } } else if s == 0xff57 || s == 0xff9c { if word { .Bottom } else { .End } } else { return .None }
+    .Some(.Go(m))
+}
+fn Win.typed(t: Win, mut e: Vec<u8>) -> Option<galoa.os.stage.In> needs { X, galoa.os.raw.Raw } {
+    let b = galoa.os.raw.zero(512)
+    let o = galoa.os.raw.zero(16)
+    let n = galoa.os.raw.low(if t.ic == 0 { X.go(t.fp[F_LOOKUP_STRING], galoa.os.raw.at(mut e), galoa.os.raw.at(mut b), 512, galoa.os.raw.at(mut o), 0, 0, 0, 0, 0, 0, 0, 0) } else { X.go(t.fp[F_UTF8_LOOKUP_STRING], t.ic, galoa.os.raw.at(mut e), galoa.os.raw.at(mut b), 512, galoa.os.raw.at(mut o), galoa.os.raw.at(mut o) + 8, 0, 0, 0, 0, 0, 0) })
+    let sym = galoa.os.raw.get(o, 0, 8)
+    let state = galoa.os.raw.get(e, 80, 4)
+    let shift = state & 1 != 0
+    let ctrl = state & 4 != 0
+    if special(sym, ctrl) is .Some(k) {
+        if ctrl && k == .Back { return .Some(.Erase(.WordLeft)) }
+        if ctrl && k == .Delete { return .Some(.Erase(.WordRight)) }
+        return .Some(.Key(k, shift || sym == 0xfe20))
+    }
+    if ctrl { return if sym < 0xd800 { .Some(.Short(galoa.engine.util.low(sym.to_u32()))) } else { .None } }
+    if state & 8 != 0 { return .None }
+    let s: str = std.text.from_utf8(b[0..std.num.min(std.num.max(n, 0), 512).to_u64()].to_vec()) catch { _ => return .None }
+    if s.is_empty() { return .None }
+    for c in galoa.engine.util.chars(s) { if c < 32 || (c >= 127 && c < 160) { return .None } }
+    .Some(.Text(s))
+}
+fn Win.give(t: Win, e: Vec<u8>) needs { X, galoa.os.raw.Raw } {
+    let who = galoa.os.raw.get(e, 40, 8)
+    let what = galoa.os.raw.get(e, 56, 8)
+    let prop = galoa.os.raw.get(e, 64, 8)
+    if prop == 0 { prop = what }
+    let ok = what == t.atoms[TARGETS] || what == t.atoms[UTF8] || what == t.atoms[STR]
+    if what == t.atoms[TARGETS] {
+        let l = galoa.os.raw.zero(24)
+        galoa.os.raw.put(mut l, 0, t.atoms[TARGETS], 8)
+        galoa.os.raw.put(mut l, 8, t.atoms[UTF8], 8)
+        galoa.os.raw.put(mut l, 16, t.atoms[STR], 8)
+        let _ = t.go(F_CHANGE_PROPERTY, who, prop, t.atoms[ATOM], 32, 0, galoa.os.raw.at(mut l), 3)
+        galoa.os.raw.keep(l)
+    } else if ok {
+        let b = galoa.os.raw.cstr(t.clip)
+        let _ = t.go(F_CHANGE_PROPERTY, who, prop, what, 8, 0, galoa.os.raw.at(mut b), b.len() - 1)
+        galoa.os.raw.keep(b)
+    }
+    let r = galoa.os.raw.zero(192)
+    galoa.os.raw.put(mut r, 0, 31, 4)
+    galoa.os.raw.put(mut r, 32, who, 8)
+    galoa.os.raw.put(mut r, 40, galoa.os.raw.get(e, 48, 8), 8)
+    galoa.os.raw.put(mut r, 48, what, 8)
+    galoa.os.raw.put(mut r, 56, if ok { prop } else { 0 }, 8)
+    galoa.os.raw.put(mut r, 64, galoa.os.raw.get(e, 72, 8), 8)
+    let _ = t.go(F_SEND_EVENT, who, 0, 0, galoa.os.raw.at(mut r))
+    galoa.os.raw.keep(r)
+}
+fn Win.on(mut t: Win, mut e: Vec<u8>) -> Option<galoa.os.stage.In> needs { X, galoa.os.raw.Raw } {
+    let x = galoa.os.raw.int(e, 64).to_f32()
+    let y = galoa.os.raw.int(e, 68).to_f32()
+    let b = galoa.os.raw.get(e, 84, 4)
+    match galoa.os.raw.get(e, 0, 4) {
+        2 => t.typed(mut e)
+        4 => {
+            if b == 1 {
+                t.press = (galoa.os.raw.wrap(galoa.os.raw.int(e, 72)), galoa.os.raw.wrap(galoa.os.raw.int(e, 76)))
+                .Some(.Down(x, y, galoa.os.raw.get(e, 80, 4) & 1 != 0))
+            } else if b == 4 { .Some(.Wheel(48.0)) } else if b == 5 { .Some(.Wheel(-48.0)) } else { .None }
+        }
+        5 => if b == 1 { .Some(.Up) } else { .None }
+        6 => .Some(.Move(x, y))
+        8 => .Some(.Left)
+        9 => {
+            if t.ic != 0 { let _ = X.go(t.fp[F_SET_IC_FOCUS], t.ic, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) }
+            .Some(.Active(true))
+        }
+        10 => {
+            if t.ic != 0 { let _ = X.go(t.fp[F_UNSET_IC_FOCUS], t.ic, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) }
+            .Some(.Active(false))
+        }
+        12 => if galoa.os.raw.get(e, 56, 4) == 0 { .Some(.Frame) } else { .None }
+        22 => {
+            let o = galoa.os.raw.zero(16)
+            let p = galoa.os.raw.at(mut o)
+            let _ = t.go(F_TRANSLATE_COORDINATES, t.w, t.root, 0, 0, p, p + 4, p + 8)
+            t.at = (galoa.os.raw.int(o, 0), galoa.os.raw.int(o, 4))
+            .None
+        }
+        30 => {
+            t.give(e)
+            .None
+        }
+        31 => {
+            if galoa.os.raw.get(e, 56, 8) == 0 { return .None }
+            let v = t.prop(t.w, DROP, 0)
+            let _ = t.go(F_DELETE_PROPERTY, t.w, t.atoms[DROP])
+            .Some(.Text(std.text.from_utf8_lossy(v)))
+        }
+        33 => if galoa.os.raw.get(e, 40, 8) == t.atoms[PROTOCOLS] && galoa.os.raw.get(e, 56, 8) == t.atoms[DELETE] { .Some(.Quit) } else { .None }
+        _ => .None
+    }
+}
+fn Win.next(mut t: Win) -> Option<Option<galoa.os.stage.In>> needs { X, galoa.os.raw.Raw } {
+    if galoa.os.raw.low(t.go(F_PENDING)) == 0 { return .None }
+    let e = galoa.os.raw.zero(192)
+    let _ = t.go(F_NEXT_EVENT, galoa.os.raw.at(mut e))
+    if galoa.os.raw.low(X.go(t.fp[F_FILTER_EVENT], galoa.os.raw.at(mut e), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)) != 0 { return .Some(.None) }
+    .Some(t.on(mut e))
+}
+fn Win.show(mut t: Win, w: i32, h: i32, want: Option<(i32, i32)>) -> i32 needs { X, galoa.os.raw.Raw } {
+    let a = t.work()
+    let m = (galoa.ui.app.M * t.scale).to_i32()
+    let p = want ?? ((a.0 * 2 + a.2 - w) / 2, (a.1 * 2 + a.3 - h) / 2)
+    let x = galoa.os.stage.fit(p.0, w, a.0 - m, a.0 + a.2 + m)
+    let y = galoa.os.stage.fit(p.1, h, a.1 - m, a.1 + a.3 + m)
+    t.resize(w, h)
+    t.move_to(x, y)
+    t.at = (x, y)
+    let _ = t.go(F_MAP_RAISED, t.w)
+    t.move_to(x, y)
+    let _ = t.go(F_FLUSH)
+    galoa.os.raw.low(t.go(F_CONNECTION_NUMBER))
+}
+pub layer Wire(fd: i32): galoa.os.screen.Bell needs { galoa.os.raw.Posix } { fn ring(k: u8) { let _ = galoa.os.raw.Posix.write(fd, [k], 1) } }
+pub fn wire() -> [i32; 2] needs { galoa.os.raw.Posix } {
+    let p: [i32; 2] = [-1, -1]
+    let _ = galoa.os.raw.Posix.pipe(mut p)
+    for fd in p { let _ = galoa.os.raw.Posix.fcntl(fd, 2, 1) }
+    let _ = galoa.os.raw.Posix.fcntl(p[1], 4, 0x800)
+    p
+}
+pub layer Turn(m: std.sync.Shared<std.sync.Mutex<Win>>, pipe: i32): galoa.os.screen.Loop needs { X, galoa.os.raw.Posix, galoa.os.raw.Raw, galoa.os.stage.Host, galoa.host.Vars, std.sys.Clock, std.sys.Fs } { fn run(mut s: galoa.os.stage.Stage, inbox: std.sync.Channel<galoa.engine.events.Event>, out: std.sync.Channel<galoa.engine.events.Cmd>) -> (i32, i32) { run(m, mut s, inbox, out, pipe) } }
+fn run(m: std.sync.Shared<std.sync.Mutex<Win>>, mut s: galoa.os.stage.Stage, inbox: std.sync.Channel<galoa.engine.events.Event>, out: std.sync.Channel<galoa.engine.events.Cmd>, pipe: i32) -> (i32, i32) needs { X, galoa.os.raw.Posix, galoa.os.raw.Raw, galoa.os.stage.Host, galoa.host.Vars, std.sys.Clock, std.sys.Fs } {
+    let (w, h) = s.size()
+    let want = s.app.spot()
+    let fd = m.with_mutex { mut t => t.show(w, h, want) }
+    while !s.app.quit {
+        while true {
+            match m.with_mutex({ mut t => t.next() }) {
+                .None => break
+                .Some(e) => { if e is .Some(e) { s.take(e) } }
+            }
+            galoa.os.screen.send(mut s, out)
+            if s.app.quit { break }
+        }
+        if s.app.quit { break }
+        s.tick()
+        let more = m.with_mutex { mut t =>
+            let _ = t.go(F_FLUSH)
+            galoa.os.raw.low(t.go(F_PENDING)) != 0
+        }
+        if more { continue }
+        let ms = if s.wait() is .Some(n) { (std.num.min(n, 1000000000000) / 1000000).to_i32() + 1 } else { -1 }
+        let f = galoa.os.raw.zero(16)
+        galoa.os.raw.put(mut f, 0, fd.to_u64(), 4)
+        galoa.os.raw.put(mut f, 4, 1, 4)
+        galoa.os.raw.put(mut f, 8, pipe.to_u64(), 4)
+        galoa.os.raw.put(mut f, 12, 1, 4)
+        let _ = galoa.os.raw.Posix.poll(mut f, 2, ms)
+        if galoa.os.raw.get(f, 6, 2) & 0x18 != 0 { break }
+        if galoa.os.raw.get(f, 14, 2) != 0 {
+            let b = galoa.os.raw.zero(256)
+            let n = galoa.os.raw.Posix.read(pipe, mut b, 256)
+            for i in 0..std.num.max(n, 0).to_u64() {
+                if b[i] == galoa.os.screen.QUIT { s.app.quit = true }
+                if b[i] == galoa.os.screen.FRONT {
+                    m.with_mutex { mut t =>
+                        let _ = t.go(F_MAP_RAISED, t.w)
+                        t.ask(ACTIVE, [1, 0, 0, 0, 0])
+                        let _ = t.go(F_FLUSH)
+                    }
+                }
+            }
+            if !s.app.quit {
+                s.drain(galoa.os.screen.news(inbox))
+                galoa.os.screen.send(mut s, out)
+            }
+        }
+    }
+    m.with_mutex { mut t => t.at }
+}
+pub fn shut(t: Win) needs { X } {
+    let _ = t.go(F_DESTROY_WINDOW, t.w)
+    let _ = t.go(F_CLOSE_DISPLAY)
+}
